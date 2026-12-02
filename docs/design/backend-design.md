@@ -1,4 +1,6 @@
-# Development Notes
+# Backend Design
+
+後端設計理念與取捨（原 `backend/DevNotes.md` 與 `backend/app/db/DevNotes.md`）。分層契約見 [specs/architecture-spec.md](../specs/architecture-spec.md)。
 
 1. **Backend-Owned Storage (Source of Truth)**:
 In Mentorion, all authoritative user learning data (notes, parsed articles, AI outputs, review metadata) should be **owned** and **persisted** by the **backend layer**. This ensures **data consistency**, **reproducibility of AI results**, and **clean separation of concerns**. The backend—not the frontend UI—decides when and how data is stored.
@@ -37,14 +39,12 @@ In FastAPI, the **API layer (`api/v1/`)** handles **HTTP endpoints**, receiving 
 1. **Rate Limiting Choice**:
 Three common O(1) rate-limiting approaches serve different needs. **Sliding Window** (optimized with a deque) provides **simple throttling** by tracking recent events within a fixed time window, but it **does not handle bursts well** and **can feel rigid at window boundaries—best for straightforward limits**. **Token Bucket** allows **controlled bursts** while **enforcing an average rate** by accumulating tokens over time, making it **ideal for APIs**, **login attempts**, and **user-driven actions** where **occasional spikes are acceptable**. **Leaky Bucket enforces a constant processing rate** by **leaking requests at a fixed pace**, **disallowing bursts** and **providing strict smoothing and predictable throughput**, which makes it **well-suited for queues**, **background workers**, and **traffic shaping**.
 
-# TODO
+1. **Data Storage Location** (from `backend/app/db/`):
+Actual data (uploaded files, notes, AI outputs) should be stored outside `app`, e.g., in a `data/` directory.
 
-- [ ] Add revision test using LLM
-- [ ] Store the revision record for further spaced repetition revision
-- [ ] Add difficulty as the revision level increase
-- [ ] Add questions reviewer and answer checker
+> The former backend TODO list now lives in the root `TODO.md` (Discussion).
 
-# Optional Improvements
+## Optional Improvements
 
 1. **`generate_qa` return type**:
 Currently, it returns the full `Note` object, mainly because the `success` flag and `error_messages` are needed. This approach is acceptable.

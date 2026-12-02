@@ -1,6 +1,6 @@
 # AGENTS
 
-Root instructions and **repo-wide non-regression invariants** for **Mentorion** (local-first FastAPI / SQLite backend + React / Vite frontend for spaced repetition & AI-assisted review). Check `README.md` for quickstart and `docs/doc-map.md` for incremental document routing.
+Root instructions and **repo-wide non-regression invariants** for **Mentorion** (local-first Python 3.12 FastAPI / SQLite backend + React / Vite / TypeScript frontend for spaced repetition & AI-assisted review). Shared terminology, quickstart, repository map, and the only full documentation-ownership map live in `README.md`; `docs/` classification and feature-to-doc routes live in `docs/README.md`.
 
 ## Commands
 
@@ -10,16 +10,20 @@ Run the smallest relevant check first; before committing/handoff run the backend
 pip install -e '.[dev]'                              # Editable install (must stay self-contained)
 ./venv/bin/python -m pytest backend/app/tests        # Mocked backend API, schema & SM-2 tests (no network/keys)
 cd frontend && npm run lint && npm run build         # Frontend lint & production bundle (when frontend changes)
+cd frontend && npx tsc --noEmit                      # Frontend type-check (also run in CI)
 ```
 
 ## Boundaries
 
 ### Always
 
-- Inspect `docs/doc-map.md` before editing to locate the minimal set of specs/docs to read and keep synchronized; sync `docs/` + `README.md` whenever API contracts, schemas, env vars, or workflows change, and keep `docs/doc-map.md` current when adding/renaming docs.
+- Read `README.md` (quickstart, repository map, and Documentation ownership) and `docs/README.md` (feature navigation) before editing; check `HANDOFF.md` and `git status --short` when resuming work.
+- Read the matching subsystem contract (routed from `docs/README.md`) before editing that area; sync `docs/` + `README.md` whenever API contracts, schemas, env vars, or workflows change, and update `docs/README.md` when adding/renaming docs.
 - Keep `backend/app/schemas/` and FastAPI OpenAPI as the single schema SSOT; add unit tests (with external LLM/network calls mocked) for every new endpoint or schema/provider change.
 - Maintain unidirectional backend layering (`API → Service → Domain / DB`, `Domain` never imports `API`) and keep the React frontend a pure HTTP client without duplicated scheduling or business logic.
-- Verify both desktop and mobile review flows when changing frontend UI.
+- Keep documentation coherent as a whole: when editing any doc, read surrounding sections to prevent contradictions or duplication.
+- Review your diff and relevant tests before finishing, and verify both desktop and mobile review flows when changing frontend UI; report what was verified and what was not.
+- Update `HANDOFF.md` when in-progress state changes or when no work remains (target <= 2,000 tokens, hard limit 6 KiB UTF-8); never copy the backlog from `TODO.md`.
 
 ### Ask first
 
@@ -28,22 +32,20 @@ cd frontend && npm run lint && npm run build         # Frontend lint & productio
 
 ### Never
 
-- Commit API keys, tokens, credentials, private URLs, or real user databases.
+- Commit API keys, tokens, credentials, private URLs, or real user databases (`secret.txt`, `.env`, `.env.local`, `data/app.db` stay in `.gitignore`).
 - Rely on live network access or real API keys inside unit tests.
 - Create notes, quiz banks, or edits inside external Markdown vaults (`Nexus-Vault`) or imported `library/` sources — keep external vaults **strictly read-only**.
-- Treat unassigned items in `TODO.md` as active work to resume unprompted.
+- Treat unassigned items in `TODO.md` or `REVIEW.md` as active work to resume unprompted.
 
-## On-demand subsystem contracts
+## Documentation & Skills
 
-Delegate detailed API specs, AI provider integration, review UX, and doc-sync indexing to `docs/` so this root file stays concise:
+`docs/` contains:
 
-| Subsystem | Scope | Contract |
-| --- | --- | --- |
-| Architecture & Boundaries | System layers, composable suite discovery (`~/.mentorion/runtime.json`) | `docs/architecture.md`, `docs/collaboration.md` |
-| Backend API & Schemas | FastAPI OpenAPI contracts, data models & custom JSON schemas | `docs/api.md`, `docs/custom-schema-guide.md`, `schemas/*.json` |
-| AI Mentor & LLM Providers | `BaseLLMProvider`, `/api/llm/status` gating, `/api/llm/model` & quiz schemas | `docs/llm-api-guide.md`, `backend/app/schemas/quiz.py` |
-| Review & Scheduling UX | SM-2 backend scheduling, Review Mode & Calendar / Review Journal | `docs/review-mode.md`, `docs/review-journal.md` |
-| Agent Engineering & Docs | Guardrails, provenance, evals, dev notes & incremental doc sync map | `docs/agents/` (`guardrails.md`, `provenance.md`, `evals.md`, `workflows.md`), `docs/doc-map.md`, `docs/dev-notes.md` |
+- Specs and architecture (`specs/`), must-follow contracts (`rules/`)
+- Repo-specific step-by-step procedures (`workflows/`) and judgment guides (`guide/`)
+- Design rationale (`design/`), implementation notes (`tech/`), and the portable agent pack (`agents/`: guardrails, provenance, evals, workflows)
+
+Use `docs/README.md` to find the relevant subsystem contract (architecture, backend API & schemas, AI Mentor & LLM providers, review & scheduling UX, agent engineering) before editing. This repo has no `skills/` folder.
 
 ## Repo-wide non-regression invariants
 
@@ -54,5 +56,7 @@ Delegate detailed API specs, AI provider integration, review UX, and doc-sync in
 
 ## Engineering discipline & tracking
 
-- **Incremental doc sync (`docs/doc-map.md`)**: After any feature, refactor, bugfix, or doc update, scope affected docs via `docs/doc-map.md` (CLI/outputs/pipelines/layout/filenames) and sync only touched contracts incrementally across turns; update `docs/doc-map.md` whenever doc roles change.
-- **Documentation & task ownership**: Maintain role boundaries across `AGENTS.md`, `README.md` (quickstart & endpoints), `docs/doc-map.md`, `docs/`, and `TODO.md` (remove or move completed tasks to `docs/decisions` once verified).
+- **Turn repeated mistakes into executable constraints**: Reproduce recurring bugs or review findings, tighten the API/schema boundary where feasible, and add a targeted mocked test; log durable lessons in `docs/agents/provenance.md`.
+- **Incremental doc sync**: After any feature, refactor, bugfix, or doc update, scope affected docs via `docs/README.md` and sync only touched contracts.
+- **Documentation ownership**: `README.md` (Documentation ownership) is the only full map of which file owns what; elsewhere, link to it in one line. Do not duplicate file-by-file maps or backlogs.
+- **Task lifecycle**: Record agreed tasks in `TODO.md` with scope and acceptance; once implemented and ready for review, move them to `REVIEW.md` (summary, evidence, review focus); remove after author confirmation, summarizing milestones in `docs/design/design-journal.md` and filing follow-ups as new `TODO.md` tasks.

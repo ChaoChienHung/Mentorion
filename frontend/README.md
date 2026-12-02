@@ -54,7 +54,7 @@ frontend/                             # Frontend layer
     │     ├─ main.css
     │     └─ main.jsx
     │
-    ├── DevNotes.md                   # Frontend developer notes
+    ├── (DevNotes → docs/design/frontend-design.md)
     ├── eslint.config.js              # ESLint configuration (rules, plugins, environments)
     ├── index.html                    # Entry point of the app (contains <div id="root"></div>)
     ├── package-lock.json             # Exact versions of all dependencies for reproducible builds

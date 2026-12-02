@@ -24,7 +24,7 @@ backend/                              # Backend layer (AI & application logic)
     │  ├─ db/
     │  │  ├─ __init__.py
     │  │  ├─ base.py                     # Abstract interface
-    │  │  ├─ DevNotes.md
+    │  │  ├─ (DevNotes → docs/design/backend-design.md)
     │  │  ├─ models.py                   
     │  │  ├─ README.md
     │  │  └─ session.py                  # Database URL
@@ -56,7 +56,7 @@ backend/                              # Backend layer (AI & application logic)
     ├─ data/
     │    └─ 
     │
-    ├─ DevNotes.md                    # Backend development notes
+    ├─ (DevNotes → docs/design/backend-design.md)
     └─ README.md                      # Backend Readme
 
 ```

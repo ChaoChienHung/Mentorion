@@ -1,4 +1,6 @@
-# Development Notes
+# Frontend Design
+
+前端技術選型的理由（原 `frontend/DevNotes.md`）。
 
 1. **Framework or Vanilla JS**:
     - Frameworks like React, Vue, and Angular help manage state, DOM updates, and component reusability for medium to large apps.
