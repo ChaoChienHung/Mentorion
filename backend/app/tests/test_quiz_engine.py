@@ -166,7 +166,29 @@ def test_generate_questions_with_related_concepts_context():
             {"label": "RNN", "relation": "contrasts_with", "summary": "Sequential hidden state update"}
         ],
         client=fake_client,
+        difficulty="hard",
     )
     assert len(qs) == 1
+    assert "Target difficulty: hard" in captured_prompts[0]
     assert "Related Neighbor Concepts" in captured_prompts[0]
     assert "RNN (contrasts_with)" in captured_prompts[0]
+
+
+def test_question_difficulty_roundtrip_and_legacy_compatibility():
+    question = {"type": "short_answer", "prompt": "Why?", "answer": "Because"}
+    assert validate_questions([question], "manual")[0].difficulty is None
+    for level in ("beginner", "medium", "hard"):
+        parsed = validate_questions([{**question, "difficulty": level}], "manual")[0]
+        assert parsed.model_dump(mode="json")["difficulty"] == level
+        assert validate_questions([parsed.model_dump(mode="json")], "bank")[0].difficulty == level
+    with pytest.raises(ValidationError):
+        validate_questions([{**question, "difficulty": "expert"}], "manual")
+
+
+def test_generation_request_validates_target_difficulty():
+    from backend.app.schemas.quiz import QuizGenerateRequest
+    request = QuizGenerateRequest(title="Note", content="Content", difficulty="medium")
+    assert request.difficulty == "medium"
+    assert QuizGenerateRequest(title="Note", content="Content").difficulty is None
+    with pytest.raises(ValidationError):
+        QuizGenerateRequest(title="Note", content="Content", difficulty="advanced")

@@ -15,6 +15,7 @@ from ..core.llm import ToolSpec, require_active_provider
 from ..schemas.quiz import (
     EssayGradeResponse,
     QuestionSource,
+    QuestionDifficulty,
     QuestionType,
     QuizQuestionItem,
     QuestionsSidecarFile,
@@ -42,6 +43,11 @@ QUIZ_FUNCTION_DECLARATION = types.FunctionDeclaration(
                             "type": "STRING",
                             "enum": ["mcq", "short_answer", "true_false", "open", "short_essay", "essay", "fill_in_blank"],
                             "description": "Question type discriminator.",
+                        },
+                        "difficulty": {
+                            "type": "STRING",
+                            "enum": ["beginner", "medium", "hard"],
+                            "description": "Difficulty: beginner for core recall or a single concept, medium for application, hard for multi-step synthesis.",
                         },
                         "prompt": {
                             "type": "STRING",
@@ -167,6 +173,7 @@ def generate_questions_via_function_calling(
     language: Optional[str] = None,
     client: Any = None,
     model: Optional[str] = None,
+    difficulty: Optional[QuestionDifficulty] = None,
 ) -> List[QuizQuestionItem]:
     """
     Source 3: Uses structured Tool/Function Calling (`submit_quiz_questions`) via the active
@@ -213,6 +220,7 @@ def generate_questions_via_function_calling(
     elif language == "en":
         lang_instruction = "- Output ALL prompts, options, blanks, answers, rubrics, reference_points, and explanations strictly in English.\n"
 
+    difficulty_instruction = f"Target difficulty: {difficulty}. Design every question for this level; label its actual difficulty.\n" if difficulty else ""
     prompt = (
         f"You are an expert spaced-repetition tutor. Generate {count} high-signal "
         f"active-recall questions from the study note below.\n"
@@ -220,6 +228,8 @@ def generate_questions_via_function_calling(
         f"- For `mcq`, choose an appropriate number of options (2-5) and ensure `answer` matches one option verbatim.\n"
         f"- For `fill_in_blank`, use `___` for each blank in `prompt` and provide the exact ordered answers in `blanks`.\n"
         f"- For `short_essay` or `essay`, provide clear `reference_points` and `rubric` criteria.\n"
+        f"- Assign each question a difficulty: beginner (core recall or one concept), medium (application), or hard (multi-step synthesis).\n"
+        f"{difficulty_instruction}"
         f"- Always include a clear, concise `explanation`.\n"
         f"{lang_instruction}"
         f"- Call the `submit_quiz_questions` function with the result.\n"

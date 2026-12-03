@@ -62,3 +62,7 @@
 - `POST /review/generate`：從 note 生成/補題（短答 + MCQ）
 - `GET /review/due`：取 due 卡片（可 limit）
 - `POST /review/grade`：回傳 grade，更新 schedule 並寫入 log
+
+題目可顯示難度 `beginner` / `medium` / `hard`；手動新增時可以選擇，沒有標記的舊題維持未分級。
+
+分級以讀者對該筆記所需的推理層次判定：beginner 為基本概念或直接回憶，medium 為應用或比較，hard 為多步推導或整合與限制。AI 生成可選擇目標，實際標籤仍需人工檢視；舊題不自動猜測。

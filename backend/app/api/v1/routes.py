@@ -10,6 +10,7 @@ from ...schemas.quiz import (
     EssayGradeRequest,
     EssayGradeResponse,
     QuestionSource,
+    QuestionDifficulty,
     QuizGenerateRequest,
     QuizLoadRequest,
     QuizQuestionItem,
@@ -1259,6 +1260,7 @@ def generate_quiz_questions(
             existing_prompts=existing_prompts,
             related_concepts=[c.model_dump() for c in payload.related_concepts],
             language=payload.language,
+            difficulty=payload.difficulty,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
@@ -1548,6 +1550,7 @@ class ManualQuestionRequest(BaseModel):
     reference_points: Optional[List[str]] = None
     explanation: Optional[str] = None
     bloom_level: Optional[str] = None
+    difficulty: Optional[QuestionDifficulty] = None
 
 
 @router.post("/questions/manual", status_code=201)
@@ -1579,6 +1582,8 @@ def create_manual_question(
         raw_item["reference_points"] = [r.strip() for r in payload.reference_points if r.strip()]
     if payload.explanation and payload.explanation.strip():
         raw_item["explanation"] = payload.explanation.strip()
+    if payload.difficulty is not None:
+        raw_item["difficulty"] = payload.difficulty
     if payload.bloom_level in ("recall", "understand", "apply", "analyze"):
         raw_item["bloom_level"] = payload.bloom_level
 

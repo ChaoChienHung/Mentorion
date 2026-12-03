@@ -35,6 +35,7 @@ export function ManualQuestionComposer({
 }: ManualQuestionComposerProps) {
   const zh = lang === "zh-Hant";
   const [qType, setQType] = useState<ComposerQuestionType>("mcq");
+  const [difficulty, setDifficulty] = useState<"" | "beginner" | "medium" | "hard">("");
   const [prompt, setPrompt] = useState("");
   const [explanation, setExplanation] = useState("");
 
@@ -92,6 +93,7 @@ export function ManualQuestionComposer({
           content: note.content,
           count: 2,
           question_types: [qType],
+          difficulty: difficulty || undefined,
           language: lang,
         }),
       });
@@ -185,6 +187,7 @@ export function ManualQuestionComposer({
     const payload: Record<string, unknown> = {
       note_id: note.id,
       type: qType,
+      difficulty: difficulty || undefined,
       explanation: explanation.trim() || undefined,
     };
 
@@ -359,6 +362,34 @@ export function ManualQuestionComposer({
           ))}
         </div>
       </div>
+
+      <fieldset className="space-y-3">
+        <legend className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
+          {zh ? "難度（手動題目與 AI 生成）" : "Difficulty (manual and AI generation)"}
+        </legend>
+        <div className="flex flex-wrap gap-2">
+          {([
+            { value: "", zh: "未分級", en: "Unclassified" },
+            { value: "beginner", zh: "入門", en: "Beginner" },
+            { value: "medium", zh: "中等", en: "Medium" },
+            { value: "hard", zh: "困難", en: "Hard" },
+          ] as const).map((level) => (
+            <label key={level.value} className="cursor-pointer">
+              <input
+                type="radio"
+                name="question-difficulty"
+                value={level.value}
+                checked={difficulty === level.value}
+                onChange={() => setDifficulty(level.value)}
+                className="peer sr-only"
+              />
+              <span className="block rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:border-zinc-500 peer-checked:border-zinc-950 peer-checked:bg-zinc-950 peer-checked:text-white peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-zinc-950">
+                {zh ? level.zh : level.en}
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
 
       {/* Fill in the Blanks Interactive Editor */}
       {qType === "fill_in_blank" ? (

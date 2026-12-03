@@ -201,3 +201,5 @@ npm run build
 2. **契約變更需同步**：任何 API 變更、資料庫欄位調整均需同步更新 `docs/` 內的文檔。
 3. **文件索引**：請參閱 [docs/doc-map.md](docs/doc-map.md) 以定位文檔位置。
 4. **Agent 工程規範**：軟硬護欄、踩坑紀錄、Eval 標準與自動化工作流見 [docs/agents/](docs/agents/)（`guardrails.md` / `provenance.md` / `evals.md` / `workflows.md`）。
+
+練習題可標示 beginner、medium、hard；手動新增與 AI 出題可選難度，既有未標示題維持未分級。

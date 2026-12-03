@@ -15,6 +15,7 @@ export interface QuizQuestion {
     | "essay"
     | "fill_in_blank";
   bloom_level?: "recall" | "understand" | "apply" | "analyze" | null;
+  difficulty?: "beginner" | "medium" | "hard" | null;
   prompt: string;
   options?: string[];
   answer?: string | boolean;
@@ -373,6 +374,11 @@ export function QuizPanel({ note, lang = "zh-Hant", initialQuestions, onClose }:
                     Q{idx + 1} · {q.type.replace("_", " ")}
                   </span>
                   <div className="flex items-center gap-1.5">
+                    {q.difficulty && (
+                      <span className="px-2 py-0.5 rounded border border-zinc-300 bg-white text-zinc-700">
+                        {q.difficulty}
+                      </span>
+                    )}
                     {q.bloom_level && (
                       <span className="px-2 py-0.5 rounded border border-zinc-300 bg-white text-zinc-700">
                         {q.bloom_level}

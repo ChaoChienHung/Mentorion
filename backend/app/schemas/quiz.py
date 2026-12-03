@@ -14,6 +14,7 @@ QuestionType = Literal[
     "fill_in_blank",
 ]
 BloomLevel = Literal["recall", "understand", "apply", "analyze"]
+QuestionDifficulty = Literal["beginner", "medium", "hard"]
 
 
 class BaseQuizQuestion(BaseModel):
@@ -22,6 +23,7 @@ class BaseQuizQuestion(BaseModel):
     source_doc_id: Optional[str] = None
     category: Optional[str] = None
     bloom_level: Optional[BloomLevel] = None
+    difficulty: Optional[QuestionDifficulty] = None
     prompt: str = Field(..., min_length=1)
     explanation: Optional[str] = None
     source: QuestionSource = "llm"
@@ -119,6 +121,7 @@ class RelatedConceptContext(BaseModel):
 
 
 class QuizGenerateRequest(BaseModel):
+    difficulty: Optional[QuestionDifficulty] = None
     note_id: Optional[int] = None
     source_doc_id: Optional[str] = None
     title: str

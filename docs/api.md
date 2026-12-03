@@ -90,3 +90,7 @@ Request body（概念）：
 - `DELETE /api/resources/{resource_id}`：移除收藏資源。
 - `POST /api/resources/{resource_id}/summarize`：使用 `Scraper` 抓取網頁內容並由目前 LLM 生成重點摘要。
 - `POST /api/resources/cross-source-quiz`：結合原筆記與勾選的外部資源（含摘要）生成跨來源進階測驗題並去重存入集中題庫。
+
+題目支援選填 `difficulty`：`beginner`、`medium`、`hard`。手動新增可指定，AI 出題會被要求標示；舊題及未標示的題目保留為 null，不會自動推測分級。
+
+`POST /api/quiz/generate` 接受選填 `difficulty` 作為出題目標；回傳標籤由模型提供，並非保證符合目標。未提供時讓模型按題目判斷。
