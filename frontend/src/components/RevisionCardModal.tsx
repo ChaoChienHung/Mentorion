@@ -100,7 +100,7 @@ export function RevisionCardModal({
         const qs = (data.questions || []) as QuizQuestion[];
         setAllQuestions(qs);
         const typesPresent = Array.from(new Set(qs.map((q) => q.type)));
-        setEnabledTypes(typesPresent);
+        setEnabledTypes(typesPresent.filter((type) => ["mcq", "true_false", "fill_in_blank"].includes(type)));
         setSelectedCount(defaultCountForEaseFactor(ef, qs.length));
       })
       .catch(() => {
@@ -792,6 +792,7 @@ export function RevisionCardModal({
             <div className="max-h-[46vh] overflow-y-auto pr-1">
               <QuizPanel
                 note={note}
+                lang={lang}
                 initialQuestions={activeQuizSlice}
                 onClose={() => setMode("note")}
               />

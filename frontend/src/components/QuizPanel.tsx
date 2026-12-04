@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Loader2, Lock, Plus, Send, Sparkles, X } from "lucide-react";
 import type { Note } from "../types";
 import type { MentorionLang } from "../i18n";
@@ -66,6 +66,12 @@ function getSavedSourceDir(): string | null {
 export function QuizPanel({ note, lang = "zh-Hant", initialQuestions, onClose }: QuizPanelProps) {
   const zh = lang === "zh-Hant";
   const [questions, setQuestions] = useState<QuizQuestion[]>(initialQuestions ?? []);
+  const [selectedTypes, setSelectedTypes] = useState<QuizQuestion["type"][]>(
+    () => initialQuestions?.length
+      ? Array.from(new Set(initialQuestions.map((q) => q.type)))
+      : ["mcq", "true_false", "fill_in_blank"],
+  );
+  const [questionCount, setQuestionCount] = useState(() => initialQuestions?.length || 10);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, string>>({});
@@ -81,6 +87,23 @@ export function QuizPanel({ note, lang = "zh-Hant", initialQuestions, onClose }:
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [llmAvailable, setLlmAvailable] = useState<boolean>(true);
   const [llmLockReason, setLlmLockReason] = useState<string | null>(null);
+
+  const visibleQuestions = useMemo(
+    () => questions.map((question, index) => ({ question, index }))
+      .filter(({ question }) => selectedTypes.includes(question.type))
+      .slice(0, questionCount),
+    [questions, selectedTypes, questionCount],
+  );
+  const matchingCount = questions.filter((question) => selectedTypes.includes(question.type)).length;
+  const questionTypes: Array<{ type: QuizQuestion["type"]; zh: string; en: string }> = [
+    { type: "mcq", zh: "選擇題", en: "Multiple choice" },
+    { type: "true_false", zh: "是非題", en: "True / false" },
+    { type: "fill_in_blank", zh: "填空題", en: "Fill in the blank" },
+    { type: "short_answer", zh: "簡答題", en: "Short answer" },
+    { type: "open", zh: "開放題", en: "Open" },
+    { type: "short_essay", zh: "短申論", en: "Short essay" },
+    { type: "essay", zh: "申論題", en: "Essay" },
+  ];
 
   useEffect(() => {
     let active = true;
@@ -109,7 +132,7 @@ export function QuizPanel({ note, lang = "zh-Hant", initialQuestions, onClose }:
               title: note.title,
               content: note.content,
               count: 3,
-              question_types: ["mcq", "short_answer", "short_essay"],
+              question_types: ["mcq", "true_false", "fill_in_blank"],
               language: lang,
             }
           : {
@@ -119,7 +142,7 @@ export function QuizPanel({ note, lang = "zh-Hant", initialQuestions, onClose }:
               source_dir: getSavedSourceDir(),
               generate_if_empty: true,
               count: 3,
-              question_types: ["mcq", "short_answer", "short_essay"],
+              question_types: ["mcq", "true_false", "fill_in_blank"],
               language: lang,
             };
 
@@ -140,7 +163,7 @@ export function QuizPanel({ note, lang = "zh-Hant", initialQuestions, onClose }:
         setLoading(false);
       }
     },
-    [note.content, note.id, note.title],
+    [lang, note.content, note.id, note.title],
   );
 
   useEffect(() => {
@@ -357,8 +380,34 @@ export function QuizPanel({ note, lang = "zh-Hant", initialQuestions, onClose }:
         )}
 
       {questions.length > 0 && (
+        <fieldset className="rounded-xl border border-zinc-200 p-4 space-y-3">
+          <legend className="px-1 text-sm font-medium text-zinc-900">{zh ? "複習設定" : "Review settings"}</legend>
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            {questionTypes.map(({ type, zh: zhLabel, en }) => (
+              <label key={type} className="inline-flex items-center gap-1.5 text-xs text-zinc-700">
+                <input type="checkbox" checked={selectedTypes.includes(type)}
+                  onChange={() => setSelectedTypes((current) => current.includes(type)
+                    ? current.filter((item) => item !== type) : [...current, type])} />
+                {zh ? zhLabel : en}
+              </label>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-700">
+            <label htmlFor="quiz-question-count">{zh ? "複習題數" : "Question count"}</label>
+            <input id="quiz-question-count" type="number" min={1} max={Math.max(1, matchingCount)}
+              value={questionCount} onChange={(event) => {
+                const value = Number(event.target.value);
+                setQuestionCount(Number.isFinite(value) ? Math.max(1, Math.floor(value)) : 1);
+              }} className="w-20 rounded-lg border border-zinc-300 px-2 py-1" />
+            <span>{zh ? `顯示 ${visibleQuestions.length} / 符合 ${matchingCount} 題` : `Showing ${visibleQuestions.length} / ${matchingCount} matching`}</span>
+          </div>
+          {matchingCount === 0 && <p className="text-xs text-zinc-500">{zh ? "所選題型目前沒有題目，請調整篩選。" : "No questions match these types. Adjust the filters."}</p>}
+        </fieldset>
+      )}
+
+      {visibleQuestions.length > 0 && (
         <div className="space-y-4">
-          {questions.map((q, idx) => {
+          {visibleQuestions.map(({ question: q, index: idx }, displayIndex) => {
             const chosen = selectedAnswers[idx];
             const isRevealed = !!revealed[idx];
             const isEssay = q.type === "short_essay" || q.type === "essay";
@@ -371,7 +420,7 @@ export function QuizPanel({ note, lang = "zh-Hant", initialQuestions, onClose }:
               >
                 <div className="flex items-center justify-between gap-2 text-[11px] font-mono uppercase tracking-wider text-zinc-400">
                   <span>
-                    Q{idx + 1} · {q.type.replace("_", " ")}
+                    Q{displayIndex + 1} · {q.type.replace("_", " ")}
                   </span>
                   <div className="flex items-center gap-1.5">
                     {q.difficulty && (
