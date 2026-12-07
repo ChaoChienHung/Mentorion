@@ -6,6 +6,7 @@ import { EditorialReaderView } from "./components/EditorialReaderView";
 import { SchemaSourcePanel } from "./components/SchemaSourcePanel";
 import { CoachPanel } from "./components/CoachPanel";
 import { RevisionCardModal } from "./components/RevisionCardModal";
+import { ActivityHeatmap } from "./components/ActivityHeatmap";
 import { CustomSelect } from "./components/CustomSelect";
 import { SettingsModal } from "./components/SettingsModal";
 import { MENTORION_COPY, type MentorionLang } from "./i18n";
@@ -114,6 +115,7 @@ export default function App() {
 
   // Modals / Detail Card Popups state
   const [activeRevisionCardTask, setActiveRevisionCardTask] = useState<Task | null>(null);
+  const [revisionCardInitialMode, setRevisionCardInitialMode] = useState<"note" | "setup">("note");
   const [revisionModalMode, setRevisionModalMode] = useState<"note" | "quiz">("note");
   const [revisionRating, setRevisionRating] = useState<number>(4);
   const [submittingRevision, setSubmittingRevision] = useState<boolean>(false);
@@ -339,7 +341,7 @@ export default function App() {
 
   // Complete task
   const handleCompleteTask = async (task: Task) => {
-    if (task.note_pattern === "C") {
+    if (task.note_pattern === "C" && task.type !== "practice") {
       // Need SM-2 Rating popup
       setCompletingTask(task);
       setCompletingRating(5);
@@ -1114,13 +1116,13 @@ export default function App() {
                           <button
                             key={idx}
                             onClick={() => setSelectedDateStr(dateStr)}
-                            className={`min-h-[96px] p-2.5 rounded-2xl border flex flex-col justify-between text-left transition-all cursor-pointer ${
+                            className={`min-h-[96px] min-w-0 w-full overflow-hidden p-2.5 rounded-2xl border flex flex-col justify-between items-stretch text-left transition-all cursor-pointer ${
                               isSelected
                                 ? "border-zinc-950 bg-zinc-50 ring-1 ring-zinc-950"
                                 : "border-zinc-200/80 hover:border-zinc-400 hover:bg-zinc-50"
                             } ${isCurrentMonth ? "bg-white text-zinc-900" : "bg-zinc-50/70 text-zinc-300"}`}
                           >
-                            <div className="flex justify-between items-center">
+                            <div className="flex justify-between items-center w-full min-w-0">
                               <span className={`text-sm font-semibold px-2 py-0.5 rounded-full font-mono ${
                                 isToday 
                                   ? "bg-zinc-950 text-white" 
@@ -1133,16 +1135,16 @@ export default function App() {
                               
                               {/* Goal achievement indicators */}
                               {hasTasks && (
-                                <span className={`w-2 h-2 rounded-full ${goalMet ? "bg-zinc-950" : "bg-zinc-400"}`}></span>
+                                <span className={`w-2 h-2 rounded-full shrink-0 ${goalMet ? "bg-zinc-950" : "bg-zinc-400"}`}></span>
                               )}
                             </div>
 
                             {/* Cell task brief summary indicators */}
-                            <div className="mt-1.5 space-y-1 text-xs font-medium">
+                            <div className="mt-1.5 w-full min-w-0 space-y-1 text-xs font-medium">
                               {dateTasks.slice(0, 2).map((t, tid) => (
                                 <div 
                                   key={tid} 
-                                  className={`px-1.5 py-0.5 rounded truncate border ${
+                                  className={`w-full min-w-0 px-1.5 py-0.5 rounded truncate border ${
                                     t.is_completed
                                       ? "bg-zinc-100 text-zinc-400 border-zinc-200 line-through"
                                       : "bg-zinc-100 text-zinc-900 border-zinc-200"
@@ -1198,7 +1200,10 @@ export default function App() {
                             >
                               <div className="flex items-start justify-between gap-2">
                                 <div 
-                                  onClick={() => setActiveRevisionCardTask(t)}
+                                  onClick={() => {
+                                    setRevisionCardInitialMode("note");
+                                    setActiveRevisionCardTask(t);
+                                  }}
                                   className="space-y-1.5 flex-1 cursor-pointer"
                                 >
                                   <div className="flex items-center space-x-2 flex-wrap">
@@ -1604,6 +1609,72 @@ export default function App() {
                       </div>
                     </div>
 
+                    {/* Question Completion & 1-5 Star Difficulty Breakdown */}
+                    {(() => {
+                      const diffMap = stats?.questionsByDifficulty || { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 };
+                      const starCounts = [1, 2, 3, 4, 5].map((s) => ({
+                        star: s,
+                        count: Number(diffMap[String(s)] || 0),
+                      }));
+                      const maxStarCount = Math.max(1, ...starCounts.map((item) => item.count));
+
+                      return (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-left">
+                          <div className="bg-white rounded-2xl p-7 border border-zinc-200 space-y-2 flex flex-col justify-between">
+                            <div>
+                              <span className="text-xs text-zinc-500 font-semibold uppercase tracking-wider block">
+                                {lang === "zh-Hant" ? "總完成題目數" : "Questions Answered"}
+                              </span>
+                              <p className="text-4xl font-semibold font-mono text-zinc-950 mt-2">
+                                {stats?.totalQuestionsAnswered || 0}
+                              </p>
+                            </div>
+                            <span className="text-xs text-zinc-400 block">
+                              {lang === "zh-Hant"
+                                ? "累計作答紀錄（含測驗與複習）"
+                                : "Total quiz & revision attempts logged"}
+                            </span>
+                          </div>
+
+                          <div className="md:col-span-2 bg-white rounded-2xl p-7 border border-zinc-200 space-y-4">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs text-zinc-500 font-semibold uppercase tracking-wider">
+                                {lang === "zh-Hant"
+                                  ? "各難度星數完成題數（1★ – 5★）"
+                                  : "Completed Questions by Star Difficulty"}
+                              </span>
+                              <span className="text-xs font-mono text-zinc-400">
+                                {starCounts.reduce((acc, item) => acc + item.count, 0)}{" "}
+                                {lang === "zh-Hant" ? "題已標記星數" : "rated"}
+                              </span>
+                            </div>
+                            <div className="space-y-2.5">
+                              {starCounts.map(({ star, count }) => {
+                                const pct = count > 0 ? Math.max(6, Math.round((count / maxStarCount) * 100)) : 0;
+                                return (
+                                  <div key={star} className="flex items-center gap-3 text-xs">
+                                    <span className="w-20 font-mono text-zinc-800 shrink-0">
+                                      {"★".repeat(star)}
+                                      <span className="text-zinc-300">{"★".repeat(5 - star)}</span>
+                                    </span>
+                                    <div className="flex-1 h-2.5 rounded-full bg-zinc-100 overflow-hidden">
+                                      <div
+                                        className="h-full rounded-full bg-zinc-950 transition-all"
+                                        style={{ width: `${pct}%` }}
+                                      />
+                                    </div>
+                                    <span className="w-12 text-right font-mono font-semibold text-zinc-900">
+                                      {count}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     {/* TWO PIE CHARTS FOR CATEGORIES AND TIME SPENT */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                       {/* Pie Chart 1: Tasks */}
@@ -1679,44 +1750,14 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Daily Point Schedule vs Achievement Stream */}
-                    <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm text-left">
-                      <div className="border-b border-slate-100 pb-4 mb-4">
-                        <h4 className="font-extrabold text-slate-800 text-sm font-display">每日學習積分趨勢 (Daily Learning Points)</h4>
-                        <p className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Point tracking: New = 1.0 pt | Practice = 0.5 pt</p>
-                      </div>
-
-                      {stats?.dailyPoints && stats.dailyPoints.length > 0 ? (
-                        <div className="space-y-3 font-mono text-xs">
-                          {stats.dailyPoints.slice(-10).map((dp, i) => {
-                            const goalMet = dp.completed_points >= 5.0;
-                            return (
-                              <div key={i} className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 bg-slate-50 rounded-2xl gap-3">
-                                <span className="font-bold text-slate-600">{dp.scheduled_date}</span>
-                                <div className="flex items-center gap-4 text-[11px] font-sans flex-1 max-w-md">
-                                  <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden border border-slate-200/50">
-                                    <div 
-                                      className={`h-full ${goalMet ? "bg-emerald-500" : "bg-amber-400"}`} 
-                                      style={{ width: `${Math.min(100, (dp.completed_points / 5.0) * 100)}%` }}
-                                    />
-                                  </div>
-                                  <span className="font-mono font-bold shrink-0">{dp.completed_points.toFixed(1)} / 5.0 pts</span>
-                                </div>
-                                <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider font-sans ${
-                                  goalMet ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
-                                }`}>
-                                  {goalMet ? "目標達成" : "落後赤字"}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      ) : (
-                        <div className="text-center py-10 text-slate-400 text-xs">
-                          尚無充足的每日積分歷史紀錄
-                        </div>
-                      )}
-                    </div>
+                    {/* Monochrome LeetCode / GitHub Style Activity Calendar */}
+                    <ActivityHeatmap
+                      activityHeatmap={stats?.activityHeatmap || {}}
+                      activeDays={stats?.activeDays || 0}
+                      currentStreak={stats?.currentStreak || 0}
+                      maxStreak={stats?.maxStreak || 0}
+                      lang={lang}
+                    />
                   </div>
                 );
               })()}
@@ -1728,6 +1769,11 @@ export default function App() {
                   tasks={tasks}
                   lang={lang}
                   onNoteCreated={() => void fetchData()}
+                  onPracticeLogged={() => fetchData()}
+                  onOpenRevisionTask={(task) => {
+                    setRevisionCardInitialMode("setup");
+                    setActiveRevisionCardTask(task);
+                  }}
                   onCopyQuizPrompt={(note) => {
                     const prompt = `請根據以下筆記內容，為我設計 3 題主動回憶測驗（包含 2 題簡答題與 1 題情境應用題），並在我作答後逐題給予回饋：\n\n# ${note.title}\n\n${note.content}`;
                     void navigator.clipboard?.writeText(prompt);
@@ -1851,8 +1897,12 @@ export default function App() {
             allTasks={tasks}
             lang={lang}
             anchorOption={anchorOption}
+            initialMode={revisionCardInitialMode}
             onAnchorOptionChange={setAnchorOption}
-            onClose={() => setActiveRevisionCardTask(null)}
+            onClose={() => {
+              setActiveRevisionCardTask(null);
+              setRevisionCardInitialMode("note");
+            }}
             onRefresh={fetchData}
             onUpdateEaseFactor={handleUpdateEaseFactor}
           />

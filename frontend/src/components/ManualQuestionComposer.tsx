@@ -35,7 +35,7 @@ export function ManualQuestionComposer({
 }: ManualQuestionComposerProps) {
   const zh = lang === "zh-Hant";
   const [qType, setQType] = useState<ComposerQuestionType>("mcq");
-  const [difficulty, setDifficulty] = useState<"" | "beginner" | "medium" | "hard">("");
+  const [difficulty, setDifficulty] = useState<"" | 1 | 2 | 3 | 4 | 5>("");
   const [prompt, setPrompt] = useState("");
   const [explanation, setExplanation] = useState("");
 
@@ -365,25 +365,27 @@ export function ManualQuestionComposer({
 
       <fieldset className="space-y-3">
         <legend className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
-          {zh ? "難度（手動題目與 AI 生成）" : "Difficulty (manual and AI generation)"}
+          {zh ? "難度星數（1★–5★，手動題目與 AI 生成）" : "Difficulty (1★–5★, manual and AI)"}
         </legend>
         <div className="flex flex-wrap gap-2">
           {([
-            { value: "", zh: "未分級", en: "Unclassified" },
-            { value: "beginner", zh: "入門", en: "Beginner" },
-            { value: "medium", zh: "中等", en: "Medium" },
-            { value: "hard", zh: "困難", en: "Hard" },
+            { value: "", zh: "未分級", en: "Unrated" },
+            { value: 1, zh: "★☆☆☆☆ (1)", en: "★ (1)" },
+            { value: 2, zh: "★★☆☆☆ (2)", en: "★★ (2)" },
+            { value: 3, zh: "★★★☆☆ (3)", en: "★★★ (3)" },
+            { value: 4, zh: "★★★★☆ (4)", en: "★★★★ (4)" },
+            { value: 5, zh: "★★★★★ (5)", en: "★★★★★ (5)" },
           ] as const).map((level) => (
-            <label key={level.value} className="cursor-pointer">
+            <label key={String(level.value)} className="cursor-pointer">
               <input
                 type="radio"
                 name="question-difficulty"
-                value={level.value}
+                value={String(level.value)}
                 checked={difficulty === level.value}
                 onChange={() => setDifficulty(level.value)}
                 className="peer sr-only"
               />
-              <span className="block rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:border-zinc-500 peer-checked:border-zinc-950 peer-checked:bg-zinc-950 peer-checked:text-white peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-zinc-950">
+              <span className="block rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs font-medium font-mono text-zinc-700 transition-colors hover:border-zinc-500 peer-checked:border-zinc-950 peer-checked:bg-zinc-950 peer-checked:text-white peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-zinc-950">
                 {zh ? level.zh : level.en}
               </span>
             </label>

@@ -44,6 +44,8 @@ from ...db.models import (
     User as DBUser,
     SchemaSource as DBSchemaSource,
     NoteResource as DBNoteResource,
+    QuestionAttempt as DBQuestionAttempt,
+    QuestionMastery as DBQuestionMastery,
 )
 from ...core.llm import (
     LLMNotConfiguredError,
@@ -78,6 +80,8 @@ from ...core.security import verify_password, get_password_hash, create_access_t
 from fastapi.security import OAuth2PasswordRequestForm
 
 router = APIRouter()
+
+SM2_GRADUATION_INTERVAL_DAYS = 365
 
 def add_days(date_str: str, days: int) -> str:
     dt = datetime.strptime(date_str, "%Y-%m-%d")
@@ -440,90 +444,105 @@ def complete_task_endpoint(id: int, payload: dict, db: Session = Depends(get_db)
         db.commit()
         return {"ok": True, "already_completed": True}
 
-    MAX_SM2_INTERVAL_DAYS = 365
+    MAX_SM2_INTERVAL_DAYS = SM2_GRADUATION_INTERVAL_DAYS
+    graduated = False
 
     # 2. Spaced Repetition calculation (explicit +Xd quick interval OR SM-2 rating)
-    if next_interval_days is not None:
-        interval_days = max(1, min(MAX_SM2_INTERVAL_DAYS, int(next_interval_days)))
-        note.repetitions = int(note.repetitions or 0) + 1
-        note.interval_days = interval_days
-        note.last_reviewed_at = task.completed_at
-        anchor_date = actual_date if anchor_option == "A" else task.scheduled_date
-        next_review_date = add_days(anchor_date, interval_days)
-        note.next_review_date = next_review_date
+    # Practice tasks are single sessions and must never spawn next revision tasks.
+    if task.type != "practice":
+        if next_interval_days is not None:
+            interval_days = max(1, min(MAX_SM2_INTERVAL_DAYS, int(next_interval_days)))
+            note.repetitions = int(note.repetitions or 0) + 1
+            note.interval_days = interval_days
+            note.last_reviewed_at = task.completed_at
+            anchor_date = actual_date if anchor_option == "A" else task.scheduled_date
+            next_review_date = add_days(anchor_date, interval_days)
+            note.next_review_date = next_review_date
 
-        db.add(
-            DBTask(
-                note_id=note.id,
-                type="revision",
-                scheduled_date=next_review_date,
-                revision_number=task.revision_number + 1,
-                time_start=task.time_start,
-                time_end=task.time_end,
-                is_completed=0,
-                is_archived=0,
+            db.add(
+                DBTask(
+                    note_id=note.id,
+                    type="revision",
+                    scheduled_date=next_review_date,
+                    revision_number=task.revision_number + 1,
+                    time_start=task.time_start,
+                    time_end=task.time_end,
+                    is_completed=0,
+                    is_archived=0,
+                )
             )
-        )
-        db.add(
-            DBReviewLog(
-                note_id=note.id,
-                time=now_str,
-                grade=int(rating) if rating is not None else 4,
-                feedback=f"快速完成複習，排程 +{interval_days} 天後再次複習（{next_review_date}）",
+            db.add(
+                DBReviewLog(
+                    note_id=note.id,
+                    time=now_str,
+                    grade=int(rating) if rating is not None else 4,
+                    feedback=f"快速完成複習，排程 +{interval_days} 天後再次複習（{next_review_date}）",
+                )
             )
-        )
-    elif note.pattern == "C" and rating is not None:
-        grade = int(rating)
-        ease_factor = note.ease_factor
-        repetitions = note.repetitions
-        interval_days = note.interval_days
-        
-        if grade >= 3:
-            if repetitions == 0:
-                interval_days = 1
-            elif repetitions == 1:
-                interval_days = 6
+        elif note.pattern == "C" and rating is not None:
+            grade = int(rating)
+            ease_factor = note.ease_factor
+            repetitions = note.repetitions
+            interval_days = note.interval_days
+
+            if grade >= 3:
+                if repetitions == 0:
+                    raw_interval_days = 1
+                elif repetitions == 1:
+                    raw_interval_days = 6
+                else:
+                    raw_interval_days = max(1, int(round(max(1, interval_days) * ease_factor)))
+                repetitions += 1
+                graduated = raw_interval_days >= SM2_GRADUATION_INTERVAL_DAYS
             else:
-                interval_days = min(MAX_SM2_INTERVAL_DAYS, int(round(interval_days * ease_factor)))
-            repetitions += 1
-        else:
-            repetitions = 0
-            interval_days = 1
-            
-        ease_factor = ease_factor + (0.1 - (5 - grade) * (0.08 + (5 - grade) * 0.02))
-        if ease_factor < 1.3:
-            ease_factor = 1.3
-            
-        note.ease_factor = ease_factor
-        note.repetitions = repetitions
-        note.interval_days = interval_days
-        note.last_reviewed_at = task.completed_at
-        
-        anchor_date = actual_date if anchor_option == "A" else task.scheduled_date
-        next_review_date = add_days(anchor_date, interval_days)
-        note.next_review_date = next_review_date
-        
-        # Schedule single next Revision Task
-        next_task = DBTask(
-            note_id=note.id,
-            type="revision",
-            scheduled_date=next_review_date,
-            revision_number=task.revision_number + 1,
-            time_start=task.time_start,
-            time_end=task.time_end,
-            is_completed=0,
-            is_archived=0
-        )
-        db.add(next_task)
-        
-        # Create log entry in review_logs
-        review_log = DBReviewLog(
-            note_id=note.id,
-            time=now_str,
-            grade=grade,
-            feedback=f"第 {task.revision_number} 次複習（評分: {grade}，下一間隔: {interval_days}天）"
-        )
-        db.add(review_log)
+                repetitions = 0
+                raw_interval_days = 1
+                graduated = False
+
+            ease_factor = ease_factor + (0.1 - (5 - grade) * (0.08 + (5 - grade) * 0.02))
+            if ease_factor < 1.3:
+                ease_factor = 1.3
+
+            note.ease_factor = ease_factor
+            note.repetitions = repetitions
+            note.interval_days = raw_interval_days
+            note.last_reviewed_at = task.completed_at
+
+            if graduated:
+                note.next_review_date = None
+                review_log = DBReviewLog(
+                    note_id=note.id,
+                    time=now_str,
+                    grade=grade,
+                    feedback=f"第 {task.revision_number} 次複習（評分: {grade}，推算間隔 {raw_interval_days} 天 ≥ 365 天，已完成長期記憶排程）",
+                )
+                db.add(review_log)
+            else:
+                anchor_date = actual_date if anchor_option == "A" else task.scheduled_date
+                next_review_date = add_days(anchor_date, raw_interval_days)
+                note.next_review_date = next_review_date
+
+                # Schedule single next Revision Task
+                next_task = DBTask(
+                    note_id=note.id,
+                    type="revision",
+                    scheduled_date=next_review_date,
+                    revision_number=task.revision_number + 1,
+                    time_start=task.time_start,
+                    time_end=task.time_end,
+                    is_completed=0,
+                    is_archived=0,
+                )
+                db.add(next_task)
+
+                # Create log entry in review_logs
+                review_log = DBReviewLog(
+                    note_id=note.id,
+                    time=now_str,
+                    grade=grade,
+                    feedback=f"第 {task.revision_number} 次複習（評分: {grade}，下一間隔: {raw_interval_days}天）",
+                )
+                db.add(review_log)
         
     # 3. Create a journal event
     db_event = DBJournalEvent(
@@ -540,7 +559,8 @@ def complete_task_endpoint(id: int, payload: dict, db: Session = Depends(get_db)
     
     return {
         "success": True,
-        "nextInterval": note.interval_days if note.pattern == "C" else None
+        "nextInterval": None if (graduated or task.type == "practice") else (note.interval_days if note.pattern == "C" else None),
+        "graduated": graduated,
     }
 
 # -----------------
@@ -559,13 +579,15 @@ def uncomplete_task_endpoint(id: int, db: Session = Depends(get_db), current_use
     task.completed_at = None
     task.user_rating = None
     
-    # 2. Delete generated subsequent task
+    # 2. Delete generated subsequent task & restore next_review_date if graduated
     if note and note.pattern == "C":
         db.query(DBTask).filter(
             DBTask.note_id == task.note_id,
             DBTask.revision_number == task.revision_number + 1,
             DBTask.is_completed == 0
         ).delete()
+        if note.next_review_date is None:
+            note.next_review_date = task.scheduled_date
         
     db.commit()
     return {"success": True}
@@ -775,11 +797,97 @@ def get_stats(db: Session = Depends(get_db), current_user: DBUser = Depends(get_
     """
     daily_points_list = db.execute(text(daily_points_sql), {"user_id": current_user.id}).mappings().all()
     
+    total_questions_answered = (
+        db.query(DBQuestionAttempt)
+        .filter(DBQuestionAttempt.user_id == current_user.id)
+        .count()
+    )
+    diff_rows = db.execute(
+        text(
+            "SELECT difficulty_stars, COUNT(*) as cnt FROM question_attempts "
+            "WHERE user_id = :user_id AND difficulty_stars BETWEEN 1 AND 5 "
+            "GROUP BY difficulty_stars"
+        ),
+        {"user_id": current_user.id},
+    ).mappings().all()
+    questions_by_difficulty = {str(s): 0 for s in range(1, 6)}
+    for r in diff_rows:
+        questions_by_difficulty[str(int(r["difficulty_stars"]))] = int(r["cnt"] or 0)
+
+    today_dt = datetime.strptime(today_str, "%Y-%m-%d").date()
+    heatmap_start_str = (today_dt - timedelta(days=364)).strftime("%Y-%m-%d")
+
+    task_activity_rows = db.execute(
+        text(
+            "SELECT COALESCE(NULLIF(substr(t.completed_at, 1, 10), ''), t.scheduled_date) as act_date, "
+            "COUNT(*) as task_count, "
+            "SUM(CASE WHEN t.type IN ('new', 'revision') THEN 1.0 "
+            "WHEN t.type = 'practice' THEN 0.5 ELSE 0.0 END) as pts "
+            "FROM tasks t JOIN notes n ON t.note_id = n.id "
+            "WHERE t.is_completed = 1 AND n.user_id = :user_id "
+            "GROUP BY act_date"
+        ),
+        {"user_id": current_user.id},
+    ).mappings().all()
+
+    attempt_activity_rows = db.execute(
+        text(
+            "SELECT substr(created_at, 1, 10) as act_date, COUNT(*) as q_count "
+            "FROM question_attempts WHERE user_id = :user_id GROUP BY act_date"
+        ),
+        {"user_id": current_user.id},
+    ).mappings().all()
+
+    activity_by_date = {}
+    for row in task_activity_rows:
+        d = str(row["act_date"] or "")[:10]
+        if len(d) == 10 and heatmap_start_str <= d <= today_str:
+            entry = activity_by_date.setdefault(d, {"tasks": 0, "questions": 0, "points": 0.0, "total": 0})
+            t_cnt = int(row["task_count"] or 0)
+            entry["tasks"] += t_cnt
+            entry["points"] = round(entry["points"] + float(row["pts"] or 0.0), 1)
+            entry["total"] += t_cnt
+
+    for row in attempt_activity_rows:
+        d = str(row["act_date"] or "")[:10]
+        if len(d) == 10 and heatmap_start_str <= d <= today_str:
+            entry = activity_by_date.setdefault(d, {"tasks": 0, "questions": 0, "points": 0.0, "total": 0})
+            q_cnt = int(row["q_count"] or 0)
+            entry["questions"] += q_cnt
+            entry["total"] += q_cnt
+
+    active_days = len(activity_by_date)
+    sorted_active_dates = sorted(datetime.strptime(d, "%Y-%m-%d").date() for d in activity_by_date.keys())
+    max_streak = 0
+    running = 0
+    prev_d = None
+    for d in sorted_active_dates:
+        if prev_d is not None and (d - prev_d).days == 1:
+            running += 1
+        else:
+            running = 1
+        if running > max_streak:
+            max_streak = running
+        prev_d = d
+
+    current_streak = 0
+    active_date_set = set(activity_by_date.keys())
+    cursor_dt = today_dt if today_str in active_date_set else (today_dt - timedelta(days=1))
+    while cursor_dt.strftime("%Y-%m-%d") in active_date_set:
+        current_streak += 1
+        cursor_dt -= timedelta(days=1)
+
     return {
         "totalCompletedNew": completed_new,
         "totalCompletedRevision": completed_revision,
         "totalCompletedPractice": completed_practice,
         "totalNotes": total_notes,
+        "totalQuestionsAnswered": total_questions_answered,
+        "questionsByDifficulty": questions_by_difficulty,
+        "activityHeatmap": activity_by_date,
+        "activeDays": active_days,
+        "currentStreak": current_streak,
+        "maxStreak": max_streak,
         "categories": categories_with_time,
         "overdueCount": overdue_count,
         "deficitPoints": round(deficit_points, 1),
@@ -1032,28 +1140,40 @@ def schedule_task_from_library_note(
     if not note:
         raise HTTPException(status_code=404, detail="Library note not found")
 
-    note.type = payload.type
-    note.pattern = payload.pattern
-    note.first_date = payload.first_date
-    note.next_review_date = payload.first_date
+    if payload.type == "practice":
+        initial_task = DBTask(
+            note_id=note.id,
+            type="practice",
+            scheduled_date=payload.first_date,
+            revision_number=0,
+            time_start=payload.time_start,
+            time_end=payload.time_end,
+        )
+        remarks = "Practice session"
+    else:
+        note.type = payload.type
+        note.pattern = payload.pattern
+        note.first_date = payload.first_date
+        note.next_review_date = payload.first_date
 
-    # Schedule ONLY ONE task at a time; increment series counter monotonically (+1)
-    max_rev = (
-        db.query(DBTask.revision_number)
-        .filter(DBTask.note_id == note.id)
-        .order_by(DBTask.revision_number.desc())
-        .first()
-    )
-    next_rev_num = (int(max_rev[0]) + 1) if max_rev is not None else 0
+        # Schedule ONLY ONE task at a time; increment series counter monotonically (+1)
+        max_rev = (
+            db.query(DBTask.revision_number)
+            .filter(DBTask.note_id == note.id)
+            .order_by(DBTask.revision_number.desc())
+            .first()
+        )
+        next_rev_num = (int(max_rev[0]) + 1) if max_rev is not None else 0
 
-    initial_task = DBTask(
-        note_id=note.id,
-        type=payload.type if next_rev_num == 0 else "revision",
-        scheduled_date=payload.first_date,
-        revision_number=next_rev_num,
-        time_start=payload.time_start,
-        time_end=payload.time_end,
-    )
+        initial_task = DBTask(
+            note_id=note.id,
+            type=payload.type if next_rev_num == 0 else "revision",
+            scheduled_date=payload.first_date,
+            revision_number=next_rev_num,
+            time_start=payload.time_start,
+            time_end=payload.time_end,
+        )
+        remarks = f"Pattern {payload.pattern}"
     db.add(initial_task)
 
     db.add(
@@ -1061,7 +1181,7 @@ def schedule_task_from_library_note(
             user_id=user_id,
             type="note_created",
             title=f"Scheduled: {note.title}",
-            remarks=f"Pattern {payload.pattern}",
+            remarks=remarks,
             event_date=payload.first_date,
             note_id=note.id,
             created_at=datetime.utcnow().isoformat(),
@@ -1074,6 +1194,56 @@ def schedule_task_from_library_note(
         "note_id": note.id,
         "task_id": initial_task.id,
         "scheduled_date": payload.first_date,
+    }
+
+
+class PracticeLogRequest(BaseModel):
+    note_id: int
+    scheduled_date: Optional[str] = None
+    questions_answered: int = 0
+
+
+@router.post("/tasks/practice-log", status_code=201)
+def log_completed_practice_task(
+    payload: PracticeLogRequest,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Records a completed standalone Practice task (0.5 pt) on Calendar without altering SM-2 revision schedule."""
+    note = db.query(DBNote).filter(DBNote.id == payload.note_id, DBNote.user_id == current_user.id).first()
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found")
+
+    target_date = (payload.scheduled_date or "").strip() or datetime.now().strftime("%Y-%m-%d")
+    now_iso = datetime.now().isoformat()
+
+    practice_task = DBTask(
+        note_id=note.id,
+        type="practice",
+        scheduled_date=target_date,
+        revision_number=0,
+        is_completed=1,
+        completed_at=now_iso,
+        is_archived=0,
+    )
+    db.add(practice_task)
+    db.add(
+        DBJournalEvent(
+            user_id=current_user.id,
+            type="review_done",
+            title=f"完成練習: {note.title}",
+            remarks=f"主動回憶測驗練習（完成 {max(0, int(payload.questions_answered))} 題）",
+            event_date=target_date,
+            note_id=note.id,
+            created_at=now_iso,
+        )
+    )
+    db.commit()
+    db.refresh(practice_task)
+    return {
+        "ok": True,
+        "task_id": practice_task.id,
+        "scheduled_date": target_date,
     }
 
 
@@ -1603,6 +1773,128 @@ def create_manual_question(
     }
 
 
+_MASTERY_INTERVAL_DAYS = {0: 1, 1: 1, 2: 2, 3: 5, 4: 14, 5: 30}
+
+
+class QuestionAttemptRequest(BaseModel):
+    note_id: Optional[int] = None
+    question_id: str = Field(..., min_length=1)
+    difficulty_stars: Optional[QuestionDifficulty] = None
+    is_correct: Optional[bool] = None
+    mastery_rating: Optional[int] = Field(default=None, ge=1, le=5)
+    mode: str = "quiz"
+    update_only: bool = False
+
+
+@router.post("/questions/attempt")
+def record_question_attempt(
+    payload: QuestionAttemptRequest,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Records a per-question attempt and updates the user's question mastery score & next review date."""
+    now_iso = datetime.now().isoformat()
+    today_str = datetime.now().strftime("%Y-%m-%d")
+
+    mastery = (
+        db.query(DBQuestionMastery)
+        .filter(
+            DBQuestionMastery.user_id == current_user.id,
+            DBQuestionMastery.question_id == payload.question_id,
+        )
+        .first()
+    )
+    existing_score = int(mastery.mastery_score) if mastery else 0
+
+    if payload.mastery_rating is not None:
+        new_score = int(payload.mastery_rating)
+    elif payload.is_correct is True:
+        new_score = min(5, max(2, existing_score + 1))
+    elif payload.is_correct is False:
+        new_score = 1
+    else:
+        new_score = max(1, existing_score)
+
+    interval_days = _MASTERY_INTERVAL_DAYS.get(new_score, 1)
+    next_review_date = add_days(today_str, interval_days)
+
+    if not mastery:
+        mastery = DBQuestionMastery(
+            user_id=current_user.id,
+            note_id=payload.note_id,
+            question_id=payload.question_id,
+            difficulty_stars=payload.difficulty_stars,
+            mastery_score=new_score,
+            attempts=0,
+            correct_count=0,
+            last_practiced_at=now_iso,
+            next_review_date=next_review_date,
+        )
+        db.add(mastery)
+    else:
+        if payload.note_id is not None and mastery.note_id is None:
+            mastery.note_id = payload.note_id
+        if payload.difficulty_stars is not None:
+            mastery.difficulty_stars = payload.difficulty_stars
+        mastery.mastery_score = new_score
+        mastery.last_practiced_at = now_iso
+        mastery.next_review_date = next_review_date
+
+    if not payload.update_only:
+        mastery.attempts = int(mastery.attempts or 0) + 1
+        if payload.is_correct is True or (payload.mastery_rating is not None and payload.mastery_rating >= 4):
+            mastery.correct_count = int(mastery.correct_count or 0) + 1
+        db.add(
+            DBQuestionAttempt(
+                user_id=current_user.id,
+                note_id=payload.note_id,
+                question_id=payload.question_id,
+                difficulty_stars=payload.difficulty_stars,
+                is_correct=payload.is_correct,
+                mastery_rating=payload.mastery_rating,
+                mode=payload.mode,
+                created_at=now_iso,
+            )
+        )
+
+    db.commit()
+    db.refresh(mastery)
+    return {
+        "ok": True,
+        "question_id": payload.question_id,
+        "mastery_score": mastery.mastery_score,
+        "attempts": mastery.attempts,
+        "correct_count": mastery.correct_count,
+        "last_practiced_at": mastery.last_practiced_at,
+        "next_review_date": mastery.next_review_date,
+    }
+
+
+@router.get("/questions/mastery")
+def get_question_mastery(
+    note_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Returns per-question mastery records for the current user (optionally filtered by note_id)."""
+    query = db.query(DBQuestionMastery).filter(DBQuestionMastery.user_id == current_user.id)
+    if note_id is not None:
+        query = query.filter(DBQuestionMastery.note_id == note_id)
+    rows = query.all()
+    return {
+        "mastery": {
+            row.question_id: {
+                "mastery_score": int(row.mastery_score or 0),
+                "attempts": int(row.attempts or 0),
+                "correct_count": int(row.correct_count or 0),
+                "last_practiced_at": row.last_practiced_at,
+                "next_review_date": row.next_review_date,
+            }
+            for row in rows
+        }
+    }
+
+
 class PickPathRequest(BaseModel):
     mode: str = "folder"  # "folder" | "file"
 
@@ -2056,6 +2348,7 @@ def record_review_by_source(
 
     actual_date_str = (payload.actual_date or "").strip() or today_str
     anchor_date = actual_date_str if payload.anchor_option == "A" else pending_task.scheduled_date
+    graduated = False
 
     if payload.mode == "custom_date":
         if not payload.next_review_date:
@@ -2070,22 +2363,24 @@ def record_review_by_source(
             anchor_dt = datetime.strptime(today_str, "%Y-%m-%d")
         interval_days = max(1, (target_dt - anchor_dt).days)
         reps += 1
-        next_review_date = payload.next_review_date.strip()
+        next_review_date: Optional[str] = payload.next_review_date.strip()
     else:
         q = payload.rating
         if q < 3:
             reps = 0
             interval_days = 1
+            graduated = False
         else:
             if reps == 0:
                 interval_days = 1
             elif reps == 1:
                 interval_days = 6
             else:
-                interval_days = max(1, min(365, round(max(1, prev_interval) * ef)))
+                interval_days = max(1, int(round(max(1, prev_interval) * ef)))
             reps += 1
+            graduated = interval_days >= SM2_GRADUATION_INTERVAL_DAYS
         ef = max(1.3, ef + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02)))
-        next_review_date = add_days(anchor_date, interval_days)
+        next_review_date = None if graduated else add_days(anchor_date, interval_days)
 
     note.ease_factor = round(ef, 4)
     note.repetitions = reps
@@ -2093,26 +2388,27 @@ def record_review_by_source(
     note.last_reviewed_at = now_iso
     note.next_review_date = next_review_date
 
-    existing_next = (
-        db.query(DBTask)
-        .filter(
-            DBTask.note_id == note.id,
-            DBTask.is_completed == 0,
-            DBTask.is_archived == 0,
-            DBTask.scheduled_date == next_review_date,
-        )
-        .first()
-    )
-    if not existing_next:
-        db.add(
-            DBTask(
-                note_id=note.id,
-                type="revision",
-                scheduled_date=next_review_date,
-                revision_number=reps + 1,
-                is_completed=0,
+    if not graduated and next_review_date is not None:
+        existing_next = (
+            db.query(DBTask)
+            .filter(
+                DBTask.note_id == note.id,
+                DBTask.is_completed == 0,
+                DBTask.is_archived == 0,
+                DBTask.scheduled_date == next_review_date,
             )
+            .first()
         )
+        if not existing_next:
+            db.add(
+                DBTask(
+                    note_id=note.id,
+                    type="revision",
+                    scheduled_date=next_review_date,
+                    revision_number=reps + 1,
+                    is_completed=0,
+                )
+            )
 
     db.add(
         DBReviewLog(
@@ -2127,7 +2423,7 @@ def record_review_by_source(
             user_id=current_user.id,
             type="review_done",
             title=note.title,
-            remarks=f"{payload.mode.upper()} · grade={payload.rating} · next={next_review_date}",
+            remarks=f"{payload.mode.upper()} · grade={payload.rating} · next={'graduated' if graduated else next_review_date}",
             event_date=actual_date_str,
             note_id=note.id,
             created_at=now_iso,
@@ -2147,6 +2443,7 @@ def record_review_by_source(
         interval_days=interval_days,
         ease_factor=note.ease_factor,
         repetitions=reps,
+        graduated=graduated,
     )
 
 

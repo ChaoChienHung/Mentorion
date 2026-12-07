@@ -137,6 +137,7 @@ class ExternalReviewRecordResponse(BaseModel):
     interval_days: Optional[int] = None
     ease_factor: Optional[float] = None
     repetitions: Optional[int] = None
+    graduated: bool = False
 
 
 class TrackedSourceItem(BaseModel):

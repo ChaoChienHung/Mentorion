@@ -70,11 +70,56 @@ export interface DailyPoints {
   completed_points: number;
 }
 
+export type QuestionDifficultyStars = 1 | 2 | 3 | 4 | 5;
+
+export interface QuizQuestion {
+  id?: string;
+  type:
+    | "mcq"
+    | "short_answer"
+    | "true_false"
+    | "open"
+    | "short_essay"
+    | "essay"
+    | "fill_in_blank";
+  bloom_level?: "recall" | "understand" | "apply" | "analyze" | null;
+  difficulty?: QuestionDifficultyStars | number | null;
+  prompt: string;
+  options?: string[];
+  answer?: string | boolean;
+  blanks?: string[];
+  rubric?: string[];
+  reference_points?: string[];
+  explanation?: string;
+  source: "sidecar" | "inline_schema" | "llm" | "bank" | "manual";
+}
+
+export interface QuestionMasteryItem {
+  mastery_score: number;
+  attempts: number;
+  correct_count: number;
+  last_practiced_at: string | null;
+  next_review_date: string | null;
+}
+
+export interface ActivityHeatmapDay {
+  tasks: number;
+  questions: number;
+  points: number;
+  total: number;
+}
+
 export interface StatsResponse {
   totalCompletedNew: number;
   totalCompletedRevision: number;
   totalCompletedPractice: number;
   totalNotes: number;
+  totalQuestionsAnswered?: number;
+  questionsByDifficulty?: Record<string, number>;
+  activityHeatmap?: Record<string, ActivityHeatmapDay>;
+  activeDays?: number;
+  currentStreak?: number;
+  maxStreak?: number;
   categories: CategoryStat[];
   overdueCount: number;
   deficitPoints: number;

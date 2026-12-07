@@ -17,6 +17,7 @@ import type { Note, Task } from "../types";
 import { QuizPanel } from "./QuizPanel";
 import { ManualQuestionComposer } from "./ManualQuestionComposer";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
+import { toLocalDateStr } from "../utils/date";
 import { renderMentorionMarkdown } from "../utils/markdown";
 
 interface EditorialReaderViewProps {
@@ -25,6 +26,8 @@ interface EditorialReaderViewProps {
   lang: MentorionLang;
   onCopyQuizPrompt: (note: Note) => void;
   onNoteCreated: () => void;
+  onPracticeLogged?: () => Promise<void> | void;
+  onOpenRevisionTask?: (task: Task) => void;
 }
 
 export function EditorialReaderView({
@@ -33,6 +36,8 @@ export function EditorialReaderView({
   lang,
   onCopyQuizPrompt,
   onNoteCreated,
+  onPracticeLogged,
+  onOpenRevisionTask,
 }: EditorialReaderViewProps) {
   const t = MENTORION_COPY[lang];
   // Default to null -> Library Index view (never auto-jumps into the first article)
@@ -489,17 +494,43 @@ export function EditorialReaderView({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setQuizOpen(true);
-              setDrawerOpen(false);
-            }}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
-          >
-            <Sparkles size={14} />
-            <span>{t.startQuiz}</span>
-          </button>
+          {(() => {
+            const todayStr = toLocalDateStr();
+            const dueRevisionTask = tasks
+              .filter(
+                (item) =>
+                  item.note_id === activeNote.id &&
+                  !item.is_completed &&
+                  !item.is_archived &&
+                  item.type !== "practice" &&
+                  item.scheduled_date <= todayStr,
+              )
+              .sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date) || a.id - b.id)[0];
+
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  if (dueRevisionTask && onOpenRevisionTask) {
+                    onOpenRevisionTask(dueRevisionTask);
+                  } else {
+                    setQuizOpen(true);
+                  }
+                  setDrawerOpen(false);
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
+              >
+                <Sparkles size={14} />
+                <span>
+                  {dueRevisionTask && onOpenRevisionTask
+                    ? lang === "zh-Hant"
+                      ? "開始今日複習測驗"
+                      : "Start Due Revision"
+                    : t.startQuiz}
+                </span>
+              </button>
+            );
+          })()}
 
           <button
             type="button"
@@ -573,7 +604,12 @@ export function EditorialReaderView({
               <span>
                 {lang === "zh-Hant" ? "下次排程" : "Next"}:{" "}
                 <strong className="text-zinc-900">
-                  {nextReviewDateByNote.get(activeNote.id) || "-"}
+                  {nextReviewDateByNote.get(activeNote.id) ||
+                    (!activeNote.next_review_date && activeNote.interval_days >= 365
+                      ? lang === "zh-Hant"
+                        ? "已畢業"
+                        : "Graduated"
+                      : "-")}
                 </strong>
               </span>
               <span>·</span>
@@ -612,7 +648,14 @@ export function EditorialReaderView({
           }}
         >
           <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl">
-            <QuizPanel note={activeNote} lang={lang} onClose={() => setQuizOpen(false)} />
+            <QuizPanel
+              note={activeNote}
+              lang={lang}
+              standalone
+              mode="practice"
+              onPracticeLogged={onPracticeLogged}
+              onClose={() => setQuizOpen(false)}
+            />
           </div>
         </div>
       )}

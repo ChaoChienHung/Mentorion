@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from typing import Annotated, List, Literal, Optional, Union
-from pydantic import BaseModel, Field, model_validator
+from typing import Annotated, Any, List, Literal, Optional, Union
+from pydantic import BaseModel, BeforeValidator, Field, model_validator
 
 QuestionSource = Literal["sidecar", "inline_schema", "llm", "bank", "manual"]
 QuestionType = Literal[
@@ -14,7 +14,35 @@ QuestionType = Literal[
     "fill_in_blank",
 ]
 BloomLevel = Literal["recall", "understand", "apply", "analyze"]
-QuestionDifficulty = Literal["beginner", "medium", "hard"]
+
+_LEGACY_DIFFICULTY_MAP = {
+    "beginner": 2,
+    "medium": 3,
+    "hard": 4,
+}
+
+
+def _coerce_difficulty_stars(value: Any) -> Optional[int]:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError("difficulty must be an integer 1..5 (not bool)")
+    if isinstance(value, int):
+        if 1 <= value <= 5:
+            return value
+        raise ValueError("difficulty must be between 1 and 5")
+    if isinstance(value, str):
+        s = value.strip().lower()
+        if not s:
+            return None
+        if s in _LEGACY_DIFFICULTY_MAP:
+            return _LEGACY_DIFFICULTY_MAP[s]
+        if s in {"1", "2", "3", "4", "5"}:
+            return int(s)
+    raise ValueError("difficulty must be an integer 1..5 (or legacy beginner/medium/hard)")
+
+
+QuestionDifficulty = Annotated[Literal[1, 2, 3, 4, 5], BeforeValidator(_coerce_difficulty_stars)]
 
 
 class BaseQuizQuestion(BaseModel):

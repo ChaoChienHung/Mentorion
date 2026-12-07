@@ -106,3 +106,32 @@ class NoteResource(Base):
     created_at = Column(String, nullable=False)
 
 
+class QuestionAttempt(Base):
+    __tablename__ = "question_attempts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, server_default="1", index=True)
+    note_id = Column(Integer, ForeignKey("notes.id", ondelete="SET NULL"), nullable=True, index=True)
+    question_id = Column(String, nullable=False, index=True)
+    difficulty_stars = Column(Integer, nullable=True)
+    is_correct = Column(Boolean, nullable=True)
+    mastery_rating = Column(Integer, nullable=True)
+    mode = Column(String, nullable=False, default="quiz")
+    created_at = Column(String, nullable=False)
+
+
+class QuestionMastery(Base):
+    __tablename__ = "question_mastery"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, server_default="1", index=True)
+    note_id = Column(Integer, ForeignKey("notes.id", ondelete="SET NULL"), nullable=True, index=True)
+    question_id = Column(String, nullable=False, index=True)
+    difficulty_stars = Column(Integer, nullable=True)
+    mastery_score = Column(Integer, nullable=False, default=0)
+    attempts = Column(Integer, nullable=False, default=0)
+    correct_count = Column(Integer, nullable=False, default=0)
+    last_practiced_at = Column(String, nullable=True)
+    next_review_date = Column(String, nullable=True)
+
+

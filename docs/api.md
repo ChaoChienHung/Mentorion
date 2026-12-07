@@ -91,6 +91,13 @@ Request body（概念）：
 - `POST /api/resources/{resource_id}/summarize`：使用 `Scraper` 抓取網頁內容並由目前 LLM 生成重點摘要。
 - `POST /api/resources/cross-source-quiz`：結合原筆記與勾選的外部資源（含摘要）生成跨來源進階測驗題並去重存入集中題庫。
 
-題目支援選填 `difficulty`：`beginner`、`medium`、`hard`。手動新增可指定，AI 出題會被要求標示；舊題及未標示的題目保留為 null，不會自動推測分級。
+題目支援選填 1–5 星難度 `difficulty`（整數 `1 | 2 | 3 | 4 | 5`，並向下相容讀取舊字串 `beginner→2`、`medium→3`、`hard→4`）。手動新增可指定，AI 出題會被要求標示；舊題及未標示的題目保留為 null，不會自動推測分級。
 
-`POST /api/quiz/generate` 接受選填 `difficulty` 作為出題目標；回傳標籤由模型提供，並非保證符合目標。未提供時讓模型按題目判斷。
+`POST /api/quiz/generate` 接受選填 `difficulty`（`1..5`）作為出題目標；回傳標籤由模型提供，並非保證符合目標。未提供時讓模型按題目判斷。
+
+## Practice 記錄、單題熟練度與統計
+
+- `POST /api/tasks/practice-log`：於閱讀頁完成獨立測驗後，依使用者確認記錄一筆當日已完成 `practice` 任務（0.5 pt），不動既有 SM-2 `revision` 排程。
+- `POST /api/questions/attempt`：記錄單題作答（含 `difficulty_stars`、`is_correct`、`mastery_rating` 與 `update_only`）並更新該題在 SQLite `question_mastery` 的熟練度分數與單題下次複習日。
+- `GET /api/questions/mastery?note_id=<id>`：取得使用者各題熟練度與單題排程狀態。
+- `GET /api/stats`：除任務與時間統計外，回傳 `totalQuestionsAnswered`、`questionsByDifficulty`（`1`–`5` 星各完成題數）與近一年 `activityHeatmap`、`activeDays`、`currentStreak`、`maxStreak`。
