@@ -97,7 +97,11 @@ Request body（概念）：
 
 ## Practice 記錄、單題熟練度與統計
 
-- `POST /api/tasks/practice-log`：於閱讀頁完成獨立測驗後，依使用者確認記錄一筆當日已完成 `practice` 任務（0.5 pt），不動既有 SM-2 `revision` 排程。
-- `POST /api/questions/attempt`：記錄單題作答（含 `difficulty_stars`、`is_correct`、`mastery_rating` 與 `update_only`）並更新該題在 SQLite `question_mastery` 的熟練度分數與單題下次複習日。
-- `GET /api/questions/mastery?note_id=<id>`：取得使用者各題熟練度與單題排程狀態。
+- `POST /api/tasks/from-note`：建立筆記排程時，強制「每篇筆記最多同時存在一筆待辦 Revision」（重複建立非 `practice` 排程回傳 `409`）；`practice` 任務不受限制。
+- `POST /api/tasks/{id}/complete`：動態推進 Pattern A（`2ⁿ`）、Pattern B（`3ⁿ`）與 Pattern C（SM-2）並更新 `note.next_review_date`（間隔 `>= 365` 天時畢業不再續排）；`practice` 任務僅標記完成，不衍生下一筆 `revision`。
+- `DELETE /api/notes/{id}` 與 `DELETE /api/library/notes/{note_id}`：同步終止並刪除所有關聯的 `tasks`。
+- `POST /api/tasks/practice-log`：於閱讀頁或「綜合強化練習」完成測驗後，依使用者確認記錄一筆當日已完成 `practice` 任務（0.5 pt；`note_id` 可為 `null` 以寫入跨筆記綜合練習），不動既有 `revision` 排程。
+- `POST /api/quiz/pool`：依選定多篇 `note_ids` 回傳跨筆記題目池、各題所屬筆記目前有效 Revision Pattern 與 `question_mastery` 狀態。
+- `POST /api/questions/attempt` 與 `POST /api/questions/attempts/batch`：於提交測驗時批次寫入單題作答（含 `difficulty_stars` 與 `is_correct`），採用單軌純對錯啟發式更新 `question_mastery`（對 `+1`、錯 `-1`，範圍 `0–5`，不維護第二套單題排程）。
+- `GET /api/questions/mastery?note_id=<id>`：取得使用者各題熟練度分數與 `last_practiced_at`。
 - `GET /api/stats`：除任務與時間統計外，回傳 `totalQuestionsAnswered`、`questionsByDifficulty`（`1`–`5` 星各完成題數）與近一年 `activityHeatmap`、`activeDays`、`currentStreak`、`maxStreak`。

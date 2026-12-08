@@ -2,16 +2,24 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
+from backend.app.api.v1.dependencies import limiter
 from backend.app.db.base import Base
-from backend.app.db.models import Note as DBNote
+from backend.app.db.dependency import get_db
+from backend.app.db.models import Note as DBNote, User as DBUser
+from backend.app.domain import question_bank as qb_domain
 from backend.app.domain.question_bank import (
     append_questions_for_note,
+    delete_question_for_note,
     get_questions_for_note,
+    update_question_for_note,
     verify_bidirectional_consistency,
 )
+from backend.app.main import app
 from backend.app.domain.quiz_engine import grade_essay_via_function_calling
 from backend.app.schemas.quiz import MCQQuestion, ShortEssayQuestion
 
@@ -133,3 +141,129 @@ def test_grade_essay_via_function_calling_mock():
     assert len(res.correct_points) == 1
     assert len(res.corrections) == 1
     assert len(res.suggestions) == 1
+
+
+def test_update_and_delete_question_preserves_bidirectional_consistency():
+    db = _make_memory_db()
+    note = _create_note(db)
+    with tempfile.TemporaryDirectory() as tmp:
+        bank_path = Path(tmp) / "questions.json"
+        q1 = MCQQuestion(
+            prompt="Which algorithm partitions data into k clusters?",
+            options=["K-means", "PCA", "Naive Bayes"],
+            answer="K-means",
+            difficulty=2,
+            source="manual",
+        )
+        added, _ = append_questions_for_note(db, note, [q1], bank_path)
+        assert len(added) == 1
+        qid = added[0].id
+        assert qid
+
+        updated_spec = MCQQuestion(
+            prompt="Which unsupervised algorithm partitions points into k clusters by centroid?",
+            options=["K-means", "PCA", "SVM"],
+            answer="K-means",
+            difficulty=3,
+            explanation="K-means iteratively minimizes within-cluster variance.",
+            source="llm",  # update_question_for_note must preserve original source='manual'
+        )
+        updated = update_question_for_note(db, note, qid, updated_spec, bank_path)
+        assert updated is not None
+        assert updated.id == qid
+        assert updated.source == "manual"
+        assert updated.difficulty == 3
+        assert updated.options == ["K-means", "PCA", "SVM"]
+        assert verify_bidirectional_consistency(db, bank_path) == []
+
+        assert delete_question_for_note(db, note, qid, bank_path) is True
+        assert delete_question_for_note(db, note, qid, bank_path) is False
+        assert get_questions_for_note(db, note, bank_path) == []
+        assert verify_bidirectional_consistency(db, bank_path) == []
+
+
+def test_note_questions_crud_endpoints(tmp_path, monkeypatch):
+    limiter.store.clear()
+    monkeypatch.setattr(qb_domain, "DEFAULT_QUESTION_BANK_PATH", tmp_path / "questions.json")
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    client = TestClient(app)
+
+    try:
+        db = TestingSessionLocal()
+        try:
+            user = DBUser(
+                username="local",
+                email="local@mentorion.app",
+                hashed_password="local",
+                is_active=True,
+                created_at="2026-12-08T00:00:00Z",
+            )
+            db.add(user)
+            db.commit()
+            note = _create_note(db)
+            note_id = note.id
+        finally:
+            db.close()
+
+        create_res = client.post(
+            "/api/questions/manual",
+            json={
+                "note_id": note_id,
+                "type": "mcq",
+                "prompt": "Original MCQ prompt?",
+                "options": ["Option A", "Option B"],
+                "answer": "Option A",
+                "difficulty": 2,
+            },
+        )
+        assert create_res.status_code == 201
+        qid = create_res.json()["question"]["id"]
+
+        list_res = client.get(f"/api/notes/{note_id}/questions")
+        assert list_res.status_code == 200
+        assert len(list_res.json()["questions"]) == 1
+        assert list_res.json()["questions"][0]["prompt"] == "Original MCQ prompt?"
+
+        update_res = client.put(
+            f"/api/notes/{note_id}/questions/{qid}",
+            json={
+                "type": "mcq",
+                "prompt": "Updated MCQ prompt?",
+                "options": ["Choice 1", "Choice 2", "Choice 3"],
+                "answer": "Choice 2",
+                "difficulty": 4,
+                "explanation": "Choice 2 is correct.",
+            },
+        )
+        assert update_res.status_code == 200
+        updated_q = update_res.json()["question"]
+        assert updated_q["id"] == qid
+        assert updated_q["prompt"] == "Updated MCQ prompt?"
+        assert updated_q["answer"] == "Choice 2"
+        assert updated_q["difficulty"] == 4
+
+        del_res = client.delete(f"/api/notes/{note_id}/questions/{qid}")
+        assert del_res.status_code == 200
+        assert del_res.json()["deleted_id"] == qid
+        assert del_res.json()["total_for_note"] == 0
+
+        del_again = client.delete(f"/api/notes/{note_id}/questions/{qid}")
+        assert del_again.status_code == 404
+    finally:
+        app.dependency_overrides.clear()

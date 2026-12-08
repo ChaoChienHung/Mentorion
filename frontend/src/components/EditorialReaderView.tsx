@@ -8,14 +8,16 @@ import {
   Clock,
   Copy,
   Menu,
+  Play,
   Plus,
   Search,
-  Sparkles,
+  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 import type { Note, Task } from "../types";
 import { QuizPanel } from "./QuizPanel";
-import { ManualQuestionComposer } from "./ManualQuestionComposer";
+import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
+import { ConfirmDialog } from "./FeedbackOverlay";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
 import { toLocalDateStr } from "../utils/date";
 import { renderMentorionMarkdown } from "../utils/markdown";
@@ -47,7 +49,7 @@ export function EditorialReaderView({
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [quizOpen, setQuizOpen] = useState(false);
-  const [addQuestionOpen, setAddQuestionOpen] = useState(false);
+  const [questionManagerOpen, setQuestionManagerOpen] = useState(false);
 
   useEffect(() => {
     if (!quizOpen) return;
@@ -62,6 +64,8 @@ export function EditorialReaderView({
   const [draftCategory, setDraftCategory] = useState("General");
   const [draftContent, setDraftContent] = useState("");
   const [savingNote, setSavingNote] = useState(false);
+  const [pendingDeleteNote, setPendingDeleteNote] = useState<Note | null>(null);
+  const [deletingNote, setDeletingNote] = useState(false);
 
   // Map each note_id to its earliest pending review task date (fallback to note.next_review_date)
   const nextReviewDateByNote = useMemo(() => {
@@ -110,11 +114,18 @@ export function EditorialReaderView({
     });
   }, [notes, searchQuery, sortBy, nextReviewDateByNote]);
 
-  // Priority pending review tasks: deduplicated by note_id (keeps earliest pending task per note)
+  // Priority pending review tasks (Revision/New only, sorted earliest first)
+  const todayStr = toLocalDateStr();
   const priorityTasks = useMemo(() => {
     const noteIds = new Set(notes.map((n) => n.id));
     const sorted = tasks
-      .filter((tk) => !tk.is_completed && noteIds.has(tk.note_id))
+      .filter(
+        (tk) =>
+          !tk.is_completed &&
+          !tk.is_archived &&
+          tk.type !== "practice" &&
+          noteIds.has(tk.note_id),
+      )
       .sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date));
     const seen = new Set<number>();
     const deduped: Task[] = [];
@@ -132,6 +143,24 @@ export function EditorialReaderView({
     activeIndex >= 0
       ? sortedNotes[activeIndex]
       : notes.find((n) => n.id === selectedId) ?? null;
+
+  const activeNoteTasks = useMemo(() => {
+    if (!activeNote) return [];
+    return tasks
+      .filter((tk) => tk.note_id === activeNote.id && !tk.is_archived)
+      .sort(
+        (a, b) =>
+          Number(a.is_completed) - Number(b.is_completed) ||
+          b.scheduled_date.localeCompare(a.scheduled_date) ||
+          b.id - a.id,
+      );
+  }, [tasks, activeNote]);
+
+  const activeRevisionForNote = useMemo(
+    () =>
+      activeNoteTasks.find((tk) => !tk.is_completed && tk.type !== "practice") ?? null,
+    [activeNoteTasks],
+  );
   const prevNote = activeIndex > 0 ? sortedNotes[activeIndex - 1] : null;
   const nextNote =
     activeIndex >= 0 && activeIndex < sortedNotes.length - 1
@@ -149,17 +178,23 @@ export function EditorialReaderView({
     window.setTimeout(() => setCopiedId((curr) => (curr === note.id ? null : curr)), 2000);
   };
 
-  const handleDeleteNoteFromLibrary = async (note: Note) => {
-    const msg =
-      lang === "zh-Hant"
-        ? `確定要從筆記庫移除「${note.title}」及其相關複習排程嗎？（外部原始檔案不會被刪除）`
-        : `Remove "${note.title}" and its scheduled tasks from Library? (External Markdown files are never deleted.)`;
-    if (!window.confirm(msg)) return;
-    const res = await fetch(`/api/library/notes/${note.id}`, { method: "DELETE" });
-    if (res.ok) {
-      setSelectedId(null);
-      setDrawerOpen(false);
-      onNoteCreated();
+  const handleDeleteNoteFromLibrary = (note: Note) => {
+    setPendingDeleteNote(note);
+  };
+
+  const confirmDeleteNoteFromLibrary = async () => {
+    if (!pendingDeleteNote || deletingNote) return;
+    setDeletingNote(true);
+    try {
+      const res = await fetch(`/api/library/notes/${pendingDeleteNote.id}`, { method: "DELETE" });
+      if (res.ok) {
+        setPendingDeleteNote(null);
+        setSelectedId(null);
+        setDrawerOpen(false);
+        onNoteCreated();
+      }
+    } finally {
+      setDeletingNote(false);
     }
   };
 
@@ -388,12 +423,22 @@ export function EditorialReaderView({
         className="fixed left-0 md:left-72 top-0 bottom-0 w-7 z-30 flex items-center justify-start group cursor-pointer"
         title={lang === "zh-Hant" ? "移入開啟複習工具列" : "Hover to open review dock"}
       >
-        <div className="ml-1.5 px-1 py-4 rounded-r-lg bg-zinc-900/10 group-hover:bg-zinc-900 group-hover:text-white text-zinc-500 transition-all">
+        <div className="relative ml-1.5 px-1 py-4 rounded-r-lg bg-zinc-900/10 group-hover:bg-zinc-900 group-hover:text-white text-zinc-500 transition-all">
           <Menu size={14} />
+          {activeRevisionForNote && (
+            <span
+              className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-zinc-950 ring-2 ring-white"
+              title={
+                lang === "zh-Hant"
+                  ? `此筆記有待辦 Revision (${activeRevisionForNote.scheduled_date})`
+                  : `Pending Revision (${activeRevisionForNote.scheduled_date})`
+              }
+            />
+          )}
         </div>
       </div>
 
-      {/* Left Hover Overlay Drawer (Priority Review Tasks + Prev/Next + Utilities) */}
+      {/* Left Hover Overlay Drawer (Priority Review Tasks + Note Tasks & Practices + Utilities) */}
       <div
         onMouseLeave={() => setDrawerOpen(false)}
         className={`fixed left-0 md:left-72 top-0 bottom-0 w-80 z-40 bg-white/95 backdrop-blur-md border-r border-zinc-200 shadow-2xl p-6 flex flex-col justify-between transition-all duration-200 ease-out ${
@@ -402,7 +447,7 @@ export function EditorialReaderView({
             : "opacity-0 -translate-x-4 invisible pointer-events-none"
         }`}
       >
-        <div className="space-y-6 overflow-y-auto">
+        <div className="space-y-6 overflow-y-auto pr-1">
           <button
             type="button"
             onClick={() => {
@@ -415,10 +460,13 @@ export function EditorialReaderView({
             <span>{lang === "zh-Hant" ? "返回筆記庫目錄" : "Back to Library Index"}</span>
           </button>
 
-          {/* Priority Review Tasks Queue */}
+          {/* Section 1: Priority Review Tasks Queue (All notes needing review) */}
           <div className="space-y-2.5">
-            <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-400 font-semibold">
-              {lang === "zh-Hant" ? "優先複習任務" : "Priority Review Queue"}
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-400 font-semibold">
+                {lang === "zh-Hant" ? "待辦複習" : "Due Reviews"}
+              </div>
+              <span className="text-[10px] font-mono text-zinc-400">{priorityTasks.length}</span>
             </div>
             {priorityTasks.length === 0 ? (
               <p className="text-xs text-zinc-400">
@@ -426,32 +474,126 @@ export function EditorialReaderView({
               </p>
             ) : (
               <div className="space-y-1.5">
-                {priorityTasks.map((tk) => (
-                  <button
-                    key={tk.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedId(tk.note_id);
-                      setQuizOpen(false);
-                      setDrawerOpen(false);
-                    }}
-                    className={`w-full text-left px-3 py-2.5 rounded-xl border transition-colors cursor-pointer ${
-                      tk.note_id === activeNote.id
-                        ? "bg-zinc-950 text-white border-zinc-950"
-                        : "bg-zinc-50 hover:bg-zinc-100 text-zinc-800 border-zinc-200"
-                    }`}
-                  >
-                    <div className="text-xs font-semibold truncate">{tk.note_title}</div>
-                    <div
-                      className={`text-[11px] font-mono flex items-center gap-1 mt-0.5 ${
-                        tk.note_id === activeNote.id ? "text-zinc-300" : "text-zinc-400"
+                {priorityTasks.map((tk) => {
+                  const isDue = tk.scheduled_date <= todayStr;
+                  const isCurrent = tk.note_id === activeNote.id;
+                  return (
+                    <button
+                      key={tk.id}
+                      type="button"
+                      onClick={() => {
+                        if (isCurrent && onOpenRevisionTask) {
+                          onOpenRevisionTask(tk);
+                        } else {
+                          setSelectedId(tk.note_id);
+                          setQuizOpen(false);
+                        }
+                        setDrawerOpen(false);
+                      }}
+                      className={`w-full text-left px-3 py-2.5 rounded-xl border transition-colors cursor-pointer ${
+                        isCurrent
+                          ? "bg-zinc-950 text-white border-zinc-950"
+                          : "bg-zinc-50 hover:bg-zinc-100 text-zinc-800 border-zinc-200"
                       }`}
                     >
-                      <Clock size={10} />
-                      <span>{tk.scheduled_date}</span>
-                    </div>
-                  </button>
-                ))}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs font-semibold truncate">{tk.note_title}</div>
+                        {isDue && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono shrink-0 ${
+                              isCurrent
+                                ? "bg-white text-zinc-950"
+                                : "bg-zinc-950 text-white"
+                            }`}
+                          >
+                            {lang === "zh-Hant" ? "到期" : "Due"}
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className={`text-[11px] font-mono flex items-center gap-1 mt-0.5 ${
+                          isCurrent ? "text-zinc-300" : "text-zinc-400"
+                        }`}
+                      >
+                        <Clock size={10} />
+                        <span>{tk.scheduled_date}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Section 2: This Note's Related Revisions & Practices */}
+          <div className="space-y-2.5 pt-4 border-t border-zinc-200">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-400 font-semibold">
+                {lang === "zh-Hant" ? "本篇排程" : "Schedule"}
+              </div>
+              <span className="text-[10px] font-mono text-zinc-400">{activeNoteTasks.length}</span>
+            </div>
+            {activeNoteTasks.length === 0 ? (
+              <p className="text-xs text-zinc-400">
+                {lang === "zh-Hant" ? "此筆記尚無排程或練習紀錄。" : "No tasks or practices yet."}
+              </p>
+            ) : (
+              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                {activeNoteTasks.map((tk) => {
+                  const typeLabel =
+                    tk.type === "practice"
+                      ? "Practice"
+                      : tk.type === "new"
+                        ? "New"
+                        : `Revision #${tk.revision_number}`;
+                  const statusLabel = tk.is_completed
+                    ? lang === "zh-Hant"
+                      ? "已完成"
+                      : "Done"
+                    : tk.scheduled_date <= todayStr
+                      ? lang === "zh-Hant"
+                        ? "已到期"
+                        : "Due"
+                      : lang === "zh-Hant"
+                        ? "待辦"
+                        : "Pending";
+                  return (
+                    <button
+                      key={tk.id}
+                      type="button"
+                      onClick={() => {
+                        if (onOpenRevisionTask) {
+                          onOpenRevisionTask(tk);
+                          setDrawerOpen(false);
+                        }
+                      }}
+                      className={`w-full text-left px-3 py-2 rounded-xl border transition-colors cursor-pointer ${
+                        tk.is_completed
+                          ? "bg-white border-zinc-200/80 text-zinc-500 hover:border-zinc-400"
+                          : "bg-zinc-50 border-zinc-300 text-zinc-900 hover:border-zinc-950"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-mono font-semibold">{typeLabel}</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                            tk.is_completed
+                              ? "bg-zinc-100 text-zinc-500"
+                              : tk.scheduled_date <= todayStr
+                                ? "bg-zinc-950 text-white"
+                                : "bg-zinc-200 text-zinc-800"
+                          }`}
+                        >
+                          {statusLabel}
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-mono text-zinc-400 mt-0.5 flex items-center gap-1">
+                        <Clock size={10} />
+                        <span>{tk.scheduled_date}</span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -520,12 +662,12 @@ export function EditorialReaderView({
                 }}
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
               >
-                <Sparkles size={14} />
+                <Play size={13} />
                 <span>
                   {dueRevisionTask && onOpenRevisionTask
                     ? lang === "zh-Hant"
-                      ? "開始今日複習測驗"
-                      : "Start Due Revision"
+                      ? "開始複習"
+                      : "Start Review"
                     : t.startQuiz}
                 </span>
               </button>
@@ -535,13 +677,13 @@ export function EditorialReaderView({
           <button
             type="button"
             onClick={() => {
-              setAddQuestionOpen(true);
+              setQuestionManagerOpen(true);
               setDrawerOpen(false);
             }}
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-900 bg-white hover:bg-zinc-950 hover:text-white text-zinc-950 text-xs font-medium cursor-pointer transition-colors"
           >
-            <Plus size={14} />
-            <span>{lang === "zh-Hant" ? "新增題目" : "Add Question"}</span>
+            <SlidersHorizontal size={14} />
+            <span>{lang === "zh-Hant" ? "題庫管理" : "Question Bank"}</span>
           </button>
 
           <button
@@ -568,7 +710,7 @@ export function EditorialReaderView({
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 text-xs font-medium cursor-pointer transition-colors"
           >
             <Trash2 size={13} />
-            <span>{lang === "zh-Hant" ? "從筆記庫移除" : "Remove from Library"}</span>
+            <span>{lang === "zh-Hant" ? "移除筆記" : "Remove"}</span>
           </button>
         </div>
       </div>
@@ -592,6 +734,18 @@ export function EditorialReaderView({
               <span className="px-2 py-0.5 rounded-md bg-zinc-100 border border-zinc-200 text-zinc-700 font-sans font-medium">
                 {activeNote.category || "General"}
               </span>
+              {activeRevisionForNote && (
+                <button
+                  type="button"
+                  onClick={() => onOpenRevisionTask?.(activeRevisionForNote)}
+                  className="px-2 py-0.5 rounded-md bg-zinc-950 text-white font-sans font-medium cursor-pointer hover:bg-zinc-800 transition-colors"
+                  title={lang === "zh-Hant" ? "點擊開啟本次複習任務視窗" : "Open pending revision task"}
+                >
+                  {lang === "zh-Hant"
+                    ? `待辦 Revision · ${activeRevisionForNote.scheduled_date}`
+                    : `Pending Revision · ${activeRevisionForNote.scheduled_date}`}
+                </button>
+              )}
               <span>
                 {lang === "zh-Hant" ? "上次複習" : "Last Reviewed"}:{" "}
                 <strong className="text-zinc-900">
@@ -654,22 +808,43 @@ export function EditorialReaderView({
               standalone
               mode="practice"
               onPracticeLogged={onPracticeLogged}
+              onStatsChanged={onPracticeLogged}
               onClose={() => setQuizOpen(false)}
             />
           </div>
         </div>
       )}
 
-      {addQuestionOpen && (
-        <ManualQuestionComposer
+      {questionManagerOpen && (
+        <QuestionBankManagerModal
           note={activeNote}
           lang={lang}
-          onCreated={() => {
+          onChanged={() => {
             onNoteCreated();
           }}
-          onClose={() => setAddQuestionOpen(false)}
+          onClose={() => setQuestionManagerOpen(false)}
         />
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteNote)}
+        title={lang === "zh-Hant" ? "從筆記庫移除筆記" : "Remove Note from Library"}
+        message={
+          pendingDeleteNote
+            ? lang === "zh-Hant"
+              ? `確定要從筆記庫移除「${pendingDeleteNote.title}」及其相關複習排程嗎？（外部原始檔案不會被刪除）`
+              : `Remove "${pendingDeleteNote.title}" and its scheduled tasks from Library? (External Markdown files are never deleted.)`
+            : ""
+        }
+        confirmLabel={lang === "zh-Hant" ? "確認移除" : "Remove"}
+        cancelLabel={lang === "zh-Hant" ? "取消" : "Cancel"}
+        destructive
+        busy={deletingNote}
+        onConfirm={confirmDeleteNoteFromLibrary}
+        onCancel={() => {
+          if (!deletingNote) setPendingDeleteNote(null);
+        }}
+      />
     </div>
   );
 }

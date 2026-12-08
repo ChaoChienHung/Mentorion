@@ -1,0 +1,101 @@
+# Review Mode（Spaced Repetition & Interleaved Recall Spec）
+
+目標：將 Mentorion 的學習複習清晰拆分為 **「任務層排程（Calendar）」** 與 **「單題熟練度／可複習題目池（Question Pool）」** 兩層，做到排程單一真相、題目不重複狂刷、並支援跨筆記與跨任務的綜合強化練習。
+
+---
+
+## 1. 雙層架構總覽（Two-Layer Architecture）
+
+| 層級 | 權責 | 資料來源 | 核心規則 |
+| --- | --- | --- | --- |
+| **任務層（Task-Level Schedule）** | 決定某篇筆記「何時」該出現在 Calendar 複習 | `notes`、`tasks`、`review_logs`（SQLite） | Pattern A（`2ⁿ`）、Pattern B（`3ⁿ`）、Pattern C（SM-2）；每篇筆記最多一筆未完成 Revision；`≥ 365` 天畢業；`Practice` 為單次 0.5 pt 不改排程 |
+| **單題層（Question-Level Mastery & Pool）** | 決定進入測驗時「抽哪些題目、怎麼排序」 | `questions.json` + `question_mastery` / `question_attempts`（SQLite） | 題目不綁定筆記的 `2ⁿ / 3ⁿ` pattern；純對 `+1` / 錯 `-1`（`0–5`）；按提交批次寫入；依 `last_practiced_at` 與熟練度過濾／排序當日可複習題目池 |
+
+---
+
+## 2. 任務層排程規則（Task-Level Schedule）
+
+### 2.1 三種複習節奏（Patterns A / B / C）
+
+所有排程計算由後端統一執行（前端不重複排程公式）：
+
+- **Pattern A（`2ⁿ`）／Pattern B（`3ⁿ`）**：依階級 `n = max(0, repetitions)`（首次學習 `interval_days == 0` 固定從 `n = 0` 即 `1` 天開始），依本次評分決定下一階級：
+  - `rating == 0`：重設回 `n = 0`（`1` 天）
+  - `rating == 1`：降一階 `next_n = max(0, n - 1)`
+  - `rating in (2, 3)`：維持同階 `next_n = n`
+  - `rating in (4, 5)`：升一階 `next_n = n + 1`
+  - 下一間隔為 `base ^ next_n`（Pattern A 序列 `1, 2, 4, 8, 16, 32, 64, 128, 256`；Pattern B 序列 `1, 3, 9, 27, 81, 243`），`>= 365` 天即畢業。前端不顯示「指定（Custom）」覆寫按鈕。
+- **Pattern C（SM‑2 Adaptive）**：
+  - `grade < 3`：`repetitions = 0`、`interval_days = 1`
+  - `grade >= 3`：`repetitions == 0 → 1`、`repetitions == 1 → 6`、其餘 → `round(interval_days * ease_factor)`，`repetitions += 1`
+  - `ease_factor = max(1.3, ease_factor + (0.1 - (5 - grade) * (0.08 + (5 - grade) * 0.02)))`
+  - **指定間隔（Custom `+Xd`）**：僅 Pattern C 支援由使用者指定任意 `1–365` 天快速排程下一次 Revision。
+- **計算基準日（Anchor Option）**：`A` 為實際完成日、`B` 為原訂排程日（預設 `B`）。
+
+### 2.2 365 天畢業／結束規則
+
+- 無論 Pattern A、B 或 C，所有排程間隔嚴格 `< 365` 天。
+- 當 `grade >= 3` 且推算出的下一次間隔 `>= 365` 天時，判定為「畢業」：
+  - 本次任務標記為已完成（`is_completed = 1`、`is_archived = 0`），保留在 Calendar 作為歷史紀錄。
+  - 不再建立下一次 `revision` 任務，並將 `note.next_review_date` 清為 `null`。
+  - 若 `grade < 3` 則照常重設回 `+1` 天重新排程。
+
+### 2.3 單一待辦 Revision 與 Note 生命週期不變量
+
+- **單一待辦 Revision**：每篇筆記同時最多僅能有一筆未完成、未封存的非 `practice` 任務（重複透過 `/api/tasks/from-note` 建立將回傳 `409 Conflict`）。
+- **獨立 Practice**：同一筆記可擁有多筆 `practice` 任務（單次 `0.5 pt`），完成 `practice` 絕不衍生下一筆 `revision`。
+- **Note 綁定生命週期**：啟用 SQLite `PRAGMA foreign_keys=ON`，且刪除筆記（`DELETE /api/notes/{id}` 或 `DELETE /api/library/notes/{note_id}`）會連帶終止並刪除所有關聯的 `tasks`。
+- **閱讀頁側欄整合**：閱讀頁側欄區分「優先複習任務（跨筆記所有待辦 Revision）」與「此筆記相關任務與練習（點擊直開 `RevisionCardModal`）」，並於筆記標題列與側欄拉柄標註待辦 Revision。
+
+---
+
+## 3. 單題熟練度與可複習題目池（Question-Level Mastery & Pool）
+
+### 3.1 題型與 1–5★ 難度
+
+- 支援題型：`mcq`、`true_false`、`fill_in_blank`、`short_answer`、`open`、`short_essay`、`essay`。
+- 難度支援 `1–5` 顆星整數（`1`–`5`）；向下相容舊字串（`beginner → 2★`、`medium → 3★`、`hard → 4★`），未標記題目保留為 `null`。
+- 每次建立測驗時，所有 `mcq` 題目的選項陣列皆透過 Fisher–Yates 洗牌，使正確與干擾選項位置不固定。
+
+### 3.2 單題熟練度啟發式與批次寫入
+
+- 單題熟練度記錄於 SQLite `question_mastery` 與 `question_attempts`（絕不寫入唯讀外部 vault 或污染 `questions.json`）。
+- **純對錯啟發式（`0–5`）**：
+  - 答對（選擇／是非／填空正確、申論 AI 分數 `>= 3`、或簡答／開放題自評「答對了 (+1)」）：`mastery_score = min(5, mastery_score + 1)`。
+  - 答錯（或申論 `< 3`、簡答／開放題自評「沒記熟 (-1)」）：`mastery_score = max(0, mastery_score - 1)`。
+  - 題卡標題列以彩色圓點呈現目前熟練度（灰 `未練過`、紅 `不熟 1–2/5`、黃 `模糊 3/5`、綠 `精熟 4–5/5`）。
+- **按提交才入帳**：作答期間僅在前端暫存結果並預覽豆豆變化，按下「提交本次測驗結果」才呼叫 `POST /api/questions/attempts/batch` 原子寫入 `question_attempts`、更新 `question_mastery` 與 Stats 統計（未提交離開會跳防呆提醒）。
+
+### 3.3 單題可複習題目池與排序（不綁定任務 Pattern）
+
+- 題目本身不綁定筆記的 `2ⁿ / 3ⁿ` pattern，而是統一以單題的 `last_practiced_at` 與 `mastery_score` 決定：
+  - **排序順序（Mastery-First）**：`今日未練優先` → `熟練度由低到高（未練視為 0）` → `越久未練越前` → `同級內 Fisher–Yates 洗牌`。
+  - **可複習題目池過濾（Eligible Cooldown Pool）**：熟練度高且距離 `last_practiced_at` 間隔過短的題目（冷卻天數：`0→0d`、`1→1d`、`2→2d`、`3→5d`、`4→14d`、`5→30d`），於組池時自動暫時濾出，保留可選開關允許手動強制納入冷卻中題目（若全部題目皆在冷卻中則自動顯示全題庫）。
+
+---
+
+## 4. 統一測驗設定與綜合強化練習
+
+### 4.1 統一設定介面（`QuizSetupPanel`）
+
+筆記獨立測驗（`QuizPanel`）與排程複習（`RevisionCardModal`）共用同一套黑白極簡 `QuizSetupPanel`：
+- 依題庫現有題型複選開關。
+- 切換「隨機洗牌（Shuffle）」或「熟練度優先（Mastery-First）」。
+- 支援「混合抽取」（星數過濾 + `10 / 20 / 30 / 40 / 全部` 快捷題數與滑桿）或「依星數指定題數」（1★–5★ 各自配額）。
+- 若筆記當日已有到期／逾期 Revision，於閱讀頁點擊開始測驗會直接開啟該任務的 `RevisionCardModal`；否則以獨立測驗執行，提交結果後可選擇是否記錄一筆今日 `Practice`（+0.5 pt）。
+
+### 4.2 逐題綜合強化練習（Interleaved Recall）
+
+- **入口與目標**：位於左側主導覽列「綜合強化練習（Interleaved Recall）」獨立分頁，允許使用者一次勾選**多篇筆記／多個待辦任務**與多種題型，打破單一任務邊界進行跨主題交錯練習。
+- **題目池組合**：
+  - 呼叫 `POST /api/quiz/pool` 彙整選定筆記的題目與單題熟練度，依 `last_practiced_at` + `mastery_score` 過濾出當日可複習的題目池，合併後洗牌或依熟練度優先排序。
+  - 若該筆記目前綁定有 Revision 任務，題卡顯示其對應排程 Pattern（Pattern A `2ⁿ` / Pattern B `3ⁿ` / Pattern C `SM-2`）；若無 Revision 任務，則顯示 `SM-2`，題卡同時標註來源筆記名稱。
+- **結算與紀錄**：
+  - 按「提交本次測驗結果」透過 `POST /api/questions/attempts/batch` 將作答批次寫入各題真正所屬筆記的 `question_attempts` 與 `question_mastery`，更新 Stats 完成題數與 1★–5★ 分佈。
+  - 提交後一鍵於 Calendar 寫入一筆今日已完成的 `Practice` 任務（`note_id: null`，標示為「綜合強化練習 · Interleaved Recall」，計入 `+0.5 pt`，且不污染筆記庫目錄或 `totalNotes`），不改動各筆記既有的 Revision 排程日期。
+
+### 4.3 集中題庫管理模式（Question Bank Manager）
+
+- **入口位置**：閱讀頁側欄「管理題庫」與 `RevisionCardModal` 工具列「管理題庫」，開啟黑白極簡 `QuestionBankManagerModal`。
+- **完整 CRUD 與 AI 擴充**：支援依關鍵字與題型篩選現有題目、編輯既有題目（題目敘述、選項、正解、填空挖空、參考要點、補充解析、1–5★ 難度）、刪除題目（同步清理該題 `question_mastery`，保留歷史統計），以及手動新增或依題型 AI 生成題目。
+- **唯讀外部 Vault 保護**：所有題目查詢、修改與刪除透過 `GET / PUT / DELETE /api/notes/{note_id}/questions` 直接讀寫 Mentorion 集中題庫 `questions.json` 與 SQLite `note.question_ids`，絕不寫入外部 Markdown Vault。

@@ -51,33 +51,39 @@ def is_duplicate_prompt(
     return False
 
 
-def load_question_bank(bank_path: Path = DEFAULT_QUESTION_BANK_PATH) -> List[QuizQuestionItem]:
-    if not bank_path.is_file():
+def load_question_bank(bank_path: Optional[Path] = None) -> List[QuizQuestionItem]:
+    resolved_path = bank_path or DEFAULT_QUESTION_BANK_PATH
+    if not resolved_path.is_file():
         return []
-    raw = json.loads(bank_path.read_text(encoding="utf-8"))
+    raw = json.loads(resolved_path.read_text(encoding="utf-8"))
     items = raw.get("questions", []) if isinstance(raw, dict) else raw
     return _QUESTION_LIST_ADAPTER.validate_python(items)
 
 
 def save_question_bank(
     questions: Sequence[QuizQuestionItem],
-    bank_path: Path = DEFAULT_QUESTION_BANK_PATH,
+    bank_path: Optional[Path] = None,
 ) -> None:
-    bank_path.parent.mkdir(parents=True, exist_ok=True)
+    resolved_path = bank_path or DEFAULT_QUESTION_BANK_PATH
+    resolved_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "version": 1,
         "questions": [q.model_dump() for q in questions],
     }
-    bank_path.write_text(
+    resolved_path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
 
 
+def _is_owned_by_note(q: QuizQuestionItem, note: DBNote) -> bool:
+    return q.owner_note_id == note.id or bool(note.source_doc_id and q.source_doc_id == note.source_doc_id)
+
+
 def get_questions_for_note(
     db: Session,
     note: DBNote,
-    bank_path: Path = DEFAULT_QUESTION_BANK_PATH,
+    bank_path: Optional[Path] = None,
 ) -> List[QuizQuestionItem]:
     """
     Loads questions owned by `note` from Mentorion's centralized `questions.json`:
@@ -92,12 +98,7 @@ def get_questions_for_note(
     matched_by_ids = [by_id[qid] for qid in stored_ids if qid in by_id]
 
     # Fallback: filter directly by ownership in centralized questions.json
-    owned_in_bank = [
-        q
-        for q in all_questions
-        if q.owner_note_id == note.id
-        or (note.source_doc_id and q.source_doc_id == note.source_doc_id)
-    ]
+    owned_in_bank = [q for q in all_questions if _is_owned_by_note(q, note)]
 
     # Reconcile if stored_ids is missing or drifted from bank ownership
     reconciled_ids = [q.id for q in owned_in_bank if q.id]
@@ -114,7 +115,7 @@ def append_questions_for_note(
     db: Session,
     note: DBNote,
     new_questions: Sequence[QuizQuestionItem],
-    bank_path: Path = DEFAULT_QUESTION_BANK_PATH,
+    bank_path: Optional[Path] = None,
 ) -> Tuple[List[QuizQuestionItem], int]:
     """
     Deduplicates `new_questions` against existing questions for `note`,
@@ -166,7 +167,7 @@ def update_and_dedup_note_questions(
     note: DBNote,
     bloom_tags: Dict[str, str],
     drop_ids: Sequence[str],
-    bank_path: Path = DEFAULT_QUESTION_BANK_PATH,
+    bank_path: Optional[Path] = None,
 ) -> Tuple[int, List[str]]:
     """
     Applies Bloom's taxonomy `bloom_level` tags and drops duplicate question IDs owned by `note`,
@@ -198,9 +199,76 @@ def update_and_dedup_note_questions(
     return updated_count, actually_dropped
 
 
+def update_question_for_note(
+    db: Session,
+    note: DBNote,
+    question_id: str,
+    updated_item: QuizQuestionItem,
+    bank_path: Optional[Path] = None,
+) -> Optional[QuizQuestionItem]:
+    """Replaces an existing question owned by `note` in `questions.json` while preserving ID and ownership."""
+    all_questions = load_question_bank(bank_path)
+    replaced: Optional[QuizQuestionItem] = None
+    next_questions: List[QuizQuestionItem] = []
+
+    for q in all_questions:
+        if q.id == question_id and _is_owned_by_note(q, note):
+            replaced = updated_item.model_copy(
+                update={
+                    "id": question_id,
+                    "owner_note_id": note.id,
+                    "source_doc_id": note.source_doc_id,
+                    "category": note.category,
+                    "source": q.source,
+                }
+            )
+            next_questions.append(replaced)
+        else:
+            next_questions.append(q)
+
+    if replaced is None:
+        return None
+
+    save_question_bank(next_questions, bank_path)
+    current_ids = list(note.question_ids or [])
+    if question_id not in current_ids:
+        current_ids.append(question_id)
+        note.question_ids = current_ids
+        db.add(note)
+        db.commit()
+    return replaced
+
+
+def delete_question_for_note(
+    db: Session,
+    note: DBNote,
+    question_id: str,
+    bank_path: Optional[Path] = None,
+) -> bool:
+    """Deletes an existing question owned by `note` from `questions.json` and syncs `note.question_ids`."""
+    all_questions = load_question_bank(bank_path)
+    removed = False
+    next_questions: List[QuizQuestionItem] = []
+
+    for q in all_questions:
+        if not removed and q.id == question_id and _is_owned_by_note(q, note):
+            removed = True
+            continue
+        next_questions.append(q)
+
+    if not removed:
+        return False
+
+    save_question_bank(next_questions, bank_path)
+    note.question_ids = [qid for qid in (note.question_ids or []) if qid != question_id]
+    db.add(note)
+    db.commit()
+    return True
+
+
 def verify_bidirectional_consistency(
     db: Session,
-    bank_path: Path = DEFAULT_QUESTION_BANK_PATH,
+    bank_path: Optional[Path] = None,
 ) -> List[str]:
     """
     Verifies bidirectional integrity between SQLite `notes.question_ids`

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { Note, Task, JournalEvent, StatsResponse, CategoryStat } from "./types";
 import { useAuth } from "./context/AuthContext";
 import { authApi } from "./api/auth";
@@ -6,9 +6,11 @@ import { EditorialReaderView } from "./components/EditorialReaderView";
 import { SchemaSourcePanel } from "./components/SchemaSourcePanel";
 import { CoachPanel } from "./components/CoachPanel";
 import { RevisionCardModal } from "./components/RevisionCardModal";
+import { InterleavedPracticeView } from "./components/InterleavedPracticeView";
 import { ActivityHeatmap } from "./components/ActivityHeatmap";
 import { CustomSelect } from "./components/CustomSelect";
 import { SettingsModal } from "./components/SettingsModal";
+import { ConfirmDialog, ToastBanner, type ToastMessage } from "./components/FeedbackOverlay";
 import { MENTORION_COPY, type MentorionLang } from "./i18n";
 import { toLocalDateStr } from "./utils/date";
 import {
@@ -39,7 +41,8 @@ import {
   Sliders,
   Check,
   RotateCcw,
-  BookOpen
+  BookOpen,
+  Shuffle
 } from "lucide-react";
 import { initializeApp } from "firebase/app";
 import { getAuth, signInWithPopup, GoogleAuthProvider, UserCredential } from "firebase/auth";
@@ -65,7 +68,7 @@ export default function App() {
   };
 
   // Sidebar tab state & language setting
-  const [activeTab, setActiveTab] = useState<"cover" | "reading" | "calendar" | "add_task" | "stats" | "schema" | "coach" | "sync">("cover");
+  const [activeTab, setActiveTab] = useState<"cover" | "reading" | "calendar" | "interleaved" | "add_task" | "stats" | "schema" | "coach" | "sync">("cover");
   const [lang, setLang] = useState<MentorionLang>(() =>
     localStorage.getItem("mentorion-lang") === "en" ? "en" : "zh-Hant",
   );
@@ -122,6 +125,35 @@ export default function App() {
   const [completingTask, setCompletingTask] = useState<Task | null>(null);
   const [completingRating, setCompletingRating] = useState<number>(5);
   const [anchorOption, setAnchorOption] = useState<"A" | "B">("B");
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    destructive?: boolean;
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
+  const showToast = useCallback((text: string, tone: "default" | "error" = "default") => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ id: Date.now(), text, tone });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   // Form State for scheduling a task from an existing Library note
   const [selectedLibraryNoteId, setSelectedLibraryNoteId] = useState<string>("");
@@ -241,7 +273,12 @@ export default function App() {
   // Export current schedule tasks directly to Google Calendar
   const handleExportToGcal = async () => {
     if (!googleAccessToken) {
-      alert("請先連接您的 Google 帳戶！");
+      showToast(
+        lang === "zh-Hant"
+          ? "請先連接您的 Google 帳戶。"
+          : "Please connect your Google account first.",
+        "error",
+      );
       return;
     }
 
@@ -400,36 +437,48 @@ export default function App() {
   };
 
   // Trajectory Shift for all future tasks of a canonical note
-  const handleTrajectoryShift = async (noteId: number, days: number) => {
+  const handleTrajectoryShift = (noteId: number, days: number) => {
     const actionStr = days > 0 ? `延後 ${days} 天` : `提前 ${Math.abs(days)} 天`;
-    if (!confirm(`確定要將此主題後續的所有未完成複習任務日程 ${actionStr} 嗎？`)) return;
-
-    try {
-      const res = await authFetch("/api/tasks/shift-trajectory", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ noteId, shiftDays: days })
-      });
-
-      if (res.ok) {
-        alert("軌跡移轉成功！已更新未來所有複習排程。");
-        // Update local detail card if open
-        if (activeRevisionCardTask && activeRevisionCardTask.note_id === noteId) {
-          setActiveRevisionCardTask(prev => {
-            if (!prev) return null;
-            const updatedDate = new Date(prev.scheduled_date + "T00:00:00");
-            updatedDate.setDate(updatedDate.getDate() + days);
-            return {
-              ...prev,
-              scheduled_date: toLocalDateStr(updatedDate)
-            };
+    setConfirmState({
+      title: lang === "zh-Hant" ? "移轉複習排程" : "Shift Schedule",
+      message:
+        lang === "zh-Hant"
+          ? `確定要將此主題後續的所有未完成複習任務日程 ${actionStr} 嗎？`
+          : `Shift all upcoming pending tasks for this topic by ${days} day(s)?`,
+      confirmLabel: lang === "zh-Hant" ? "確認移轉" : "Shift",
+      onConfirm: async () => {
+        try {
+          const res = await authFetch("/api/tasks/shift-trajectory", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ noteId, shiftDays: days })
           });
+
+          if (res.ok) {
+            showToast(
+              lang === "zh-Hant"
+                ? "已更新後續所有複習排程。"
+                : "Updated all upcoming review schedules.",
+            );
+            // Update local detail card if open
+            if (activeRevisionCardTask && activeRevisionCardTask.note_id === noteId) {
+              setActiveRevisionCardTask(prev => {
+                if (!prev) return null;
+                const updatedDate = new Date(prev.scheduled_date + "T00:00:00");
+                updatedDate.setDate(updatedDate.getDate() + days);
+                return {
+                  ...prev,
+                  scheduled_date: toLocalDateStr(updatedDate)
+                };
+              });
+            }
+            await fetchData();
+          }
+        } catch (err) {
+          console.error("Error shifting trajectory:", err);
         }
-        await fetchData();
-      }
-    } catch (err) {
-      console.error("Error shifting trajectory:", err);
-    }
+      },
+    });
   };
 
   // Manually tune a note's SM-2 Ease Factor (1.30 - 3.00)
@@ -479,40 +528,57 @@ export default function App() {
   };
 
   // Delete ONLY a single scheduled review task (preserves the Note in Library & other tasks)
-  const handleDeleteSingleTask = async (taskId: number) => {
+  const handleDeleteSingleTask = (taskId: number) => {
     const msg =
       lang === "zh-Hant"
         ? "確定只刪除此筆複習排程嗎？（筆記庫原檔與其他排程皆會保留）"
         : "Remove only this scheduled review task? (The Library note and other scheduled tasks will be preserved.)";
-    if (!confirm(msg)) return;
-    try {
-      const res = await authFetch(`/api/tasks/${taskId}`, { method: "DELETE" });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        alert(errData.detail || `Failed to delete task (${res.status})`);
-        return;
-      }
-      setActiveRevisionCardTask(null);
-      setRevisionModalMode("note");
-      await fetchData();
-    } catch (err) {
-      console.error("Error deleting single task:", err);
-      alert(err instanceof Error ? err.message : String(err));
-    }
+    setConfirmState({
+      title: lang === "zh-Hant" ? "刪除單筆排程" : "Delete Scheduled Task",
+      message: msg,
+      confirmLabel: lang === "zh-Hant" ? "刪除排程" : "Delete",
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          const res = await authFetch(`/api/tasks/${taskId}`, { method: "DELETE" });
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            showToast(errData.detail || `Failed to delete task (${res.status})`, "error");
+            return;
+          }
+          setActiveRevisionCardTask(null);
+          setRevisionModalMode("note");
+          await fetchData();
+        } catch (err) {
+          console.error("Error deleting single task:", err);
+          showToast(err instanceof Error ? err.message : String(err), "error");
+        }
+      },
+    });
   };
 
   // Delete note and all its tasks
-  const handleDeleteNote = async (id: number) => {
-    if (!confirm("警告！這將會永久刪除此筆記主題以及其在月曆上所有的複習計畫、歷史作答紀錄，此操作無法復原！確定要執行嗎？")) return;
-    try {
-      const res = await authFetch(`/api/notes/${id}`, { method: "DELETE" });
-      if (res.ok) {
-        setActiveRevisionCardTask(null);
-        await fetchData();
-      }
-    } catch (err) {
-      console.error("Error deleting note:", err);
-    }
+  const handleDeleteNote = (id: number) => {
+    setConfirmState({
+      title: lang === "zh-Hant" ? "永久刪除筆記與排程" : "Delete Note & Schedule",
+      message:
+        lang === "zh-Hant"
+          ? "確定要永久刪除此筆記主題，以及其在行事曆上所有的複習計畫與歷史作答紀錄嗎？此操作無法復原。"
+          : "Permanently delete this note topic along with all of its scheduled tasks and attempt history? This cannot be undone.",
+      confirmLabel: lang === "zh-Hant" ? "永久刪除" : "Delete Permanently",
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          const res = await authFetch(`/api/notes/${id}`, { method: "DELETE" });
+          if (res.ok) {
+            setActiveRevisionCardTask(null);
+            await fetchData();
+          }
+        } catch (err) {
+          console.error("Error deleting note:", err);
+        }
+      },
+    });
   };
 
   // Clear completed tasks from view list (hides completed but retains in statistics)
@@ -522,7 +588,11 @@ export default function App() {
         method: "POST"
       });
       if (res.ok) {
-        alert("已清空當前視圖中的所有已完成任務，統計數據依然為您完美保存！");
+        showToast(
+          lang === "zh-Hant"
+            ? "已清空當前視圖中的所有已完成任務，統計數據已保留。"
+            : "Cleared completed tasks from view. Statistics are preserved.",
+        );
         await fetchData();
       }
     } catch (err) {
@@ -677,6 +747,18 @@ export default function App() {
                 {tasks.filter(t => !t.is_completed).length}
               </span>
             )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab("interleaved")}
+            className={`w-full flex items-center gap-3.5 px-4 py-3 text-[15px] font-medium rounded-xl transition-colors text-left cursor-pointer ${
+              activeTab === "interleaved"
+                ? "bg-white text-zinc-950"
+                : "text-zinc-400 hover:bg-white/6 hover:text-zinc-100"
+            }`}
+          >
+            <Shuffle size={18} strokeWidth={1.75} />
+            <span>{t.navInterleaved}</span>
           </button>
 
           <button
@@ -1339,12 +1421,23 @@ export default function App() {
                       }
                     };
 
+                    const activeRevisionForNote = tasks.find(
+                      (tk) =>
+                        tk.note_id === targetNote.id &&
+                        !tk.is_completed &&
+                        !tk.is_archived &&
+                        tk.type !== "practice",
+                    );
+                    const blockedBySingleRevision =
+                      newTaskType === "new" && Boolean(activeRevisionForNote);
+
                     return (
                       <form
                         onSubmit={async (e) => {
                           e.preventDefault();
-                          if (!targetNote) return;
+                          if (!targetNote || blockedBySingleRevision) return;
                           setIsSubmittingTask(true);
+                          setTaskQuestionMsg(null);
                           try {
                             const res = await authFetch("/api/tasks/from-note", {
                               method: "POST",
@@ -1362,6 +1455,11 @@ export default function App() {
                               await fetchData();
                               setActiveTab("calendar");
                               setSelectedDateStr(newTaskFirstDate);
+                            } else {
+                              const errData = await res.json().catch(() => ({}));
+                              setTaskQuestionMsg(
+                                errData.detail || `Scheduling failed (${res.status})`,
+                              );
                             }
                           } finally {
                             setIsSubmittingTask(false);
@@ -1383,6 +1481,14 @@ export default function App() {
                             }))}
                           />
                         </div>
+
+                        {blockedBySingleRevision && activeRevisionForNote && (
+                          <div className="rounded-xl border border-zinc-900 bg-zinc-50 px-4 py-3 text-xs text-zinc-800">
+                            {lang === "zh-Hant"
+                              ? `此筆記目前已有待辦複習排程（${activeRevisionForNote.scheduled_date}）。每篇筆記最多同時存在一筆待辦 Revision；若要額外練習，請將 Task Type 切換為 Practice。`
+                              : `This note already has an active Revision scheduled for ${activeRevisionForNote.scheduled_date}. Only one active Revision is allowed per note; switch Task Type to Practice for extra sessions.`}
+                          </div>
+                        )}
 
                         {/* Question Bank Ownership Check */}
                         <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
@@ -1516,8 +1622,8 @@ export default function App() {
                           </button>
                           <button
                             type="submit"
-                            disabled={isSubmittingTask}
-                            className="w-1/2 py-3 bg-zinc-950 hover:bg-zinc-800 text-white font-medium text-sm rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                            disabled={isSubmittingTask || blockedBySingleRevision}
+                            className="w-1/2 py-3 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white font-medium text-sm rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
                           >
                             {isSubmittingTask && <Loader2 size={14} className="animate-spin" />}
                             <span>{lang === "zh-Hant" ? "啟動複習計畫" : "Schedule Review"}</span>
@@ -1781,6 +1887,16 @@ export default function App() {
                 />
               )}
 
+              {/* --- VIEW: INTERLEAVED RECALL (CROSS-NOTE PRACTICE) --- */}
+              {activeTab === "interleaved" && (
+                <InterleavedPracticeView
+                  notes={notes}
+                  tasks={tasks}
+                  lang={lang}
+                  onRefresh={fetchData}
+                />
+              )}
+
               {/* --- VIEW: CUSTOMIZABLE SCHEMA SOURCE --- */}
               {activeTab === "schema" && (
                 <SchemaSourcePanel lang={lang} onImported={() => void fetchData()} />
@@ -2025,6 +2141,31 @@ export default function App() {
         onLlmStatusChanged={refreshLlmStatus}
         onClose={() => setSettingsOpen(false)}
       />
+
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={confirmState?.title ?? ""}
+        message={confirmState?.message ?? ""}
+        confirmLabel={confirmState?.confirmLabel ?? (lang === "zh-Hant" ? "確認" : "Confirm")}
+        cancelLabel={lang === "zh-Hant" ? "取消" : "Cancel"}
+        destructive={confirmState?.destructive}
+        busy={confirmBusy}
+        onConfirm={async () => {
+          if (!confirmState || confirmBusy) return;
+          setConfirmBusy(true);
+          try {
+            await confirmState.onConfirm();
+            setConfirmState(null);
+          } finally {
+            setConfirmBusy(false);
+          }
+        }}
+        onCancel={() => {
+          if (!confirmBusy) setConfirmState(null);
+        }}
+      />
+
+      <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
     </div>
   );
 }

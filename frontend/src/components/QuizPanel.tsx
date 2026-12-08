@@ -36,6 +36,16 @@ export interface QuizSessionSummary {
   suggestedRating: number;
 }
 
+const QUIZ_TYPE_LABELS: Record<string, { zh: string; en: string }> = {
+  mcq: { zh: "選擇題", en: "MCQ" },
+  true_false: { zh: "是非題", en: "True / False" },
+  fill_in_blank: { zh: "填空題", en: "Fill in Blank" },
+  short_answer: { zh: "簡答題", en: "Short Answer" },
+  open: { zh: "開放題", en: "Open" },
+  short_essay: { zh: "短申論", en: "Short Essay" },
+  essay: { zh: "申論題", en: "Essay" },
+};
+
 function getMasteryDotMeta(score: number | undefined, zh: boolean) {
   if (score === undefined || score <= 0) {
     return {
@@ -70,9 +80,12 @@ interface QuizPanelProps {
   lang?: MentorionLang;
   initialQuestions?: QuizQuestion[];
   standalone?: boolean;
+  isInterleaved?: boolean;
   mode?: "quiz" | "revision" | "practice";
   onPracticeLogged?: () => Promise<void> | void;
+  onStatsChanged?: () => Promise<void> | void;
   onSessionSubmitted?: (summary: QuizSessionSummary) => void;
+  onBackToSetup?: () => void;
   onClose: () => void;
 }
 
@@ -92,9 +105,12 @@ export function QuizPanel({
   lang = "zh-Hant",
   initialQuestions,
   standalone,
+  isInterleaved = false,
   mode = "quiz",
   onPracticeLogged,
+  onStatsChanged,
   onSessionSubmitted,
+  onBackToSetup,
   onClose,
 }: QuizPanelProps) {
   const zh = lang === "zh-Hant";
@@ -121,9 +137,10 @@ export function QuizPanel({
   const [llmAvailable, setLlmAvailable] = useState<boolean>(true);
   const [llmLockReason, setLlmLockReason] = useState<string | null>(null);
 
-  const [recordedAttemptIdx, setRecordedAttemptIdx] = useState<Record<number, boolean>>({});
-  const [answerOutcomeByIdx, setAnswerOutcomeByIdx] = useState<Record<number, "correct" | "wrong">>({});
+  const [pendingOutcomes, setPendingOutcomes] = useState<Record<number, { is_correct: boolean }>>({});
+  const [submittingSession, setSubmittingSession] = useState(false);
   const [sessionSubmitted, setSessionSubmitted] = useState(false);
+  const [pendingLeaveAction, setPendingLeaveAction] = useState<null | "close" | "setup">(null);
   const [loggingPractice, setLoggingPractice] = useState(false);
   const [practiceLogged, setPracticeLogged] = useState(false);
 
@@ -168,9 +185,9 @@ export function QuizPanel({
     setFibDrafts({});
     setEssayGrades({});
     setSocraticByIdx({});
-    setRecordedAttemptIdx({});
-    setAnswerOutcomeByIdx({});
+    setPendingOutcomes({});
     setSessionSubmitted(false);
+    setPendingLeaveAction(null);
     setPracticeLogged(false);
   };
 
@@ -235,51 +252,95 @@ export function QuizPanel({
     void loadQuestions(false);
   }, [initialQuestions, loadQuestions]);
 
-  const recordAttempt = async (
+  const recordAttempt = (
     idx: number,
-    q: QuizQuestion,
+    _q: QuizQuestion,
     opts: { is_correct?: boolean; mastery_rating?: number },
   ) => {
-    const qid = q.id || `temp_${note.id}_${idx}`;
-    const alreadyRecorded = Boolean(recordedAttemptIdx[idx]);
-    setRecordedAttemptIdx((prev) => ({ ...prev, [idx]: true }));
+    let resolvedCorrect: boolean | null = null;
     if (typeof opts.is_correct === "boolean") {
-      setAnswerOutcomeByIdx((prev) => ({ ...prev, [idx]: opts.is_correct ? "correct" : "wrong" }));
+      resolvedCorrect = opts.is_correct;
     } else if (typeof opts.mastery_rating === "number") {
-      const ratingVal = opts.mastery_rating;
-      setAnswerOutcomeByIdx((prev) => ({ ...prev, [idx]: ratingVal >= 3 ? "correct" : "wrong" }));
+      resolvedCorrect = opts.mastery_rating >= 3;
     }
+    if (resolvedCorrect === null) return;
+    setPendingOutcomes((prev) => ({ ...prev, [idx]: { is_correct: resolvedCorrect } }));
+  };
+
+  const handleRequestLeave = (target: "close" | "setup") => {
+    if (stage === "quiz" && Object.keys(pendingOutcomes).length > 0 && !sessionSubmitted) {
+      setPendingLeaveAction(target);
+      return;
+    }
+    if (target === "setup") {
+      setStage("setup");
+    } else {
+      onClose();
+    }
+  };
+
+  const handleSubmitSession = async () => {
+    const entries = Object.entries(pendingOutcomes);
+    if (entries.length === 0 || submittingSession || sessionSubmitted) return;
+    setSubmittingSession(true);
+    setError(null);
+
+    const totalCount = displayedQuestions.length;
+    const answeredCount = entries.length;
+    const correctCount = entries.filter(([, v]) => v.is_correct).length;
+    const wrongCount = entries.filter(([, v]) => !v.is_correct).length;
+    const accuracyPct = answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
+    const suggestedRating =
+      accuracyPct >= 90 ? 5 : accuracyPct >= 75 ? 4 : accuracyPct >= 55 ? 3 : accuracyPct >= 35 ? 2 : 1;
+
     try {
-      const res = await fetch("/api/questions/attempt", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          note_id: note.id,
+      const items = entries.map(([rawIdx, outcome]) => {
+        const idx = Number(rawIdx);
+        const q = displayedQuestions[idx];
+        const qid = q?.id || `temp_${q?.owner_note_id ?? note.id}_${idx}`;
+        return {
+          note_id: q?.owner_note_id ?? note.id,
           question_id: qid,
           difficulty_stars:
-            typeof q.difficulty === "number" && q.difficulty >= 1 && q.difficulty <= 5
+            typeof q?.difficulty === "number" && q.difficulty >= 1 && q.difficulty <= 5
               ? Math.round(q.difficulty)
               : null,
-          is_correct: opts.is_correct,
-          mastery_rating: opts.mastery_rating,
+          is_correct: outcome.is_correct,
           mode,
-          update_only: alreadyRecorded,
-        }),
+        };
       });
-      if (!res.ok) return;
+
+      const res = await fetch("/api/questions/attempts/batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items }),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || "Failed to submit quiz results");
+      }
       const data = await res.json();
-      setMasteryMap((prev) => ({
-        ...prev,
-        [qid]: {
-          mastery_score: data.mastery_score,
-          attempts: data.attempts,
-          correct_count: data.correct_count,
-          last_practiced_at: data.last_practiced_at,
-          next_review_date: data.next_review_date,
-        },
-      }));
-    } catch {
-      // non-fatal
+      if (data && data.mastery) {
+        setMasteryMap((prev) => ({
+          ...prev,
+          ...(data.mastery as Record<string, QuestionMasteryItem>),
+        }));
+      }
+      setPendingLeaveAction(null);
+      setSessionSubmitted(true);
+      onSessionSubmitted?.({
+        answered: answeredCount,
+        correct: correctCount,
+        wrong: wrongCount,
+        total: totalCount,
+        accuracyPct,
+        suggestedRating,
+      });
+      await onStatsChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmittingSession(false);
     }
   };
 
@@ -404,11 +465,20 @@ export function QuizPanel({
       const res = await fetch("/api/tasks/practice-log", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          note_id: note.id,
-          scheduled_date: toLocalDateStr(),
-          questions_answered: Object.keys(recordedAttemptIdx).length,
-        }),
+        body: JSON.stringify(
+          isInterleaved
+            ? {
+                note_id: null,
+                scheduled_date: toLocalDateStr(),
+                questions_answered: Object.keys(pendingOutcomes).length,
+                title: "綜合強化練習 · Interleaved Recall",
+              }
+            : {
+                note_id: note.id,
+                scheduled_date: toLocalDateStr(),
+                questions_answered: Object.keys(pendingOutcomes).length,
+              },
+        ),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || "Failed to log practice task");
@@ -431,8 +501,8 @@ export function QuizPanel({
             </h3>
             <p className="text-xs text-zinc-500 mt-0.5">
               {zh
-                ? "集中題庫 + 去重 AI 出題 + 熟練度追蹤"
-                : "Centralized question bank + deduplicated LLM generation + mastery tracking."}
+                ? "集中題庫 · 去重出題 · 熟練度追蹤"
+                : "Centralized bank · deduplicated generation · mastery tracking."}
             </p>
           </div>
 
@@ -463,11 +533,11 @@ export function QuizPanel({
               ) : (
                 <Sparkles size={13} />
               )}
-              <span>{zh ? "AI 生成新題目" : "Generate New Questions (LLM)"}</span>
+              <span>{zh ? "AI 出題" : "Generate"}</span>
             </button>
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => handleRequestLeave("close")}
               className="p-2 rounded-lg text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 cursor-pointer"
               title={zh ? "關閉" : "Close"}
             >
@@ -512,10 +582,10 @@ export function QuizPanel({
           <div className="px-5 py-6 rounded-xl border border-zinc-200 bg-zinc-50 text-sm text-zinc-500">
             {zh ? (
               <>
-                目前尚無已儲存的題目。請點擊 <strong className="text-zinc-900">+ 新增題目</strong> 手動出題
+                目前尚無題目，點擊 <strong className="text-zinc-900">+ 新增題目</strong> 手動出題
                 {llmAvailable ? (
                   <>
-                    ，或點擊 <strong className="text-zinc-900">AI 生成新題目</strong>。
+                    ，或點擊 <strong className="text-zinc-900">AI 出題</strong>。
                   </>
                 ) : (
                   "。"
@@ -523,10 +593,10 @@ export function QuizPanel({
               </>
             ) : (
               <>
-                No questions saved yet. Click <strong className="text-zinc-900">+ Add Question</strong> to author one manually
+                No questions yet. Click <strong className="text-zinc-900">+ Add Question</strong> to author one
                 {llmAvailable ? (
                   <>
-                    {" "}or <strong className="text-zinc-900">Generate New Questions (LLM)</strong>.
+                    {" "}or <strong className="text-zinc-900">Generate</strong>.
                   </>
                 ) : (
                   "."
@@ -551,6 +621,42 @@ export function QuizPanel({
         />
       )}
 
+      {/* Unsaved Quiz Warning Banner */}
+      {pendingLeaveAction && (
+        <div className="rounded-xl border border-zinc-900 bg-zinc-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="font-medium text-zinc-900">
+            {zh
+              ? `尚有 ${Object.keys(pendingOutcomes).length} 題未提交，離開將不記錄本次作答。`
+              : `You have ${Object.keys(pendingOutcomes).length} unsubmitted answer(s); leaving will discard them.`}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPendingLeaveAction(null)}
+              className="px-3 py-1.5 rounded-lg bg-zinc-950 text-white font-medium cursor-pointer"
+            >
+              {zh ? "繼續作答" : "Keep Answering"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const target = pendingLeaveAction;
+                setPendingLeaveAction(null);
+                resetSessionInteractions();
+                if (target === "setup") {
+                  setStage("setup");
+                } else {
+                  onClose();
+                }
+              }}
+              className="px-3 py-1.5 rounded-lg border border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 font-medium cursor-pointer"
+            >
+              {zh ? "捨棄並離開" : "Discard & Leave"}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* UNIFIED STAGE B: ACTIVE QUIZ QUESTIONS */}
       {stage === "quiz" && displayedQuestions.length > 0 && (
         <div className="space-y-4">
@@ -558,7 +664,7 @@ export function QuizPanel({
             <div className="flex items-center justify-between gap-2 pb-1">
               <button
                 type="button"
-                onClick={() => setStage("setup")}
+                onClick={() => handleRequestLeave("setup")}
                 className="text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer"
               >
                 ← {zh ? "返回題目設定" : "Back to Quiz Setup"}
@@ -576,7 +682,14 @@ export function QuizPanel({
             const grade = essayGrades[idx];
             const qid = q.id || `temp_${note.id}_${idx}`;
             const qMastery = masteryMap[qid];
-            const masteryMeta = getMasteryDotMeta(qMastery?.mastery_score, zh);
+            const pendingOutcome = pendingOutcomes[idx];
+            const displayScore =
+              pendingOutcome && !sessionSubmitted
+                ? pendingOutcome.is_correct
+                  ? Math.min(5, (qMastery?.mastery_score ?? 0) + 1)
+                  : Math.max(0, (qMastery?.mastery_score ?? 0) - 1)
+                : qMastery?.mastery_score;
+            const masteryMeta = getMasteryDotMeta(displayScore, zh);
             const diffStars =
               typeof q.difficulty === "number" && q.difficulty >= 1 && q.difficulty <= 5
                 ? Math.round(q.difficulty)
@@ -587,34 +700,47 @@ export function QuizPanel({
                 key={q.id || idx}
                 className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-5 space-y-4"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono uppercase tracking-wider text-zinc-400">
-                  <span>
-                    Q{idx + 1} · {q.type.replace("_", " ")}
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono">
+                    <span className="font-semibold text-zinc-900">#{idx + 1}</span>
+                    <span>·</span>
+                    <span className="font-sans">
+                      {QUIZ_TYPE_LABELS[q.type]?.[zh ? "zh" : "en"] || q.type}
+                    </span>
+                    {diffStars !== null && (
+                      <>
+                        <span>·</span>
+                        <span
+                          className="text-zinc-800 tracking-tight"
+                          title={zh ? `難度 ${diffStars}/5` : `Difficulty ${diffStars}/5`}
+                        >
+                          {"★".repeat(diffStars)}
+                          <span className="text-zinc-300">{"★".repeat(5 - diffStars)}</span>
+                        </span>
+                      </>
+                    )}
+                    {q.owner_note_title && (
+                      <span className="ml-1 px-2 py-0.5 rounded bg-zinc-950 text-white font-sans font-medium max-w-[180px] truncate">
+                        {q.owner_note_title}
+                      </span>
+                    )}
+                    {q.owner_note_pattern && (
+                      <span className="px-1.5 py-0.5 rounded border border-zinc-200 bg-white text-zinc-600">
+                        {q.owner_note_pattern === "A"
+                          ? "2ⁿ"
+                          : q.owner_note_pattern === "B"
+                            ? "3ⁿ"
+                            : "SM-2"}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
                     <span
-                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-zinc-200 bg-white normal-case font-sans font-medium ${masteryMeta.textClass}`}
-                      title={zh ? "目前本題熟練度" : "Current question mastery"}
+                      className={`inline-flex items-center gap-1.5 font-medium ${masteryMeta.textClass}`}
+                      title={zh ? "目前熟練度" : "Mastery"}
                     >
                       <span className={`w-2 h-2 rounded-full shrink-0 ${masteryMeta.dotClass}`} />
                       <span>{masteryMeta.label}</span>
-                    </span>
-                    {diffStars !== null && (
-                      <span
-                        className="px-2 py-0.5 rounded border border-zinc-300 bg-white text-zinc-900 tracking-tight"
-                        title={zh ? `難度 ${diffStars} 顆星` : `Difficulty ${diffStars}/5`}
-                      >
-                        {"★".repeat(diffStars)}
-                        <span className="text-zinc-300">{"★".repeat(5 - diffStars)}</span>
-                      </span>
-                    )}
-                    {q.bloom_level && (
-                      <span className="px-2 py-0.5 rounded border border-zinc-300 bg-white text-zinc-700">
-                        {q.bloom_level}
-                      </span>
-                    )}
-                    <span className="px-2 py-0.5 rounded bg-zinc-200/70 text-zinc-600">
-                      {q.source}
                     </span>
                   </div>
                 </div>
@@ -632,17 +758,23 @@ export function QuizPanel({
                         <button
                           key={opt}
                           type="button"
+                          disabled={isRevealed}
                           onClick={() => {
+                            if (isRevealed) return;
                             setSelectedAnswers((prev) => ({ ...prev, [idx]: opt }));
                             setRevealed((prev) => ({ ...prev, [idx]: true }));
                             void recordAttempt(idx, q, { is_correct: isCorrect });
                           }}
-                          className={`w-full flex items-center justify-between px-4 py-3 rounded-xl border text-left text-[14px] transition-colors cursor-pointer ${
+                          className={`w-full flex items-center justify-between px-4 py-3 rounded-xl border text-left text-[14px] transition-colors ${
+                            isRevealed ? "cursor-default" : "cursor-pointer"
+                          } ${
                             isRevealed && isCorrect
                               ? "bg-zinc-950 border-zinc-950 text-white font-medium"
                               : isPicked && isRevealed && !isCorrect
                                 ? "bg-zinc-200 border-zinc-400 text-zinc-700 line-through"
-                                : "bg-white border-zinc-200 hover:border-zinc-400 text-zinc-800"
+                                : isRevealed
+                                  ? "bg-white border-zinc-200 text-zinc-500"
+                                  : "bg-white border-zinc-200 hover:border-zinc-400 text-zinc-800"
                           }`}
                         >
                           <span>{opt}</span>
@@ -664,17 +796,18 @@ export function QuizPanel({
                         return (
                           <div key={bIdx} className="space-y-1">
                             <label className="text-[11px] font-mono text-zinc-400 block">
-                              Blank #{bIdx + 1}
+                              {zh ? `空格 ${bIdx + 1}` : `Blank #${bIdx + 1}`}
                             </label>
                             <input
                               type="text"
+                              disabled={isRevealed}
                               value={val}
                               onChange={(e) => {
                                 const nextArr = [...(fibDrafts[idx] || [])];
                                 nextArr[bIdx] = e.target.value;
                                 setFibDrafts((prev) => ({ ...prev, [idx]: nextArr }));
                               }}
-                              placeholder={`Fill blank #${bIdx + 1}...`}
+                              placeholder={zh ? "輸入答案..." : `Blank #${bIdx + 1}...`}
                               className={`w-full px-3.5 py-2 rounded-xl border text-sm focus:outline-none ${
                                 isRevealed
                                   ? isCorrect
@@ -706,7 +839,7 @@ export function QuizPanel({
                         }}
                         className="px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
                       >
-                        {zh ? "檢查填空答案" : "Check Blanks"}
+                        {zh ? "檢查答案" : "Check"}
                       </button>
                     )}
                   </div>
@@ -721,20 +854,26 @@ export function QuizPanel({
                         <button
                           key={val}
                           type="button"
+                          disabled={isRevealed}
                           onClick={() => {
+                            if (isRevealed) return;
                             setSelectedAnswers((prev) => ({ ...prev, [idx]: val }));
                             setRevealed((prev) => ({ ...prev, [idx]: true }));
                             void recordAttempt(idx, q, { is_correct: isCorrect });
                           }}
-                          className={`px-5 py-2.5 rounded-xl border text-sm font-medium capitalize transition-colors cursor-pointer ${
+                          className={`px-5 py-2.5 rounded-xl border text-sm font-medium transition-colors ${
+                            isRevealed ? "cursor-default" : "cursor-pointer"
+                          } ${
                             isRevealed && isCorrect
                               ? "bg-zinc-950 border-zinc-950 text-white"
                               : isPicked && isRevealed && !isCorrect
                                 ? "bg-zinc-200 border-zinc-400 text-zinc-600 line-through"
-                                : "bg-white border-zinc-200 hover:border-zinc-400 text-zinc-800"
+                                : isRevealed
+                                  ? "bg-white border-zinc-200 text-zinc-500"
+                                  : "bg-white border-zinc-200 hover:border-zinc-400 text-zinc-800"
                           }`}
                         >
-                          {val}
+                          {val === "true" ? (zh ? "正確" : "True") : zh ? "錯誤" : "False"}
                         </button>
                       );
                     })}
@@ -749,7 +888,7 @@ export function QuizPanel({
                       onChange={(e) =>
                         setEssayDrafts((prev) => ({ ...prev, [idx]: e.target.value }))
                       }
-                      placeholder="Write your explanation here for LLM grading & feedback..."
+                      placeholder={zh ? "輸入你的作答內容..." : "Write your answer..."}
                       className="w-full px-4 py-3 rounded-xl border border-zinc-200 bg-white focus:border-zinc-900 focus:outline-none text-sm leading-relaxed"
                     />
                     <div className="flex flex-wrap items-center gap-2.5">
@@ -766,7 +905,7 @@ export function QuizPanel({
                         ) : (
                           <Send size={13} />
                         )}
-                        <span>Grade with LLM</span>
+                        <span>{zh ? "AI 批改" : "Grade"}</span>
                       </button>
                       <button
                         type="button"
@@ -781,7 +920,7 @@ export function QuizPanel({
                         ) : (
                           <Sparkles size={13} />
                         )}
-                        <span>Socratic Hint</span>
+                        <span>{zh ? "引導提示" : "Hint"}</span>
                       </button>
                       {!isRevealed && (
                         <button
@@ -789,7 +928,7 @@ export function QuizPanel({
                           onClick={() => setRevealed((prev) => ({ ...prev, [idx]: true }))}
                           className="px-3.5 py-2 rounded-xl border border-zinc-200 bg-white hover:border-zinc-400 text-xs font-medium text-zinc-700 cursor-pointer"
                         >
-                          Show Reference Points
+                          {zh ? "參考要點" : "Reference"}
                         </button>
                       )}
                     </div>
@@ -797,25 +936,28 @@ export function QuizPanel({
                     {socraticByIdx[idx] && (
                       <div className="rounded-xl border border-zinc-300 bg-white p-4 space-y-2 text-sm">
                         <div className="flex items-center justify-between text-xs font-mono uppercase tracking-wider text-zinc-500">
-                          <span>Socratic Round {socraticByIdx[idx].round}</span>
+                          <span>
+                            {zh ? `引導回合 ${socraticByIdx[idx].round}` : `Round ${socraticByIdx[idx].round}`}
+                          </span>
                           {socraticByIdx[idx].action === "commit" &&
                             socraticByIdx[idx].sm2_rating !== null &&
                             socraticByIdx[idx].sm2_rating !== undefined && (
                               <span className="px-2.5 py-0.5 rounded-full bg-zinc-950 text-white font-semibold">
-                                SM-2: {socraticByIdx[idx].sm2_rating} / 5
+                                {zh ? `評分 ${socraticByIdx[idx].sm2_rating}/5` : `${socraticByIdx[idx].sm2_rating}/5`}
                               </span>
                             )}
                         </div>
                         <p className="text-zinc-800">{socraticByIdx[idx].summary}</p>
                         {socraticByIdx[idx].hint && (
                           <p className="text-xs text-zinc-600">
-                            <strong className="text-zinc-900">Hint: </strong>
+                            <strong className="text-zinc-900">{zh ? "提示：" : "Hint: "}</strong>
                             {socraticByIdx[idx].hint}
                           </p>
                         )}
                         {socraticByIdx[idx].followup_question && (
                           <p className="text-xs font-medium text-zinc-900 bg-zinc-50 border border-zinc-200 rounded-lg px-3 py-2">
-                            Follow-up: {socraticByIdx[idx].followup_question}
+                            {zh ? "追問：" : "Follow-up: "}
+                            {socraticByIdx[idx].followup_question}
                           </p>
                         )}
                       </div>
@@ -824,16 +966,18 @@ export function QuizPanel({
                     {grade && (
                       <div className="rounded-xl border border-zinc-300 bg-white p-4 space-y-3 text-sm">
                         <div className="flex items-center justify-between">
-                          <span className="font-semibold text-zinc-950">LLM Evaluation</span>
+                          <span className="font-semibold text-zinc-950">
+                            {zh ? "批改結果" : "Evaluation"}
+                          </span>
                           <span className="px-2.5 py-1 rounded-full bg-zinc-950 text-white font-mono text-xs font-semibold">
-                            Score: {grade.score} / 5
+                            {zh ? `評分 ${grade.score} / 5` : `Score: ${grade.score} / 5`}
                           </span>
                         </div>
                         <p className="text-zinc-700 leading-relaxed">{grade.summary_feedback}</p>
                         {grade.correct_points.length > 0 && (
                           <div>
-                            <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 mb-1">
-                              Correct Points
+                            <div className="text-xs font-semibold tracking-wide text-zinc-500 mb-1">
+                              {zh ? "正確要點" : "Correct"}
                             </div>
                             <ul className="list-disc pl-5 space-y-0.5 text-zinc-700">
                               {grade.correct_points.map((pt, i) => (
@@ -844,8 +988,8 @@ export function QuizPanel({
                         )}
                         {grade.corrections.length > 0 && (
                           <div>
-                            <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 mb-1">
-                              Corrections & Gaps
+                            <div className="text-xs font-semibold tracking-wide text-zinc-500 mb-1">
+                              {zh ? "待補強" : "Gaps"}
                             </div>
                             <ul className="list-disc pl-5 space-y-0.5 text-zinc-700">
                               {grade.corrections.map((pt, i) => (
@@ -856,8 +1000,8 @@ export function QuizPanel({
                         )}
                         {grade.suggestions.length > 0 && (
                           <div>
-                            <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 mb-1">
-                              Suggestions
+                            <div className="text-xs font-semibold tracking-wide text-zinc-500 mb-1">
+                              {zh ? "建議" : "Suggestions"}
                             </div>
                             <ul className="list-disc pl-5 space-y-0.5 text-zinc-600">
                               {grade.suggestions.map((pt, i) => (
@@ -877,7 +1021,7 @@ export function QuizPanel({
                     onClick={() => setRevealed((prev) => ({ ...prev, [idx]: true }))}
                     className="px-4 py-2 rounded-lg border border-zinc-300 bg-white hover:border-zinc-500 text-xs font-medium text-zinc-800 cursor-pointer"
                   >
-                    Reveal Reference Answer
+                    {zh ? "顯示答案" : "Show Answer"}
                   </button>
                 )}
 
@@ -885,7 +1029,9 @@ export function QuizPanel({
                   <div className="pt-3 border-t border-zinc-200 space-y-3 text-[14px] text-zinc-700">
                     {q.type === "short_answer" && q.answer && (
                       <p>
-                        <strong className="text-zinc-950">Answer: </strong>
+                        <strong className="text-zinc-950">
+                          {zh ? "參考答案：" : "Answer: "}
+                        </strong>
                         {String(q.answer)}
                       </p>
                     )}
@@ -900,40 +1046,57 @@ export function QuizPanel({
                       <p className="text-zinc-500 leading-relaxed">{q.explanation}</p>
                     )}
 
-                    {/* Per-question Mastery Feedback Strip */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <span className="text-[11px] font-medium text-zinc-500">
-                        {zh ? "調整本題熟練度" : "Rate question mastery"}
-                      </span>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {([
-                          { score: 1, zh: "不熟 (1)", en: "Weak (1)" },
-                          { score: 3, zh: "模糊 (3)", en: "Fair (3)" },
-                          { score: 5, zh: "精熟 (5)", en: "Mastered (5)" },
-                        ] as const).map((item) => {
-                          const active = qMastery?.mastery_score === item.score;
-                          return (
+                    {/* Binary Heuristic Self-Check for Short Answer / Open Questions */}
+                    {(q.type === "short_answer" || q.type === "open") && (() => {
+                      const selfCheckLocked = Boolean(pendingOutcomes[idx]);
+                      return (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <span className="text-[11px] font-medium text-zinc-500">
+                            {zh ? "自我檢核" : "Self-check"}
+                          </span>
+                          <div className="flex items-center gap-1.5">
                             <button
-                              key={item.score}
                               type="button"
-                              onClick={() =>
-                                void recordAttempt(idx, q, {
-                                  mastery_rating: item.score,
-                                  is_correct: item.score >= 4,
-                                })
-                              }
-                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
-                                active
+                              disabled={selfCheckLocked}
+                              onClick={() => {
+                                if (selfCheckLocked) return;
+                                void recordAttempt(idx, q, { is_correct: true });
+                              }}
+                              className={`px-3 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+                                selfCheckLocked ? "cursor-default" : "cursor-pointer"
+                              } ${
+                                pendingOutcomes[idx]?.is_correct === true
                                   ? "bg-zinc-950 text-white border-zinc-950"
-                                  : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-500"
+                                  : selfCheckLocked
+                                    ? "bg-zinc-50 text-zinc-400 border-zinc-200"
+                                    : "bg-white text-zinc-700 border-zinc-200 hover:border-zinc-500"
                               }`}
                             >
-                              {zh ? item.zh : item.en}
+                              {zh ? "答對" : "Got it"}
                             </button>
-                          );
-                        })}
-                      </div>
-                    </div>
+                            <button
+                              type="button"
+                              disabled={selfCheckLocked}
+                              onClick={() => {
+                                if (selfCheckLocked) return;
+                                void recordAttempt(idx, q, { is_correct: false });
+                              }}
+                              className={`px-3 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+                                selfCheckLocked ? "cursor-default" : "cursor-pointer"
+                              } ${
+                                pendingOutcomes[idx]?.is_correct === false
+                                  ? "bg-zinc-950 text-white border-zinc-950"
+                                  : selfCheckLocked
+                                    ? "bg-zinc-50 text-zinc-400 border-zinc-200"
+                                    : "bg-white text-zinc-700 border-zinc-200 hover:border-zinc-500"
+                              }`}
+                            >
+                              {zh ? "未熟" : "Missed"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     {((q.type === "mcq" && chosen && chosen !== String(q.answer)) ||
                       (q.type === "true_false" && chosen && chosen !== String(q.answer)) ||
@@ -959,7 +1122,7 @@ export function QuizPanel({
                           ) : (
                             <Sparkles size={13} />
                           )}
-                          <span>Generate Weak-Spot Remediation Questions</span>
+                          <span>{zh ? "AI 補強出題" : "Generate Follow-up"}</span>
                         </button>
                       </div>
                     )}
@@ -972,9 +1135,10 @@ export function QuizPanel({
           {/* Session Submit Bar & Result Summary */}
           {(() => {
             const totalCount = displayedQuestions.length;
-            const answeredCount = Object.keys(recordedAttemptIdx).length;
-            const correctCount = Object.values(answerOutcomeByIdx).filter((v) => v === "correct").length;
-            const wrongCount = Object.values(answerOutcomeByIdx).filter((v) => v === "wrong").length;
+            const entries = Object.values(pendingOutcomes);
+            const answeredCount = entries.length;
+            const correctCount = entries.filter((v) => v.is_correct).length;
+            const wrongCount = entries.filter((v) => !v.is_correct).length;
             const unansweredCount = Math.max(0, totalCount - answeredCount);
             const accuracyPct = answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
             const suggestedRating =
@@ -985,28 +1149,22 @@ export function QuizPanel({
                 <div className="pt-4 border-t border-zinc-200 flex flex-wrap items-center justify-between gap-3">
                   <div className="text-xs font-mono text-zinc-500">
                     {zh
-                      ? `作答進度：${answeredCount} / ${totalCount} 題`
-                      : `Progress: ${answeredCount} / ${totalCount} answered`}
+                      ? `進度 ${answeredCount} / ${totalCount}`
+                      : `${answeredCount} / ${totalCount} answered`}
                   </div>
                   <button
                     type="button"
-                    disabled={answeredCount === 0}
-                    onClick={() => {
-                      setSessionSubmitted(true);
-                      onSessionSubmitted?.({
-                        answered: answeredCount,
-                        correct: correctCount,
-                        wrong: wrongCount,
-                        total: totalCount,
-                        accuracyPct,
-                        suggestedRating,
-                      });
-                    }}
+                    disabled={answeredCount === 0 || submittingSession}
+                    onClick={() => void handleSubmitSession()}
                     className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer transition-colors"
                   >
-                    <CheckCircle2 size={14} />
+                    {submittingSession ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <CheckCircle2 size={14} />
+                    )}
                     <span>
-                      {zh ? "提交本次測驗結果" : "Submit Session Results"}
+                      {zh ? "提交測驗" : "Submit"}
                     </span>
                   </button>
                 </div>
@@ -1054,23 +1212,31 @@ export function QuizPanel({
                   })}
                 </div>
 
-                {isStandalone && !initialQuestions ? (
+                {(isStandalone && !initialQuestions) || isInterleaved ? (
                   <div className="pt-2 border-t border-zinc-200 flex flex-wrap items-center justify-between gap-2.5">
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setStage("setup")}
+                        onClick={() => {
+                          if (isInterleaved && onBackToSetup) {
+                            onBackToSetup();
+                          } else {
+                            setStage("setup");
+                          }
+                        }}
                         className="px-3.5 py-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium cursor-pointer"
                       >
                         {zh ? "重新設定並再練一次" : "Practice Again"}
                       </button>
-                      <button
-                        type="button"
-                        onClick={onClose}
-                        className="px-3.5 py-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium cursor-pointer"
-                      >
-                        {zh ? "關閉" : "Close"}
-                      </button>
+                      {!isInterleaved && (
+                        <button
+                          type="button"
+                          onClick={onClose}
+                          className="px-3.5 py-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium cursor-pointer"
+                        >
+                          {zh ? "關閉" : "Close"}
+                        </button>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -1090,11 +1256,11 @@ export function QuizPanel({
                       <span>
                         {practiceLogged
                           ? zh
-                            ? "已記錄為今日 Practice（+0.5 pt）"
-                            : "Logged to Calendar as Practice (+0.5 pt)"
+                            ? "已記錄練習"
+                            : "Logged"
                           : zh
-                            ? "記錄為今日 Practice（+0.5 pt）"
-                            : "Log as Today's Practice (+0.5 pt)"}
+                            ? "記錄練習"
+                            : "Log Practice"}
                       </span>
                     </button>
                   </div>

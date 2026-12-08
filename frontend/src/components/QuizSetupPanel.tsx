@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { Minus, Plus, Shuffle, Sparkles, Target } from "lucide-react";
+import { Minus, Play, Plus, Shuffle, Target } from "lucide-react";
 import type { MentorionLang } from "../i18n";
 import type { QuestionMasteryItem, QuizQuestion } from "../types";
 import { toLocalDateStr } from "../utils/date";
 import {
+  isQuestionEligibleToday,
   normalizeStarBucket,
   selectQuestionsForSession,
   type QuizDifficultySelectionMode,
@@ -80,11 +81,22 @@ export function QuizSetupPanel({
 
   const [orderMode, setOrderMode] = useState<QuizOrderMode>("shuffle");
   const [selectionMode, setSelectionMode] = useState<QuizDifficultySelectionMode>("mixed");
+  const [onlyEligible, setOnlyEligible] = useState<boolean>(true);
 
-  const typeFiltered = useMemo(
+  const rawTypeFiltered = useMemo(
     () => questions.filter((q) => enabledTypes.includes(q.type)),
     [questions, enabledTypes],
   );
+
+  const eligibleQuestions = useMemo(
+    () => rawTypeFiltered.filter((q) => isQuestionEligibleToday(q, masteryMap, todayStr)),
+    [rawTypeFiltered, masteryMap, todayStr],
+  );
+
+  const cooldownExcludedCount = rawTypeFiltered.length - eligibleQuestions.length;
+  const effectiveOnlyEligible = onlyEligible && eligibleQuestions.length > 0;
+
+  const typeFiltered = effectiveOnlyEligible ? eligibleQuestions : rawTypeFiltered;
 
   const starCounts = useMemo(() => {
     const counts: Record<StarBucketKey, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
@@ -145,15 +157,6 @@ export function QuizSetupPanel({
 
   const effectiveCount = selectionMode === "mixed" ? clampedMixedCount : perStarTotal;
 
-  const dueCount = useMemo(
-    () =>
-      typeFiltered.filter((q) => {
-        const m = q.id ? masteryMap[q.id] : undefined;
-        return Boolean(m?.next_review_date && m.next_review_date <= todayStr);
-      }).length,
-    [typeFiltered, masteryMap, todayStr],
-  );
-
   const toggleType = (typeId: QuizQuestion["type"]) => {
     setEnabledTypes((prev) =>
       prev.includes(typeId) ? prev.filter((t) => t !== typeId) : [...prev, typeId],
@@ -178,6 +181,7 @@ export function QuizSetupPanel({
       starQuotas,
       masteryMap,
       todayStr,
+      onlyEligible: effectiveOnlyEligible,
     });
     if (picked.length > 0) onStart(picked);
   };
@@ -197,11 +201,11 @@ export function QuizSetupPanel({
       {/* 1. Question Types */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
-            {zh ? "1. 選擇題型" : "1. Question Types"}
+          <span className="text-xs font-semibold tracking-wide text-zinc-500">
+            {zh ? "題型" : "Types"}
           </span>
           <span className="text-xs font-mono text-zinc-400">
-            {zh ? `可用共 ${typeFiltered.length} 題` : `${typeFiltered.length} matching`}
+            {zh ? `${typeFiltered.length} 題` : `${typeFiltered.length} matching`}
           </span>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -230,12 +234,12 @@ export function QuizSetupPanel({
       {/* 2. Ordering Mode: Shuffle vs Mastery-First */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
-            {zh ? "2. 出題模式" : "2. Ordering Mode"}
+          <span className="text-xs font-semibold tracking-wide text-zinc-500">
+            {zh ? "排序" : "Order"}
           </span>
           {orderMode === "mastery" && (
-            <span className="text-[11px] font-mono text-zinc-500">
-              {zh ? `單題到期 ${dueCount} 題` : `${dueCount} due`}
+            <span className="text-[11px] font-mono text-zinc-400">
+              {zh ? "今日未練／低熟練優先" : "Low mastery first"}
             </span>
           )}
         </div>
@@ -251,9 +255,9 @@ export function QuizSetupPanel({
           >
             <span className="inline-flex items-center gap-2">
               <Shuffle size={13} />
-              <span>{zh ? "隨機洗牌（Shuffle）" : "Random Shuffle"}</span>
+              <span>{zh ? "隨機" : "Shuffle"}</span>
             </span>
-            <span className="text-[11px] opacity-70">{zh ? "混合抽題" : "Uniform"}</span>
+            <span className="text-[11px] opacity-70">{zh ? "混合" : "Random"}</span>
           </button>
           <button
             type="button"
@@ -266,18 +270,55 @@ export function QuizSetupPanel({
           >
             <span className="inline-flex items-center gap-2">
               <Target size={13} />
-              <span>{zh ? "熟練度優先（弱題補強）" : "Mastery-First"}</span>
+              <span>{zh ? "弱項優先" : "Weakest First"}</span>
             </span>
-            <span className="text-[11px] opacity-70">{zh ? "到期／低熟練優先" : "Low score first"}</span>
+            <span className="text-[11px] opacity-70">{zh ? "低熟練優先" : "Adaptive"}</span>
           </button>
         </div>
+
+        {cooldownExcludedCount > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-[11px] text-zinc-500">
+              {eligibleQuestions.length === 0
+                ? zh
+                  ? `符合題型的 ${rawTypeFiltered.length} 題皆在冷卻期，已顯示全部`
+                  : `All ${rawTypeFiltered.length} questions are in cooldown`
+                : effectiveOnlyEligible
+                  ? zh
+                    ? `已排除 ${cooldownExcludedCount} 題近期精熟題`
+                    : `${cooldownExcludedCount} in cooldown filtered out`
+                  : zh
+                    ? `包含 ${cooldownExcludedCount} 題冷卻題目`
+                    : `Including ${cooldownExcludedCount} in cooldown`}
+            </span>
+            {eligibleQuestions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setOnlyEligible((v) => !v)}
+                className={`px-3 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                  effectiveOnlyEligible
+                    ? "bg-zinc-950 text-white border-zinc-950"
+                    : "bg-white text-zinc-700 border-zinc-300 hover:border-zinc-900"
+                }`}
+              >
+                {effectiveOnlyEligible
+                  ? zh
+                    ? `僅抽待複習 (${eligibleQuestions.length})`
+                    : `Due Pool Only (${eligibleQuestions.length})`
+                  : zh
+                    ? `改為僅抽待複習 (${eligibleQuestions.length})`
+                    : `Use Due Pool (${eligibleQuestions.length})`}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 3. Star Difficulty & Count */}
       <div className="rounded-xl border border-zinc-200 bg-white p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
-            {zh ? "3. 難度星數與題數（1★–5★）" : "3. Star Difficulty & Count"}
+          <span className="text-xs font-semibold tracking-wide text-zinc-500">
+            {zh ? "難度與題數" : "Difficulty & Count"}
           </span>
           <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-100 border border-zinc-200">
             <button
@@ -289,7 +330,7 @@ export function QuizSetupPanel({
                   : "text-zinc-600 hover:text-zinc-950"
               }`}
             >
-              {zh ? "混合抽取" : "Mixed Pool"}
+              {zh ? "混合" : "Mixed"}
             </button>
             <button
               type="button"
@@ -314,7 +355,7 @@ export function QuizSetupPanel({
                   : "text-zinc-600 hover:text-zinc-950"
               }`}
             >
-              {zh ? "依星數指定題數" : "Per-Star Quota"}
+              {zh ? "依難度" : "By Difficulty"}
             </button>
           </div>
         </div>
@@ -480,10 +521,10 @@ export function QuizSetupPanel({
           onClick={handleStart}
           className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer"
         >
-          <Sparkles size={14} />
+          <Play size={13} />
           <span>
             {startLabel ||
-              (zh ? `開始解題（${effectiveCount} 題）` : `Start Quiz (${effectiveCount})`)}
+              (zh ? `開始測驗 (${effectiveCount})` : `Start (${effectiveCount})`)}
           </span>
         </button>
       </div>

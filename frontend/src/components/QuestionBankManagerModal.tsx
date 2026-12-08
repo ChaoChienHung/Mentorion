@@ -1,0 +1,467 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowLeft, Loader2, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import type { Note, QuizQuestion } from "../types";
+import type { MentorionLang } from "../i18n";
+import { ManualQuestionComposer } from "./ManualQuestionComposer";
+import { ConfirmDialog } from "./FeedbackOverlay";
+
+interface QuestionBankManagerModalProps {
+  note: Note;
+  lang?: MentorionLang;
+  onChanged: () => void;
+  onClose: () => void;
+}
+
+const TYPE_LABELS: Record<string, { zh: string; en: string }> = {
+  all: { zh: "全部", en: "All" },
+  mcq: { zh: "選擇題", en: "MCQ" },
+  fill_in_blank: { zh: "填空題", en: "Fill in Blank" },
+  true_false: { zh: "是非題", en: "True / False" },
+  short_answer: { zh: "簡答題", en: "Short Answer" },
+  open: { zh: "開放題", en: "Open" },
+  short_essay: { zh: "短申論", en: "Short Essay" },
+  essay: { zh: "申論題", en: "Essay" },
+};
+
+export function QuestionBankManagerModal({
+  note,
+  lang = "zh-Hant",
+  onChanged,
+  onClose,
+}: QuestionBankManagerModalProps) {
+  const zh = lang === "zh-Hant";
+  const [questions, setQuestions] = useState<QuizQuestion[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [view, setView] = useState<"list" | "create" | "edit">("list");
+  const [editingQuestion, setEditingQuestion] = useState<QuizQuestion | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState<string>("all");
+  const [deletingQuestion, setDeletingQuestion] = useState<QuizQuestion | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+
+  const loadQuestions = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/notes/${note.id}/questions`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || `Failed to load questions (${res.status})`);
+      }
+      setQuestions((data.questions || []) as QuizQuestion[]);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [note.id]);
+
+  useEffect(() => {
+    void loadQuestions();
+  }, [loadQuestions]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || deletingQuestion) return;
+      if (view !== "list") {
+        setView("list");
+        setEditingQuestion(null);
+      } else {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [view, deletingQuestion, onClose]);
+
+  const availableTypes = useMemo(() => {
+    const present = Array.from(new Set(questions.map((q) => q.type)));
+    return ["all", ...present];
+  }, [questions]);
+
+  const filteredQuestions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return questions.filter((item) => {
+      if (typeFilter !== "all" && item.type !== typeFilter) return false;
+      if (!q) return true;
+      return (
+        item.prompt.toLowerCase().includes(q) ||
+        (item.explanation || "").toLowerCase().includes(q) ||
+        String(item.answer ?? "").toLowerCase().includes(q) ||
+        (item.options || []).some((o) => o.toLowerCase().includes(q)) ||
+        (item.blanks || []).some((b) => b.toLowerCase().includes(q)) ||
+        (item.reference_points || []).some((r) => r.toLowerCase().includes(q))
+      );
+    });
+  }, [questions, searchQuery, typeFilter]);
+
+  const confirmDelete = async () => {
+    if (!deletingQuestion?.id || deleteBusy) return;
+    setDeleteBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(
+        `/api/notes/${note.id}/questions/${encodeURIComponent(deletingQuestion.id)}`,
+        { method: "DELETE" },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || `Failed to delete question (${res.status})`);
+      }
+      setQuestions((prev) => prev.filter((item) => item.id !== deletingQuestion.id));
+      setDeletingQuestion(null);
+      onChanged();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setDeletingQuestion(null);
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const getTypeLabel = (type: string) => {
+    const meta = TYPE_LABELS[type];
+    if (!meta) return type;
+    return zh ? meta.zh : meta.en;
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-zinc-950/45 backdrop-blur-[2px] p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !deletingQuestion) onClose();
+      }}
+    >
+      <div className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-hidden">
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-zinc-200 bg-zinc-50/70">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h3 className="text-lg font-bold font-display text-zinc-950 truncate">
+                {view === "edit"
+                  ? zh
+                    ? "編輯題目"
+                    : "Edit Question"
+                  : view === "create"
+                    ? zh
+                      ? "新增題目"
+                      : "Add Question"
+                    : zh
+                      ? "題庫管理"
+                      : "Question Bank"}
+              </h3>
+              <span className="px-2 py-0.5 rounded-full border border-zinc-200 bg-white text-[11px] font-mono text-zinc-700 font-semibold shrink-0">
+                {questions.length} {zh ? "題" : "Qs"}
+              </span>
+            </div>
+            <p className="text-xs text-zinc-500 truncate mt-0.5">{note.title}</p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {view === "list" ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingQuestion(null);
+                  setView("create");
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer transition-colors"
+              >
+                <Plus size={14} />
+                <span>{zh ? "新增" : "Add"}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setView("list");
+                  setEditingQuestion(null);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-200 bg-white hover:border-zinc-900 text-zinc-800 text-xs font-medium cursor-pointer transition-colors"
+              >
+                <ArrowLeft size={14} />
+                <span>{zh ? "返回" : "Back"}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="p-2 rounded-lg text-zinc-400 hover:text-zinc-900 hover:bg-zinc-200/60 cursor-pointer"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-6 space-y-4">
+          {errorMsg && (
+            <div className="px-4 py-2.5 rounded-xl border border-zinc-300 bg-zinc-100 text-xs text-zinc-800">
+              {errorMsg}
+            </div>
+          )}
+
+          {view === "list" ? (
+            <>
+              {/* Filter Bar */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="relative flex-1">
+                  <Search
+                    size={14}
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400"
+                  />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={
+                      zh ? "搜尋題目敘述、選項、答案或解析..." : "Search prompts, options, answers..."
+                    }
+                    className="w-full pl-9 pr-4 py-2 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-xs text-zinc-900"
+                  />
+                </div>
+                {availableTypes.length > 1 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {availableTypes.map((tp) => (
+                      <button
+                        key={tp}
+                        type="button"
+                        onClick={() => setTypeFilter(tp)}
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                          typeFilter === tp
+                            ? "bg-zinc-950 text-white border-zinc-950"
+                            : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-500"
+                        }`}
+                      >
+                        {getTypeLabel(tp)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Question List */}
+              {loading ? (
+                <div className="py-16 flex items-center justify-center gap-2 text-xs text-zinc-500">
+                  <Loader2 size={15} className="animate-spin" />
+                  <span>{zh ? "載入集中題庫中..." : "Loading question bank..."}</span>
+                </div>
+              ) : filteredQuestions.length === 0 ? (
+                <div className="py-16 text-center space-y-3 border border-dashed border-zinc-200 rounded-2xl bg-zinc-50/50">
+                  <p className="text-xs text-zinc-500">
+                    {questions.length === 0
+                      ? zh
+                        ? "此筆記目前還沒有題目。"
+                        : "No questions exist for this note yet."
+                      : zh
+                        ? "沒有符合搜尋條件的題目。"
+                        : "No questions match your current filter."}
+                  </p>
+                  {questions.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingQuestion(null);
+                        setView("create");
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
+                    >
+                      <Plus size={14} />
+                      <span>{zh ? "新增第一題" : "Add First Question"}</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredQuestions.map((q, idx) => {
+                    const diffStars =
+                      typeof q.difficulty === "number" && q.difficulty >= 1 && q.difficulty <= 5
+                        ? q.difficulty
+                        : null;
+                    const refPts =
+                      q.reference_points && q.reference_points.length > 0
+                        ? q.reference_points
+                        : q.rubric || [];
+
+                    return (
+                      <div
+                        key={q.id || `${idx}-${q.prompt.slice(0, 16)}`}
+                        className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-4 space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-zinc-500">
+                            <span className="font-semibold text-zinc-900">#{idx + 1}</span>
+                            <span>·</span>
+                            <span className="font-sans text-zinc-700 font-medium">
+                              {getTypeLabel(q.type)}
+                            </span>
+                            {diffStars !== null && (
+                              <>
+                                <span>·</span>
+                                <span className="text-zinc-800 tracking-tight">
+                                  {"★".repeat(diffStars)}
+                                  <span className="text-zinc-300">{"★".repeat(5 - diffStars)}</span>
+                                </span>
+                              </>
+                            )}
+                            {q.bloom_level && (
+                              <>
+                                <span>·</span>
+                                <span>{q.bloom_level}</span>
+                              </>
+                            )}
+                            <span>·</span>
+                            <span className="text-zinc-400">{q.source}</span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={!q.id}
+                              onClick={() => {
+                                setEditingQuestion(q);
+                                setView("edit");
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:border-zinc-900 text-zinc-800 text-[11px] font-medium disabled:opacity-40 cursor-pointer transition-colors"
+                            >
+                              <Pencil size={11} />
+                              <span>{zh ? "編輯" : "Edit"}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!q.id}
+                              onClick={() => setDeletingQuestion(q)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-950 hover:text-white hover:border-zinc-950 text-zinc-600 text-[11px] font-medium disabled:opacity-40 cursor-pointer transition-colors"
+                            >
+                              <Trash2 size={11} />
+                              <span>{zh ? "刪除" : "Delete"}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <p className="text-sm font-medium text-zinc-950 leading-relaxed">
+                          {q.prompt}
+                        </p>
+
+                        {q.type === "mcq" && q.options && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {q.options.map((opt) => {
+                              const isCorrect = opt === String(q.answer ?? "");
+                              return (
+                                <span
+                                  key={opt}
+                                  className={`px-2.5 py-1 rounded-lg border text-xs ${
+                                    isCorrect
+                                      ? "bg-zinc-950 border-zinc-950 text-white font-medium"
+                                      : "bg-white border-zinc-200 text-zinc-700"
+                                  }`}
+                                >
+                                  {opt}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {q.type === "fill_in_blank" && q.blanks && q.blanks.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 text-xs font-mono">
+                            {q.blanks.map((b, bIdx) => (
+                              <span
+                                key={`${b}-${bIdx}`}
+                                className="px-2 py-0.5 rounded bg-white border border-zinc-300 text-zinc-900"
+                              >
+                                #{bIdx + 1} {b}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {q.type === "true_false" && q.answer !== undefined && (
+                          <div className="text-xs font-mono text-zinc-700">
+                            {zh ? "正解：" : "Answer: "}
+                            <span className="px-2 py-0.5 rounded bg-zinc-950 text-white">
+                              {String(q.answer)}
+                            </span>
+                          </div>
+                        )}
+
+                        {q.type === "short_answer" && q.answer && (
+                          <div className="text-xs text-zinc-700">
+                            <span className="font-semibold text-zinc-900">
+                              {zh ? "參考答案：" : "Answer: "}
+                            </span>
+                            {String(q.answer)}
+                          </div>
+                        )}
+
+                        {refPts.length > 0 && (
+                          <ul className="list-disc pl-4 space-y-0.5 text-xs text-zinc-600">
+                            {refPts.map((pt, pIdx) => (
+                              <li key={pIdx}>{pt}</li>
+                            ))}
+                          </ul>
+                        )}
+
+                        {q.explanation && (
+                          <p className="text-xs text-zinc-500 border-t border-zinc-200/80 pt-2">
+                            {q.explanation}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          ) : (
+            <ManualQuestionComposer
+              note={note}
+              lang={lang}
+              embedded
+              editingQuestion={view === "edit" ? editingQuestion : null}
+              onCreated={() => {
+                void loadQuestions();
+                onChanged();
+              }}
+              onSaved={() => {
+                if (view === "edit") {
+                  setView("list");
+                  setEditingQuestion(null);
+                }
+              }}
+              onClose={() => {
+                setView("list");
+                setEditingQuestion(null);
+              }}
+            />
+          )}
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={Boolean(deletingQuestion)}
+        title={zh ? "刪除題目" : "Delete Question"}
+        message={
+          deletingQuestion
+            ? zh
+              ? `確定要從此筆記的集中題庫刪除這題嗎？此操作會同步移除該題的熟練度追蹤，外部唯讀筆記檔案不會受到影響。\n\n「${deletingQuestion.prompt.slice(0, 120)}${deletingQuestion.prompt.length > 120 ? "..." : ""}」`
+              : `Delete this question from the centralized question bank? Mastery state for this question will be cleared; external read-only notes are untouched.`
+            : ""
+        }
+        confirmLabel={zh ? "確認刪除" : "Delete"}
+        cancelLabel={zh ? "取消" : "Cancel"}
+        destructive
+        busy={deleteBusy}
+        onConfirm={confirmDelete}
+        onCancel={() => {
+          if (!deleteBusy) setDeletingQuestion(null);
+        }}
+      />
+    </div>
+  );
+}

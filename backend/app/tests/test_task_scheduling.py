@@ -4,6 +4,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from backend.app.api.v1.dependencies import limiter
 from backend.app.db.base import Base
 from backend.app.db.dependency import get_db
 from backend.app.db.models import Note as DBNote, Task as DBTask, User as DBUser
@@ -11,6 +12,7 @@ from backend.app.main import app
 
 
 def _make_test_client():
+    limiter.store.clear()
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -521,7 +523,7 @@ def test_question_attempts_mastery_and_stats_by_difficulty():
         note_id, _ = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
         today_str = datetime.now().strftime("%Y-%m-%d")
 
-        # 1. Wrong answer on a 4-star question -> mastery_score=1, attempts=1
+        # 1. Wrong answer on unseen 4-star question -> pure -1 clamped at 0, attempts=1, no per-question schedule
         res1 = client.post(
             "/api/questions/attempt",
             json={
@@ -533,8 +535,9 @@ def test_question_attempts_mastery_and_stats_by_difficulty():
             },
         )
         assert res1.status_code == 200
-        assert res1.json()["mastery_score"] == 1
+        assert res1.json()["mastery_score"] == 0
         assert res1.json()["attempts"] == 1
+        assert res1.json()["next_review_date"] is None
 
         # 2. Manual mastery override with update_only=True -> does not double-count attempts
         res2 = client.post(
@@ -551,7 +554,7 @@ def test_question_attempts_mastery_and_stats_by_difficulty():
         assert res2.json()["mastery_score"] == 3
         assert res2.json()["attempts"] == 1
 
-        # 3. Correct answer on a 2-star question -> mastery_score=2
+        # 3. Correct answer on unseen 2-star question -> pure +1 from 0 -> 1
         res3 = client.post(
             "/api/questions/attempt",
             json={
@@ -563,13 +566,14 @@ def test_question_attempts_mastery_and_stats_by_difficulty():
             },
         )
         assert res3.status_code == 200
-        assert res3.json()["mastery_score"] == 2
+        assert res3.json()["mastery_score"] == 1
+        assert res3.json()["next_review_date"] is None
 
         mastery_res = client.get(f"/api/questions/mastery?note_id={note_id}")
         assert mastery_res.status_code == 200
         mastery = mastery_res.json()["mastery"]
         assert mastery["q_1"]["mastery_score"] == 3
-        assert mastery["q_2"]["mastery_score"] == 2
+        assert mastery["q_2"]["mastery_score"] == 1
 
         stats_res = client.get("/api/stats")
         assert stats_res.status_code == 200
@@ -577,5 +581,324 @@ def test_question_attempts_mastery_and_stats_by_difficulty():
         assert stats["totalQuestionsAnswered"] == 2
         assert stats["questionsByDifficulty"] == {"1": 0, "2": 1, "3": 0, "4": 1, "5": 0}
         assert stats["activityHeatmap"][today_str]["questions"] == 2
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_pattern_a_and_b_complete_updates_next_review_date_and_graduates():
+    client, SessionLocal = _make_test_client()
+    try:
+        note_id_a, task_id_a = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-01")
+        note_id_b, task_id_b = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-01")
+        db = SessionLocal()
+        try:
+            note_a = db.query(DBNote).filter(DBNote.id == note_id_a).first()
+            note_a.pattern = "A"
+            note_a.repetitions = 0
+            note_a.interval_days = 0  # Initial study starts at stage 0 (2^0 = 1d)
+            note_b = db.query(DBNote).filter(DBNote.id == note_id_b).first()
+            note_b.pattern = "B"
+            note_b.repetitions = 4  # Stage 4 (3^4 = 81d)
+            note_b.interval_days = 81
+            db.commit()
+        finally:
+            db.close()
+
+        def _next_pending_id(note_id: str) -> str:
+            s = SessionLocal()
+            try:
+                t = s.query(DBTask).filter(DBTask.note_id == note_id, DBTask.is_completed == 0).first()
+                assert t is not None
+                return t.id
+            finally:
+                s.close()
+
+        # Pattern A initial study -> stage 0 (2^0 = 1d) regardless of high rating
+        res_a0 = client.post(
+            f"/api/tasks/{task_id_a}/complete",
+            json={"rating": 4, "anchorOption": "B", "actualDate": "2026-11-01"},
+        )
+        assert res_a0.status_code == 200
+        assert res_a0.json()["nextInterval"] == 1
+        assert res_a0.json()["nextReviewDate"] == "2026-11-02"
+
+        # Rating 4 -> advance stage 0 -> 1 (2^1 = 2d)
+        res_a1 = client.post(
+            f"/api/tasks/{_next_pending_id(note_id_a)}/complete",
+            json={"rating": 4, "anchorOption": "B", "actualDate": "2026-11-02"},
+        )
+        assert res_a1.status_code == 200
+        assert res_a1.json()["nextInterval"] == 2
+        assert res_a1.json()["nextReviewDate"] == "2026-11-04"
+
+        # Rating 5 -> advance stage 1 -> 2 (2^2 = 4d)
+        res_a2 = client.post(
+            f"/api/tasks/{_next_pending_id(note_id_a)}/complete",
+            json={"rating": 5, "anchorOption": "B", "actualDate": "2026-11-04"},
+        )
+        assert res_a2.status_code == 200
+        assert res_a2.json()["nextInterval"] == 4
+        assert res_a2.json()["nextReviewDate"] == "2026-11-08"
+
+        # Rating 3 -> maintain same stage 2 (2^2 = 4d)
+        res_a_stay = client.post(
+            f"/api/tasks/{_next_pending_id(note_id_a)}/complete",
+            json={"rating": 3, "anchorOption": "B", "actualDate": "2026-11-08"},
+        )
+        assert res_a_stay.status_code == 200
+        assert res_a_stay.json()["nextInterval"] == 4
+        assert res_a_stay.json()["nextReviewDate"] == "2026-11-12"
+
+        # Rating 1 -> step back stage 2 -> 1 (2^1 = 2d)
+        res_a_back = client.post(
+            f"/api/tasks/{_next_pending_id(note_id_a)}/complete",
+            json={"rating": 1, "anchorOption": "B", "actualDate": "2026-11-12"},
+        )
+        assert res_a_back.status_code == 200
+        assert res_a_back.json()["nextInterval"] == 2
+        assert res_a_back.json()["nextReviewDate"] == "2026-11-14"
+
+        # Rating 0 -> reset to stage 0 (2^0 = 1d)
+        res_a_reset = client.post(
+            f"/api/tasks/{_next_pending_id(note_id_a)}/complete",
+            json={"rating": 0, "anchorOption": "B", "actualDate": "2026-11-14"},
+        )
+        assert res_a_reset.status_code == 200
+        assert res_a_reset.json()["graduated"] is False
+        assert res_a_reset.json()["nextInterval"] == 1
+        assert res_a_reset.json()["nextReviewDate"] == "2026-11-15"
+
+        # Pattern B from stage 4 (81d) with rating 5 -> stage 5 (3^5 = 243d < 365)
+        res_b1 = client.post(
+            f"/api/tasks/{task_id_b}/complete",
+            json={"rating": 5, "anchorOption": "B", "actualDate": "2026-11-01"},
+        )
+        assert res_b1.status_code == 200
+        assert res_b1.json()["graduated"] is False
+        assert res_b1.json()["nextInterval"] == 243
+        assert res_b1.json()["nextReviewDate"] == "2027-07-02"
+
+        # Complete next_b with rating 4 -> stage 6 (3^6 = 729 >= 365) -> graduates!
+        res_b2 = client.post(
+            f"/api/tasks/{_next_pending_id(note_id_b)}/complete",
+            json={"rating": 4, "anchorOption": "B", "actualDate": "2027-07-02"},
+        )
+        assert res_b2.status_code == 200
+        assert res_b2.json()["graduated"] is True
+        assert res_b2.json()["nextInterval"] is None
+        assert res_b2.json()["nextReviewDate"] is None
+
+        db = SessionLocal()
+        try:
+            pending_b = (
+                db.query(DBTask)
+                .filter(DBTask.note_id == note_id_b, DBTask.is_completed == 0)
+                .all()
+            )
+            assert pending_b == []
+            note_b = db.query(DBNote).filter(DBNote.id == note_id_b).first()
+            assert note_b.next_review_date is None
+        finally:
+            db.close()
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_single_active_revision_invariant_and_multiple_practices_allowed():
+    client, SessionLocal = _make_test_client()
+    try:
+        note_id, _ = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
+
+        # Attempting to schedule a second active revision must fail with 409
+        dup_rev = client.post(
+            "/api/tasks/from-note",
+            json={
+                "note_id": note_id,
+                "type": "new",
+                "pattern": "A",
+                "first_date": "2026-11-21",
+            },
+        )
+        assert dup_rev.status_code == 409
+
+        # Multiple Practice tasks on the same note are allowed
+        p1 = client.post(
+            "/api/tasks/from-note",
+            json={"note_id": note_id, "type": "practice", "pattern": "C", "first_date": "2026-11-21"},
+        )
+        p2 = client.post(
+            "/api/tasks/from-note",
+            json={"note_id": note_id, "type": "practice", "pattern": "C", "first_date": "2026-11-22"},
+        )
+        assert p1.status_code == 201
+        assert p2.status_code == 201
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_deleting_note_terminates_all_linked_tasks():
+    client, SessionLocal = _make_test_client()
+    try:
+        note_id_1, _ = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
+        note_id_2, _ = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-21")
+
+        # Add a practice task to note_id_1 too
+        p_res = client.post(
+            "/api/tasks/practice-log",
+            json={"note_id": note_id_1, "scheduled_date": "2026-11-20", "questions_answered": 3},
+        )
+        assert p_res.status_code == 201
+
+        del1 = client.delete(f"/api/notes/{note_id_1}")
+        assert del1.status_code == 200
+        del2 = client.delete(f"/api/library/notes/{note_id_2}")
+        assert del2.status_code == 200
+
+        db = SessionLocal()
+        try:
+            assert db.query(DBTask).filter(DBTask.note_id == note_id_1).all() == []
+            assert db.query(DBTask).filter(DBTask.note_id == note_id_2).all() == []
+        finally:
+            db.close()
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_batch_question_attempts_pure_heuristic_no_per_question_schedule():
+    client, SessionLocal = _make_test_client()
+    try:
+        note_id, _ = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
+
+        # Batch 1: q_a correct (+1 -> 1), q_b wrong (-1 clamped -> 0)
+        res1 = client.post(
+            "/api/questions/attempts/batch",
+            json={
+                "items": [
+                    {"note_id": note_id, "question_id": "q_a", "difficulty_stars": 3, "is_correct": True, "mode": "quiz"},
+                    {"note_id": note_id, "question_id": "q_b", "difficulty_stars": 5, "is_correct": False, "mode": "quiz"},
+                ]
+            },
+        )
+        assert res1.status_code == 200
+        body1 = res1.json()
+        assert body1["recorded"] == 2
+        assert body1["mastery"]["q_a"]["mastery_score"] == 1
+        assert body1["mastery"]["q_a"]["next_review_date"] is None
+        assert body1["mastery"]["q_b"]["mastery_score"] == 0
+        assert body1["mastery"]["q_b"]["next_review_date"] is None
+
+        # Batch 2: q_a correct again -> +1 -> 2; q_b correct -> +1 -> 1
+        res2 = client.post(
+            "/api/questions/attempts/batch",
+            json={
+                "items": [
+                    {"note_id": note_id, "question_id": "q_a", "difficulty_stars": 3, "is_correct": True, "mode": "revision"},
+                    {"note_id": note_id, "question_id": "q_b", "difficulty_stars": 5, "is_correct": True, "mode": "revision"},
+                ]
+            },
+        )
+        assert res2.status_code == 200
+        body2 = res2.json()
+        assert body2["mastery"]["q_a"]["mastery_score"] == 2
+        assert body2["mastery"]["q_b"]["mastery_score"] == 1
+
+        stats = client.get("/api/stats").json()
+        assert stats["totalQuestionsAnswered"] == 4
+        assert stats["questionsByDifficulty"] == {"1": 0, "2": 0, "3": 2, "4": 0, "5": 2}
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_quiz_pool_multi_note_returns_questions_with_note_metadata_and_mastery(tmp_path, monkeypatch):
+    from backend.app.domain.question_bank import append_questions_for_note, get_questions_for_note
+    from backend.app.schemas.quiz import TrueFalseQuestion
+
+    tmp_bank = tmp_path / "questions.json"
+    monkeypatch.setattr(
+        "backend.app.api.v1.routes.get_questions_for_note",
+        lambda db, note: get_questions_for_note(db, note, bank_path=tmp_bank),
+    )
+
+    client, SessionLocal = _make_test_client()
+    try:
+        note_id_1, _ = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
+        note_id_2, task_id_2 = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-21")
+
+        db = SessionLocal()
+        try:
+            n1 = db.query(DBNote).filter(DBNote.id == note_id_1).first()
+            n1.title = "Note Alpha"
+            n1.pattern = "A"
+            n2 = db.query(DBNote).filter(DBNote.id == note_id_2).first()
+            n2.title = "Note Beta"
+            n2.pattern = "B"
+            # Mark note_2's revision completed so note_2 has NO active revision -> falls back to "C"
+            t2 = db.query(DBTask).filter(DBTask.id == task_id_2).first()
+            t2.is_completed = 1
+            db.commit()
+
+            append_questions_for_note(
+                db,
+                n1,
+                [TrueFalseQuestion(prompt="Alpha TF?", answer=True, difficulty=2, source="manual")],
+                bank_path=tmp_bank,
+            )
+            append_questions_for_note(
+                db,
+                n2,
+                [TrueFalseQuestion(prompt="Beta TF?", answer=False, difficulty=4, source="manual")],
+                bank_path=tmp_bank,
+            )
+        finally:
+            db.close()
+
+        res = client.post("/api/quiz/pool", json={"note_ids": [note_id_1, note_id_2]})
+        assert res.status_code == 200
+        body = res.json()
+        assert body["total"] == 2
+        by_title = {q["owner_note_title"]: q for q in body["questions"]}
+        assert by_title["Note Alpha"]["owner_note_pattern"] == "A"
+        assert by_title["Note Alpha"]["owner_has_revision"] is True
+        assert by_title["Note Beta"]["owner_note_pattern"] == "C"
+        assert by_title["Note Beta"]["owner_has_revision"] is False
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_interleaved_practice_log_creates_calendar_practice_without_cluttering_library():
+    client, SessionLocal = _make_test_client()
+    try:
+        note_id, _ = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
+        today_str = datetime.now().strftime("%Y-%m-%d")
+
+        res = client.post(
+            "/api/tasks/practice-log",
+            json={
+                "note_id": None,
+                "scheduled_date": today_str,
+                "questions_answered": 8,
+                "title": "綜合強化練習 · Interleaved Recall",
+            },
+        )
+        assert res.status_code == 201
+        body = res.json()
+        assert body["ok"] is True
+
+        # Hidden system anchor note must NOT appear in Library or inflate totalNotes
+        notes_res = client.get("/api/notes")
+        assert notes_res.status_code == 200
+        assert [n["id"] for n in notes_res.json()] == [note_id]
+
+        stats = client.get("/api/stats").json()
+        assert stats["totalNotes"] == 1
+        assert stats["totalCompletedPractice"] == 1
+
+        # Calendar /tasks MUST still show the logged Practice task
+        tasks_res = client.get("/api/tasks")
+        assert tasks_res.status_code == 200
+        practice_tasks = [t for t in tasks_res.json() if t["type"] == "practice"]
+        assert len(practice_tasks) == 1
+        assert practice_tasks[0]["is_completed"] == 1
+        assert "Interleaved Recall" in practice_tasks[0]["note_title"]
     finally:
         app.dependency_overrides.clear()

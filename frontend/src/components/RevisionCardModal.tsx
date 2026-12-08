@@ -4,8 +4,9 @@ import {
   Loader2,
   Lock,
   Minus,
+  Play,
   Plus,
-  Sparkles,
+  SlidersHorizontal,
   Trash2,
   X,
 } from "lucide-react";
@@ -15,6 +16,7 @@ import { toLocalDateStr } from "../utils/date";
 import { renderMentorionMarkdown } from "../utils/markdown";
 import { QuizPanel, type QuizQuestion } from "./QuizPanel";
 import { QuizSetupPanel } from "./QuizSetupPanel";
+import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 
 interface RevisionCardModalProps {
   task: Task;
@@ -57,6 +59,8 @@ export function RevisionCardModal({
   // Custom Monochrome Delete Scope Modal (replaces native browser confirm)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deletingScope, setDeletingScope] = useState<string | null>(null);
+  const [questionManagerOpen, setQuestionManagerOpen] = useState(false);
+  const [bankRefreshKey, setBankRefreshKey] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -102,7 +106,7 @@ export function RevisionCardModal({
     return () => {
       cancelled = true;
     };
-  }, [note.id, note.title, note.content, initialMode]);
+  }, [note.id, note.title, note.content, initialMode, bankRefreshKey]);
 
   const renderedNoteHtml = useMemo(
     () => renderMentorionMarkdown(note.content || ""),
@@ -244,20 +248,66 @@ export function RevisionCardModal({
     { days: 240, label: "+240d" },
   ];
 
+  const patternLabel =
+    note.pattern === "A"
+      ? zh
+        ? "2ⁿ 階級"
+        : "2ⁿ"
+      : note.pattern === "B"
+        ? zh
+          ? "3ⁿ 階級"
+          : "3ⁿ"
+        : "SM-2";
+  const effectiveScheduleMode = note.pattern === "C" ? scheduleMode : "sm2";
+  const isStagePattern = note.pattern === "A" || note.pattern === "B";
+
   const renderCompletionFooter = () => (
     <div className="pt-4 border-t border-zinc-200 space-y-3">
-      {scheduleMode === "sm2" ? (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-zinc-900">
-              {zh
-                ? "根據本次複習狀況評分（SM-2 自動計算下次間隔）"
-                : "Rate this review session (SM-2 schedules next interval)"}
-            </span>
-            <span className="text-xs font-mono text-zinc-500">
-              {rating} / 5 · {SM2_HINTS[rating]}
-            </span>
+      {task.type === "practice" ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-zinc-500">
+            {zh
+              ? "單次練習不會更動既有的複習排程。"
+              : "Single practice does not alter your spaced repetition schedule."}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium cursor-pointer"
+            >
+              {zh ? "關閉" : "Close"}
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void handleCompleteWithSm2()}
+              className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+            >
+              {submitting ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+              <span>{zh ? "完成練習" : "Finish"}</span>
+            </button>
           </div>
+        </div>
+      ) : (
+        <>
+          {effectiveScheduleMode === "sm2" ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-zinc-900">
+                  {zh ? "本次掌握度" : "Session Recall"}
+                </span>
+                <span className="text-xs font-mono text-zinc-500">
+                  {rating} / 5 · {SM2_HINTS[rating]}
+                </span>
+              </div>
+              {isStagePattern && (
+                <p className="text-[11px] font-mono text-zinc-400">
+                  {zh
+                    ? "0 重設 · 1 降階 · 2–3 維持 · 4–5 升階"
+                    : "0 reset · 1 back · 2–3 stay · 4–5 up"}
+                </p>
+              )}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[11px] font-medium text-zinc-400 px-0.5">
               <span>{zh ? "← 完全遺忘" : "← Blackout"}</span>
@@ -286,7 +336,7 @@ export function RevisionCardModal({
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-zinc-900">
-              {zh ? "安排下一次複習時間（指定間隔）" : "Schedule next review (custom interval)"}
+              {zh ? "自訂間隔" : "Custom Interval"}
             </span>
             <div className="inline-flex items-center gap-1.5 text-xs font-mono text-zinc-600">
               <span>+</span>
@@ -344,74 +394,72 @@ export function RevisionCardModal({
         </>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100">
-        <span className="text-[11px] font-medium text-zinc-500">
-          {zh ? "計算基準日" : "Anchor date"}
-        </span>
-        <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-100 border border-zinc-200">
-          <button
-            type="button"
-            onClick={() => onAnchorOptionChange("B")}
-            className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-              anchorOption === "B"
-                ? "bg-zinc-950 text-white"
-                : "text-zinc-600 hover:text-zinc-950"
-            }`}
-          >
-            {zh
-              ? `原訂排程日 (${task.scheduled_date})`
-              : `Scheduled (${task.scheduled_date})`}
-          </button>
-          <button
-            type="button"
-            onClick={() => onAnchorOptionChange("A")}
-            className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-              anchorOption === "A"
-                ? "bg-zinc-950 text-white"
-                : "text-zinc-600 hover:text-zinc-950"
-            }`}
-          >
-            {zh
-              ? `實際完成日 (${toLocalDateStr()})`
-              : `Actual (${toLocalDateStr()})`}
-          </button>
-        </div>
-      </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100">
+            <span className="text-[11px] font-medium text-zinc-500">
+              {zh ? "基準日" : "Anchor"}
+            </span>
+            <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-100 border border-zinc-200">
+              <button
+                type="button"
+                onClick={() => onAnchorOptionChange("B")}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                  anchorOption === "B"
+                    ? "bg-zinc-950 text-white"
+                    : "text-zinc-600 hover:text-zinc-950"
+                }`}
+              >
+                {zh ? "原排程日" : "Scheduled"}
+              </button>
+              <button
+                type="button"
+                onClick={() => onAnchorOptionChange("A")}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                  anchorOption === "A"
+                    ? "bg-zinc-950 text-white"
+                    : "text-zinc-600 hover:text-zinc-950"
+                }`}
+              >
+                {zh ? "今天" : "Today"}
+              </button>
+            </div>
+          </div>
 
-      <div className="flex justify-end gap-2.5 pt-1">
-        <button
-          type="button"
-          onClick={onClose}
-          className="px-4 py-2.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium cursor-pointer"
-        >
-          {zh ? "關閉" : "Close"}
-        </button>
-        <button
-          type="button"
-          disabled={submitting}
-          onClick={() =>
-            void (scheduleMode === "sm2"
-              ? handleCompleteWithSm2()
-              : handleQuickCompleteDays(customDays))
-          }
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
-        >
-          {submitting ? (
-            <Loader2 size={14} className="animate-spin" />
-          ) : (
-            <CheckCircle2 size={14} />
-          )}
-          <span>
-            {scheduleMode === "sm2"
-              ? zh
-                ? "完成本次複習並更新下次排程"
-                : "Complete Review & Schedule Next"
-              : zh
-                ? `完成複習並於 +${customDays} 天後再次複習`
-                : `Complete & Review in +${customDays}d`}
-          </span>
-        </button>
-      </div>
+          <div className="flex justify-end gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium cursor-pointer"
+            >
+              {zh ? "關閉" : "Close"}
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() =>
+                void (effectiveScheduleMode === "sm2"
+                  ? handleCompleteWithSm2()
+                  : handleQuickCompleteDays(customDays))
+              }
+              className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+            >
+              {submitting ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <CheckCircle2 size={14} />
+              )}
+              <span>
+                {effectiveScheduleMode === "sm2"
+                  ? zh
+                    ? "完成複習"
+                    : "Complete"
+                  : zh
+                    ? `排程 +${customDays} 天`
+                    : `Schedule +${customDays}d`}
+              </span>
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 
@@ -515,7 +563,7 @@ export function RevisionCardModal({
                   : "text-zinc-600 hover:text-zinc-950"
               }`}
             >
-              {zh ? "筆記內容" : "Note"}
+              {zh ? "筆記" : "Notes"}
             </button>
             <button
               type="button"
@@ -531,26 +579,30 @@ export function RevisionCardModal({
               title={
                 !hasQuestions
                   ? zh
-                    ? "此筆記尚無題目（請先至筆記庫新增或生成題目）"
-                    : "No questions available for this note yet"
+                    ? "尚無題目，請先於題庫新增"
+                    : "No questions available yet"
                   : zh
-                    ? `切換至複習測驗（共 ${allQuestions.length} 題可選）`
-                    : `Switch to quiz (${allQuestions.length} questions available)`
+                    ? `測驗（共 ${allQuestions.length} 題）`
+                    : `Quiz (${allQuestions.length})`
               }
             >
-              {!hasQuestions ? <Lock size={11} /> : <Sparkles size={11} />}
+              {!hasQuestions ? <Lock size={11} /> : <Play size={11} />}
               <span>
-                {zh ? "複習測驗" : "Quiz"}
+                {zh ? "測驗" : "Quiz"}
                 {hasQuestions ? ` (${allQuestions.length})` : ""}
               </span>
             </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {/* Schedule Mode Switch: SM-2 vs Custom (hidden for single Practice tasks) */}
+            {/* Schedule Mode Switch: Pattern C allows Custom; Pattern A/B show stage badge only */}
             {task.type === "practice" ? (
               <span className="px-2.5 py-1 rounded-lg bg-zinc-100 border border-zinc-200 text-[11px] font-mono text-zinc-600">
                 {zh ? "單次練習" : "Practice"}
+              </span>
+            ) : isStagePattern ? (
+              <span className="px-2.5 py-1 rounded-lg bg-zinc-950 text-white text-[11px] font-medium">
+                {patternLabel}
               </span>
             ) : (
               <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-200/75 border border-zinc-200">
@@ -563,7 +615,7 @@ export function RevisionCardModal({
                       : "text-zinc-600 hover:text-zinc-950"
                   }`}
                 >
-                  SM-2
+                  {patternLabel}
                 </button>
                 <button
                   type="button"
@@ -578,6 +630,15 @@ export function RevisionCardModal({
                 </button>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => setQuestionManagerOpen(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white hover:border-zinc-900 text-zinc-700 text-[11px] font-medium transition-colors cursor-pointer"
+            >
+              <SlidersHorizontal size={12} />
+              <span>{zh ? "題庫" : "Bank"}</span>
+            </button>
 
             <button
               type="button"
@@ -624,11 +685,8 @@ export function RevisionCardModal({
                 onClick={() => setMode("note")}
                 className="text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer"
               >
-                ← {zh ? "返回筆記內容" : "Back to Note"}
+                ← {zh ? "返回筆記" : "Back"}
               </button>
-              <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">
-                QUIZ SETUP
-              </span>
             </div>
 
             <QuizSetupPanel
@@ -671,6 +729,7 @@ export function RevisionCardModal({
                 initialQuestions={activeQuizSlice}
                 standalone={false}
                 mode={task.type === "practice" ? "practice" : "revision"}
+                onStatsChanged={onRefresh}
                 onSessionSubmitted={(summary) => setRating(summary.suggestedRating)}
                 onClose={() => setMode("note")}
               />
@@ -687,12 +746,12 @@ export function RevisionCardModal({
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <h4 className="text-base font-bold font-display text-zinc-950">
-                    {zh ? "選擇刪除排程範圍" : "Delete Review Schedule"}
+                    {zh ? "刪除排程" : "Delete Schedule"}
                   </h4>
                   <p className="text-xs text-zinc-500 mt-1">
                     {zh
-                      ? "以下操作只會移除行事曆排程，筆記庫原檔與題庫皆會保留。"
-                      : "Only scheduled tasks are removed. The note in Library and its questions are preserved."}
+                      ? "僅移除行事曆排程，筆記庫與題庫會完整保留。"
+                      : "Only scheduled tasks are removed. Notes and questions remain intact."}
                   </p>
                 </div>
                 <button
@@ -712,11 +771,11 @@ export function RevisionCardModal({
                   className="w-full text-left px-4 py-3 rounded-xl border border-zinc-200 hover:border-zinc-950 hover:bg-zinc-50 transition-colors cursor-pointer"
                 >
                   <div className="text-xs font-semibold text-zinc-950">
-                    {zh ? "1. 只刪除此特定排程" : "1. Delete only this task"}
+                    {zh ? "1. 只刪除此筆" : "1. This task only"}
                   </div>
                   <div className="text-[11px] text-zinc-500 mt-0.5">
                     {zh
-                      ? `僅移除 ${task.scheduled_date} 這一筆，不影響同系列其他任務。`
+                      ? `僅移除 ${task.scheduled_date} 這一筆排程。`
                       : `Removes only the task on ${task.scheduled_date}.`}
                   </div>
                 </button>
@@ -728,12 +787,12 @@ export function RevisionCardModal({
                   className="w-full text-left px-4 py-3 rounded-xl border border-zinc-200 hover:border-zinc-950 hover:bg-zinc-50 transition-colors cursor-pointer"
                 >
                   <div className="text-xs font-semibold text-zinc-950">
-                    {zh ? "2. 刪除此後所有未完成排程" : "2. Delete this & future pending tasks"}
+                    {zh ? "2. 刪除此後待辦" : "2. This & upcoming pending"}
                   </div>
                   <div className="text-[11px] text-zinc-500 mt-0.5">
                     {zh
-                      ? "移除此筆及後續待複習排程，完整保留過往已完成歷史紀錄。"
-                      : "Removes this and upcoming pending tasks while preserving completed history."}
+                      ? "移除此筆及後續待複習排程，保留歷史紀錄。"
+                      : "Removes pending tasks while keeping completed history."}
                   </div>
                 </button>
 
@@ -744,12 +803,12 @@ export function RevisionCardModal({
                   className="w-full text-left px-4 py-3 rounded-xl border border-zinc-900 bg-zinc-950 hover:bg-zinc-800 text-white transition-colors cursor-pointer"
                 >
                   <div className="text-xs font-semibold">
-                    {zh ? "3. 刪除此系列所有排程" : "3. Delete all tasks in this series"}
+                    {zh ? "3. 刪除整個系列" : "3. Entire series"}
                   </div>
                   <div className="text-[11px] text-zinc-300 mt-0.5">
                     {zh
-                      ? "清空此系列在行事曆上所有未完成與尚未清除的排程（未清除的已完成任務會從統計扣掉；已清除的歷史紀錄與筆記庫原檔皆會保留）。"
-                      : "Clears all pending and unarchived tasks on the calendar (unarchived completed tasks are deducted from stats; cleared history & Library note are preserved)."}
+                      ? "清空行事曆上此系列的所有排程與未封存紀錄。"
+                      : "Clears all unarchived tasks in this series from the calendar."}
                   </div>
                 </button>
               </div>
@@ -767,6 +826,18 @@ export function RevisionCardModal({
           </div>
         )}
       </div>
+
+      {questionManagerOpen && (
+        <QuestionBankManagerModal
+          note={note}
+          lang={lang}
+          onChanged={() => {
+            setBankRefreshKey((k) => k + 1);
+            void onRefresh();
+          }}
+          onClose={() => setQuestionManagerOpen(false)}
+        />
+      )}
     </div>
   );
 }

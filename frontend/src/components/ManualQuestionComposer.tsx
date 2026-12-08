@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Loader2, Lock, Plus, Scissors, Sparkles, Trash2, X } from "lucide-react";
-import type { Note } from "../types";
+import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 
 type ComposerQuestionType =
@@ -8,13 +8,17 @@ type ComposerQuestionType =
   | "fill_in_blank"
   | "true_false"
   | "short_answer"
+  | "open"
   | "short_essay"
   | "essay";
 
 interface ManualQuestionComposerProps {
   note: Note;
   lang?: MentorionLang;
+  editingQuestion?: QuizQuestion | null;
+  embedded?: boolean;
   onCreated: () => void;
+  onSaved?: (question: QuizQuestion) => void;
   onClose: () => void;
 }
 
@@ -23,42 +27,164 @@ const QUESTION_TYPES: { id: ComposerQuestionType; zh: string; en: string }[] = [
   { id: "fill_in_blank", zh: "填空題", en: "Fill in the Blanks" },
   { id: "true_false", zh: "是非題", en: "True / False" },
   { id: "short_answer", zh: "簡答題", en: "Short Answer" },
+  { id: "open", zh: "開放題", en: "Open" },
   { id: "short_essay", zh: "短申論", en: "Short Essay" },
   { id: "essay", zh: "申論題", en: "Essay" },
 ];
 
+function reconstructFibText(prompt: string, blanks?: string[]): string {
+  if (!blanks || blanks.length === 0) return prompt;
+  let i = 0;
+  return prompt.replace(/_{3,}/g, (match) => {
+    if (i < blanks.length) {
+      const val = blanks[i];
+      i += 1;
+      return `{{${val}}}`;
+    }
+    return match;
+  });
+}
+
+function normalizeComposerType(type?: QuizQuestion["type"]): ComposerQuestionType {
+  if (
+    type === "mcq" ||
+    type === "fill_in_blank" ||
+    type === "true_false" ||
+    type === "short_answer" ||
+    type === "open" ||
+    type === "short_essay" ||
+    type === "essay"
+  ) {
+    return type;
+  }
+  return "mcq";
+}
+
+function normalizeDifficultyValue(diff?: number | null): "" | 1 | 2 | 3 | 4 | 5 {
+  if (diff === 1 || diff === 2 || diff === 3 || diff === 4 || diff === 5) return diff;
+  return "";
+}
+
 export function ManualQuestionComposer({
   note,
   lang = "zh-Hant",
+  editingQuestion = null,
+  embedded = false,
   onCreated,
+  onSaved,
   onClose,
 }: ManualQuestionComposerProps) {
   const zh = lang === "zh-Hant";
-  const [qType, setQType] = useState<ComposerQuestionType>("mcq");
-  const [difficulty, setDifficulty] = useState<"" | 1 | 2 | 3 | 4 | 5>("");
-  const [prompt, setPrompt] = useState("");
-  const [explanation, setExplanation] = useState("");
+  const isEditing = Boolean(editingQuestion?.id);
+  const [qType, setQType] = useState<ComposerQuestionType>(() =>
+    normalizeComposerType(editingQuestion?.type),
+  );
+  const [difficulty, setDifficulty] = useState<"" | 1 | 2 | 3 | 4 | 5>(() =>
+    normalizeDifficultyValue(editingQuestion?.difficulty),
+  );
+  const [prompt, setPrompt] = useState(() =>
+    editingQuestion && editingQuestion.type !== "fill_in_blank"
+      ? editingQuestion.prompt || ""
+      : "",
+  );
+  const [explanation, setExplanation] = useState(() => editingQuestion?.explanation || "");
 
   // MCQ state (2 to 6 dynamic options + selected correct index)
-  const [mcqOptions, setMcqOptions] = useState<string[]>(["", "", "", ""]);
-  const [mcqCorrectIdx, setMcqCorrectIdx] = useState<number>(0);
+  const [mcqOptions, setMcqOptions] = useState<string[]>(() => {
+    if (editingQuestion?.type === "mcq" && editingQuestion.options?.length) {
+      const opts = [...editingQuestion.options];
+      while (opts.length < 2) opts.push("");
+      return opts.slice(0, 6);
+    }
+    return ["", "", "", ""];
+  });
+  const [mcqCorrectIdx, setMcqCorrectIdx] = useState<number>(() => {
+    if (editingQuestion?.type === "mcq" && editingQuestion.options?.length) {
+      const idx = editingQuestion.options.indexOf(String(editingQuestion.answer ?? ""));
+      return idx >= 0 ? idx : 0;
+    }
+    return 0;
+  });
 
   // Fill-in-the-blank state: supports selecting text to wrap as {{answer}} or typing {{answer}} directly
-  const [fibRawText, setFibRawText] = useState("");
+  const [fibRawText, setFibRawText] = useState(() =>
+    editingQuestion?.type === "fill_in_blank"
+      ? reconstructFibText(editingQuestion.prompt || "", editingQuestion.blanks)
+      : "",
+  );
   const fibTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   // True/False state
-  const [tfAnswer, setTfAnswer] = useState<boolean>(true);
+  const [tfAnswer, setTfAnswer] = useState<boolean>(() =>
+    editingQuestion?.type === "true_false"
+      ? editingQuestion.answer === true || editingQuestion.answer === "true"
+      : true,
+  );
 
   // Short answer / Essay state
-  const [shortAnswer, setShortAnswer] = useState("");
-  const [referencePointsText, setReferencePointsText] = useState("");
+  const [shortAnswer, setShortAnswer] = useState(() =>
+    editingQuestion?.type === "short_answer" ? String(editingQuestion.answer ?? "") : "",
+  );
+  const [referencePointsText, setReferencePointsText] = useState(() => {
+    if (!editingQuestion) return "";
+    const pts =
+      editingQuestion.reference_points && editingQuestion.reference_points.length > 0
+        ? editingQuestion.reference_points
+        : editingQuestion.rubric || [];
+    return pts.join("\n");
+  });
 
   const [saving, setSaving] = useState(false);
   const [generatingLlm, setGeneratingLlm] = useState(false);
   const [llmAvailable, setLlmAvailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setError(null);
+    setSuccessMsg(null);
+    if (!editingQuestion) {
+      setQType("mcq");
+      setDifficulty("");
+      setPrompt("");
+      setExplanation("");
+      setMcqOptions(["", "", "", ""]);
+      setMcqCorrectIdx(0);
+      setFibRawText("");
+      setTfAnswer(true);
+      setShortAnswer("");
+      setReferencePointsText("");
+      return;
+    }
+    setQType(normalizeComposerType(editingQuestion.type));
+    setDifficulty(normalizeDifficultyValue(editingQuestion.difficulty));
+    setPrompt(editingQuestion.type !== "fill_in_blank" ? editingQuestion.prompt || "" : "");
+    setExplanation(editingQuestion.explanation || "");
+    if (editingQuestion.type === "mcq" && editingQuestion.options?.length) {
+      const opts = [...editingQuestion.options];
+      while (opts.length < 2) opts.push("");
+      setMcqOptions(opts.slice(0, 6));
+      const idx = editingQuestion.options.indexOf(String(editingQuestion.answer ?? ""));
+      setMcqCorrectIdx(idx >= 0 ? idx : 0);
+    } else {
+      setMcqOptions(["", "", "", ""]);
+      setMcqCorrectIdx(0);
+    }
+    setFibRawText(
+      editingQuestion.type === "fill_in_blank"
+        ? reconstructFibText(editingQuestion.prompt || "", editingQuestion.blanks)
+        : "",
+    );
+    setTfAnswer(editingQuestion.answer === true || editingQuestion.answer === "true");
+    setShortAnswer(
+      editingQuestion.type === "short_answer" ? String(editingQuestion.answer ?? "") : "",
+    );
+    const pts =
+      editingQuestion.reference_points && editingQuestion.reference_points.length > 0
+        ? editingQuestion.reference_points
+        : editingQuestion.rubric || [];
+    setReferencePointsText(pts.join("\n"));
+  }, [editingQuestion]);
 
   useEffect(() => {
     let active = true;
@@ -114,12 +240,13 @@ export function ManualQuestionComposer({
   };
 
   useEffect(() => {
+    if (embedded) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  }, [embedded, onClose]);
 
   // Parse {{answer}} markers from fibRawText into prompt (with ___) and ordered blanks[]
   const fibParsed = useMemo(() => {
@@ -236,7 +363,7 @@ export function ManualQuestionComposer({
         .map((s) => s.trim())
         .filter(Boolean);
       if (pts.length > 0) payload.rubric = pts;
-    } else if (qType === "short_essay" || qType === "essay") {
+    } else if (qType === "open" || qType === "short_essay" || qType === "essay") {
       const pts = referencePointsText
         .split("\n")
         .map((s) => s.trim())
@@ -247,22 +374,38 @@ export function ManualQuestionComposer({
 
     setSaving(true);
     try {
-      const res = await fetch("/api/questions/manual", {
-        method: "POST",
+      const endpoint =
+        isEditing && editingQuestion?.id
+          ? `/api/notes/${note.id}/questions/${encodeURIComponent(editingQuestion.id)}`
+          : "/api/questions/manual";
+      const res = await fetch(endpoint, {
+        method: isEditing ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed to save question");
-      setSuccessMsg(zh ? "已新增題目至集中題庫！" : "Question added to question bank!");
-      setPrompt("");
-      setFibRawText("");
-      setShortAnswer("");
-      setReferencePointsText("");
-      setExplanation("");
-      setMcqOptions(["", "", "", ""]);
-      setMcqCorrectIdx(0);
-      onCreated();
+
+      if (isEditing) {
+        setSuccessMsg(zh ? "已更新題目！" : "Question updated!");
+        onCreated();
+        if (onSaved && data.question) {
+          onSaved(data.question as QuizQuestion);
+        }
+      } else {
+        setSuccessMsg(zh ? "已新增題目至集中題庫！" : "Question added to question bank!");
+        setPrompt("");
+        setFibRawText("");
+        setShortAnswer("");
+        setReferencePointsText("");
+        setExplanation("");
+        setMcqOptions(["", "", "", ""]);
+        setMcqCorrectIdx(0);
+        onCreated();
+        if (onSaved && data.question) {
+          onSaved(data.question as QuizQuestion);
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -270,77 +413,75 @@ export function ManualQuestionComposer({
     }
   };
 
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-zinc-950/45 backdrop-blur-[2px] p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+  const formContent = (
+    <form
+      onSubmit={handleSubmit}
+      className={
+        embedded
+          ? "space-y-5"
+          : "w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 space-y-5 shadow-2xl"
+      }
     >
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 space-y-5 shadow-2xl"
-      >
-      <div className="flex items-center justify-between border-b border-zinc-200 pb-4">
-        <div>
-          <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">
-            {zh ? "題目編輯與 AI 生成" : "QUESTION AUTHORING & AI GENERATION"}
-          </div>
-          <h3 className="text-lg font-bold font-display text-zinc-950 mt-0.5">
-            {zh ? "新增題目" : "Add Question"} · {note.title}
+      {!embedded && (
+        <div className="flex items-center justify-between border-b border-zinc-200 pb-4">
+          <h3 className="text-lg font-bold font-display text-zinc-950">
+            {isEditing
+              ? zh
+                ? "編輯題目"
+                : "Edit Question"
+              : zh
+                ? "新增題目"
+                : "Add Question"}{" "}
+            · {note.title}
           </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 cursor-pointer"
+          >
+            <X size={16} />
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 cursor-pointer"
-        >
-          <X size={16} />
-        </button>
-      </div>
+      )}
 
       {/* Type Selector + Per-Type LLM Auto-Generation */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wider block">
-            {zh ? "題目類型" : "Question Type"}
+          <label className="text-xs font-semibold tracking-wide text-zinc-500 block">
+            {zh ? "題型" : "Question Type"}
           </label>
-          <div className="relative group">
-            <button
-              type="button"
-              disabled={!llmAvailable || generatingLlm}
-              onClick={() => void handleGenerateByType()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer transition-colors"
-            >
-              {generatingLlm ? (
-                <Loader2 size={13} className="animate-spin" />
-              ) : !llmAvailable ? (
-                <Lock size={12} />
-              ) : (
-                <Sparkles size={13} />
-              )}
-              <span>
-                {zh
-                  ? `AI 生成${activeTypeMeta.zh}`
-                  : `Generate ${activeTypeMeta.en} (LLM)`}
-              </span>
-            </button>
-            {!llmAvailable && (
-              <div
-                role="tooltip"
-                className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-1.5 z-50 w-max max-w-xs rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 shadow-xl text-left"
+          {!isEditing && (
+            <div className="relative group">
+              <button
+                type="button"
+                disabled={!llmAvailable || generatingLlm}
+                onClick={() => void handleGenerateByType()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer transition-colors"
               >
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-white">
-                  <Lock size={11} className="shrink-0 text-zinc-400" />
-                  <span>
-                    {zh ? "未偵測到任何 LLM API Key" : "No LLM API key detected"}
-                  </span>
+                {generatingLlm ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : !llmAvailable ? (
+                  <Lock size={12} />
+                ) : (
+                  <Sparkles size={13} />
+                )}
+                <span>{zh ? "AI 出題" : `Generate ${activeTypeMeta.en}`}</span>
+              </button>
+              {!llmAvailable && (
+                <div
+                  role="tooltip"
+                  className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-1.5 z-50 w-max max-w-xs rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 shadow-xl text-left"
+                >
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-white">
+                    <Lock size={11} className="shrink-0 text-zinc-400" />
+                    <span>
+                      {zh ? "未偵測到任何 LLM API Key" : "No LLM API key detected"}
+                    </span>
+                  </div>
                 </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {QUESTION_TYPES.map((item) => (
@@ -364,17 +505,17 @@ export function ManualQuestionComposer({
       </div>
 
       <fieldset className="space-y-3">
-        <legend className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
-          {zh ? "難度星數（1★–5★，手動題目與 AI 生成）" : "Difficulty (1★–5★, manual and AI)"}
+        <legend className="text-xs font-semibold tracking-wide text-zinc-500">
+          {zh ? "難度" : "Difficulty"}
         </legend>
         <div className="flex flex-wrap gap-2">
           {([
-            { value: "", zh: "未分級", en: "Unrated" },
-            { value: 1, zh: "★☆☆☆☆ (1)", en: "★ (1)" },
-            { value: 2, zh: "★★☆☆☆ (2)", en: "★★ (2)" },
-            { value: 3, zh: "★★★☆☆ (3)", en: "★★★ (3)" },
-            { value: 4, zh: "★★★★☆ (4)", en: "★★★★ (4)" },
-            { value: 5, zh: "★★★★★ (5)", en: "★★★★★ (5)" },
+            { value: "", zh: "不限", en: "Unrated" },
+            { value: 1, zh: "1★", en: "1★" },
+            { value: 2, zh: "2★", en: "2★" },
+            { value: 3, zh: "3★", en: "3★" },
+            { value: 4, zh: "4★", en: "4★" },
+            { value: 5, zh: "5★", en: "5★" },
           ] as const).map((level) => (
             <label key={String(level.value)} className="cursor-pointer">
               <input
@@ -397,10 +538,10 @@ export function ManualQuestionComposer({
       {qType === "fill_in_blank" ? (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
+            <label className="text-xs font-semibold tracking-wide text-zinc-500">
               {zh
-                ? "完整句子（反白選取文字後點擊「挖空選取文字」，或直接輸入 {{答案}}）"
-                : "Full Sentence (highlight text and click Blank Selection, or wrap with {{answer}})"}
+                ? "題目句子（反白選取文字挖空，或直接輸入 {{答案}}）"
+                : "Sentence (highlight text to blank, or wrap with {{answer}})"}
             </label>
             <button
               type="button"
@@ -408,7 +549,7 @@ export function ManualQuestionComposer({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
             >
               <Scissors size={13} />
-              <span>{zh ? "挖空選取文字" : "Blank Selection"}</span>
+              <span>{zh ? "挖空選取" : "Blank"}</span>
             </button>
           </div>
           <textarea
@@ -462,8 +603,8 @@ export function ManualQuestionComposer({
       ) : (
         /* Standard Prompt Input */
         <div className="space-y-1.5">
-          <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wider block">
-            {zh ? "題目內容" : "Question Prompt"}
+          <label className="text-xs font-semibold tracking-wide text-zinc-500 block">
+            {zh ? "題目" : "Prompt"}
           </label>
           <textarea
             rows={2}
@@ -479,8 +620,8 @@ export function ManualQuestionComposer({
       {qType === "mcq" && (
         <div className="space-y-2.5">
           <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
-              {zh ? `選項設定（${mcqOptions.length} 個，點擊圓點設為正解）` : `Options (${mcqOptions.length}, mark correct)`}
+            <label className="text-xs font-semibold tracking-wide text-zinc-500">
+              {zh ? "選項（點擊圓點設為正解）" : "Options (mark correct)"}
             </label>
             {mcqOptions.length < 6 && (
               <button
@@ -536,8 +677,8 @@ export function ManualQuestionComposer({
       {/* True / False Selector */}
       {qType === "true_false" && (
         <div className="space-y-2">
-          <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wider block">
-            {zh ? "正確答案" : "Correct Answer"}
+          <label className="text-xs font-semibold tracking-wide text-zinc-500 block">
+            {zh ? "正解" : "Answer"}
           </label>
           <div className="flex gap-2.5">
             {([true, false] as const).map((val) => (
@@ -551,7 +692,7 @@ export function ManualQuestionComposer({
                     : "bg-white text-zinc-700 border-zinc-200 hover:border-zinc-500"
                 }`}
               >
-                {val ? (zh ? "正確 (True)" : "True") : zh ? "錯誤 (False)" : "False"}
+                {val ? (zh ? "正確" : "True") : zh ? "錯誤" : "False"}
               </button>
             ))}
           </div>
@@ -576,11 +717,14 @@ export function ManualQuestionComposer({
         </div>
       )}
 
-      {/* Reference Points / Rubric for Short Answer, Short Essay, Essay */}
-      {(qType === "short_answer" || qType === "short_essay" || qType === "essay") && (
+      {/* Reference Points / Rubric for Short Answer, Open, Short Essay, Essay */}
+      {(qType === "short_answer" ||
+        qType === "open" ||
+        qType === "short_essay" ||
+        qType === "essay") && (
         <div className="space-y-1.5">
-          <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wider block">
-            {zh ? "評分要點 / 參考關鍵點（每行一點，可選）" : "Key Reference Points / Rubric (one per line, optional)"}
+          <label className="text-xs font-semibold tracking-wide text-zinc-500 block">
+            {zh ? "參考要點（每行一點）" : "Reference Points (one per line)"}
           </label>
           <textarea
             rows={3}
@@ -594,8 +738,8 @@ export function ManualQuestionComposer({
 
       {/* Optional Explanation */}
       <div className="space-y-1.5">
-        <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wider block">
-          {zh ? "解析補充（可選）" : "Explanation (optional)"}
+        <label className="text-xs font-semibold tracking-wide text-zinc-500 block">
+          {zh ? "解析" : "Explanation"}
         </label>
         <input
           type="text"
@@ -621,20 +765,42 @@ export function ManualQuestionComposer({
         <button
           type="button"
           onClick={onClose}
-          className="px-4 py-2.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium cursor-pointer"
+          className="px-4 py-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium cursor-pointer"
         >
-          {zh ? "關閉" : "Close"}
+          {embedded ? (zh ? "返回" : "Back") : zh ? "取消" : "Cancel"}
         </button>
         <button
           type="submit"
           disabled={saving}
-          className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
         >
-          {saving ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
-          <span>{zh ? "儲存題目至題庫" : "Save Question"}</span>
+          {saving ? (
+            <Loader2 size={13} className="animate-spin" />
+          ) : isEditing ? (
+            <Check size={13} />
+          ) : (
+            <Plus size={13} />
+          )}
+          <span>{zh ? "儲存" : "Save"}</span>
         </button>
       </div>
     </form>
+  );
+
+  if (embedded) {
+    return formContent;
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-zinc-950/45 backdrop-blur-[2px] p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      {formContent}
     </div>
   );
 }

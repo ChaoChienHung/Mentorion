@@ -4,6 +4,35 @@ export type QuizOrderMode = "shuffle" | "mastery";
 export type QuizDifficultySelectionMode = "mixed" | "per_star";
 export type StarBucketKey = 0 | 1 | 2 | 3 | 4 | 5;
 
+export const MASTERY_COOLDOWN_DAYS: Record<number, number> = {
+  0: 0,
+  1: 1,
+  2: 2,
+  3: 5,
+  4: 14,
+  5: 30,
+};
+
+export function isQuestionEligibleToday(
+  q: QuizQuestion,
+  masteryMap: Record<string, QuestionMasteryItem>,
+  todayStr: string,
+): boolean {
+  const m = q.id ? masteryMap[q.id] : undefined;
+  if (!m || !m.last_practiced_at || (m.mastery_score ?? 0) <= 0) return true;
+  const score = Math.min(5, Math.max(0, Math.round(m.mastery_score)));
+  const cooldown = MASTERY_COOLDOWN_DAYS[score] ?? 0;
+  if (cooldown <= 0) return true;
+  const lastDateStr = m.last_practiced_at.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(lastDateStr) || !/^\d{4}-\d{2}-\d{2}$/.test(todayStr)) {
+    return true;
+  }
+  const lastMs = Date.parse(`${lastDateStr}T00:00:00Z`);
+  const todayMs = Date.parse(`${todayStr}T00:00:00Z`);
+  const elapsedDays = Math.floor((todayMs - lastMs) / (1000 * 60 * 60 * 24));
+  return elapsedDays >= cooldown;
+}
+
 export function normalizeStarBucket(difficulty: QuizQuestion["difficulty"]): StarBucketKey {
   if (typeof difficulty === "number" && difficulty >= 1 && difficulty <= 5) {
     return Math.round(difficulty) as 1 | 2 | 3 | 4 | 5;
@@ -32,27 +61,35 @@ export function orderQuestionsForMode(
     return fisherYatesShuffle(questions);
   }
 
-  // Mastery-First:
-  // 1) Due questions (next_review_date <= todayStr) sorted by lowest mastery_score first
-  // 2) Unseen / non-due questions sorted by lowest mastery_score first (unseen = 0)
-  // 3) Randomize within identical (isDue, mastery_score) buckets
-  const buckets = new Map<string, { dueRank: number; score: number; items: QuizQuestion[] }>();
+  // Single-track Mastery-First (no separate per-question schedule):
+  // 1) Not practiced today first (todayRank 0 vs 1)
+  // 2) Lowest mastery_score first (unseen = 0)
+  // 3) Oldest last_practiced_at date first ("" = never practiced)
+  // 4) Fisher-Yates shuffle within identical buckets
+  const buckets = new Map<
+    string,
+    { todayRank: number; score: number; lastDate: string; items: QuizQuestion[] }
+  >();
   for (const q of questions) {
     const m = q.id ? masteryMap[q.id] : undefined;
-    const isDue = Boolean(m?.next_review_date && m.next_review_date <= todayStr);
-    const dueRank = isDue ? 0 : 1;
+    const lastDate = m?.last_practiced_at ? m.last_practiced_at.slice(0, 10) : "";
+    const practicedToday = Boolean(lastDate && lastDate >= todayStr);
+    const todayRank = practicedToday ? 1 : 0;
     const score = m ? m.mastery_score : 0;
-    const key = `${dueRank}:${score}`;
+    const key = `${todayRank}:${score}:${lastDate}`;
     const bucket = buckets.get(key);
     if (bucket) {
       bucket.items.push(q);
     } else {
-      buckets.set(key, { dueRank, score, items: [q] });
+      buckets.set(key, { todayRank, score, lastDate, items: [q] });
     }
   }
 
   const orderedBuckets = Array.from(buckets.values()).sort(
-    (a, b) => a.dueRank - b.dueRank || a.score - b.score,
+    (a, b) =>
+      a.todayRank - b.todayRank ||
+      a.score - b.score ||
+      a.lastDate.localeCompare(b.lastDate),
   );
   return orderedBuckets.flatMap((b) => fisherYatesShuffle(b.items));
 }
@@ -67,6 +104,7 @@ export interface SelectQuestionsParams {
   starQuotas: Record<StarBucketKey, number>;
   masteryMap: Record<string, QuestionMasteryItem>;
   todayStr: string;
+  onlyEligible?: boolean;
 }
 
 export function shuffleQuestionOptions(q: QuizQuestion): QuizQuestion {
@@ -86,12 +124,16 @@ export function selectQuestionsForSession({
   starQuotas,
   masteryMap,
   todayStr,
+  onlyEligible = false,
 }: SelectQuestionsParams): QuizQuestion[] {
   const byType = questions.filter((q) => enabledTypes.includes(q.type));
-  if (byType.length === 0) return [];
+  const eligiblePool = onlyEligible
+    ? byType.filter((q) => isQuestionEligibleToday(q, masteryMap, todayStr))
+    : byType;
+  if (eligiblePool.length === 0) return [];
 
   if (selectionMode === "mixed") {
-    const pool = byType.filter((q) => enabledStars.includes(normalizeStarBucket(q.difficulty)));
+    const pool = eligiblePool.filter((q) => enabledStars.includes(normalizeStarBucket(q.difficulty)));
     const ordered = orderQuestionsForMode(pool, orderMode, masteryMap, todayStr);
     return ordered
       .slice(0, Math.max(0, Math.min(totalCount, ordered.length)))
@@ -103,7 +145,7 @@ export function selectQuestionsForSession({
   for (const star of starKeys) {
     const quota = Math.max(0, starQuotas[star] || 0);
     if (quota <= 0) continue;
-    const starPool = byType.filter((q) => normalizeStarBucket(q.difficulty) === star);
+    const starPool = eligiblePool.filter((q) => normalizeStarBucket(q.difficulty) === star);
     if (starPool.length === 0) continue;
     const ordered = orderQuestionsForMode(starPool, orderMode, masteryMap, todayStr);
     picked.push(...ordered.slice(0, Math.min(quota, ordered.length)));
