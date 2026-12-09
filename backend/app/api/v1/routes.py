@@ -387,6 +387,51 @@ def get_tasks(
 # -------------------------
 # Complete Task & Schedule Next
 # -------------------------
+def _advance_note_schedule(
+    pattern: str,
+    ease_factor: float,
+    repetitions: int,
+    interval_days: int,
+    grade: int,
+) -> tuple[float, int, int, bool]:
+    """Computes next (ease_factor, repetitions, interval_days, graduated) for Pattern A/B/C."""
+    ef = float(ease_factor or 2.5)
+    reps = int(repetitions or 0)
+    iv = int(interval_days or 0)
+
+    if pattern in ("A", "B"):
+        base = 2 if pattern == "A" else 3
+        current_n = max(0, reps)
+        if iv == 0 or grade == 0:
+            next_n = 0
+        elif grade == 1:
+            next_n = max(0, current_n - 1)
+        elif grade in (2, 3):
+            next_n = current_n
+        else:
+            next_n = current_n + 1
+        raw_interval_days = base ** next_n
+        return ef, next_n, raw_interval_days, raw_interval_days >= SM2_GRADUATION_INTERVAL_DAYS
+
+    # Pattern C (SM-2 Adaptive)
+    if grade >= 3:
+        if reps == 0:
+            raw_interval_days = 1
+        elif reps == 1:
+            raw_interval_days = 6
+        else:
+            raw_interval_days = max(1, int(round(max(1, iv) * ef)))
+        reps += 1
+        graduated = raw_interval_days >= SM2_GRADUATION_INTERVAL_DAYS
+    else:
+        reps = 0
+        raw_interval_days = 1
+        graduated = False
+
+    ef = max(1.3, ef + (0.1 - (5 - grade) * (0.08 + (5 - grade) * 0.02)))
+    return ef, reps, raw_interval_days, graduated
+
+
 @router.post("/tasks/{id}/complete")
 def complete_task_endpoint(id: int, payload: dict, db: Session = Depends(get_db), current_user: DBUser = Depends(get_current_user_optional)):
     rating = payload.get("rating")
@@ -469,44 +514,13 @@ def complete_task_endpoint(id: int, payload: dict, db: Session = Depends(get_db)
             )
         else:
             grade = int(rating) if rating is not None else 4
-            ease_factor = float(note.ease_factor or 2.5)
-            repetitions = int(note.repetitions or 0)
-            interval_days = int(note.interval_days or 0)
-
-            if note.pattern in ("A", "B"):
-                # Pattern A (2^n) / Pattern B (3^n) stage-based progression, graduating at >= 365 days
-                base = 2 if note.pattern == "A" else 3
-                current_n = max(0, repetitions)
-                if interval_days == 0 or grade == 0:
-                    next_n = 0
-                elif grade == 1:
-                    next_n = max(0, current_n - 1)
-                elif grade in (2, 3):
-                    next_n = current_n
-                else:
-                    next_n = current_n + 1
-                raw_interval_days = base ** next_n
-                repetitions = next_n
-                graduated = raw_interval_days >= SM2_GRADUATION_INTERVAL_DAYS
-            else:
-                # Pattern C (SM-2 Adaptive)
-                if grade >= 3:
-                    if repetitions == 0:
-                        raw_interval_days = 1
-                    elif repetitions == 1:
-                        raw_interval_days = 6
-                    else:
-                        raw_interval_days = max(1, int(round(max(1, interval_days) * ease_factor)))
-                    repetitions += 1
-                    graduated = raw_interval_days >= SM2_GRADUATION_INTERVAL_DAYS
-                else:
-                    repetitions = 0
-                    raw_interval_days = 1
-                    graduated = False
-
-                ease_factor = ease_factor + (0.1 - (5 - grade) * (0.08 + (5 - grade) * 0.02))
-                if ease_factor < 1.3:
-                    ease_factor = 1.3
+            ease_factor, repetitions, raw_interval_days, graduated = _advance_note_schedule(
+                note.pattern,
+                float(note.ease_factor or 2.5),
+                int(note.repetitions or 0),
+                int(note.interval_days or 0),
+                grade,
+            )
 
             note.ease_factor = ease_factor
             note.repetitions = repetitions
@@ -590,25 +604,58 @@ def uncomplete_task_endpoint(id: int, db: Session = Depends(get_db), current_use
     task = db.query(DBTask).join(DBNote).filter(DBTask.id == id, DBNote.user_id == current_user.id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found.")
-        
+    if task.is_completed == 0:
+        return {"success": True}
+
     note = db.query(DBNote).filter(DBNote.id == task.note_id).first()
-    
+    prev_completed_at = task.completed_at
+
     # 1. Uncomplete task
     task.is_completed = 0
     task.completed_at = None
     task.user_rating = None
-    
-    # 2. Delete generated subsequent task & restore next_review_date if graduated
+
+    # 2. Delete generated subsequent task & roll back note scheduling state deterministically
     if note and task.type != "practice":
         db.query(DBTask).filter(
             DBTask.note_id == task.note_id,
             DBTask.revision_number == task.revision_number + 1,
             DBTask.is_completed == 0,
             DBTask.type != "practice",
-        ).delete()
-        if note.next_review_date is None:
-            note.next_review_date = task.scheduled_date
-        
+        ).delete(synchronize_session=False)
+
+        if prev_completed_at:
+            db.query(DBReviewLog).filter(
+                DBReviewLog.note_id == note.id,
+                DBReviewLog.time == prev_completed_at,
+            ).delete(synchronize_session=False)
+
+        remaining_completed = (
+            db.query(DBTask)
+            .filter(
+                DBTask.note_id == note.id,
+                DBTask.id != task.id,
+                DBTask.is_completed == 1,
+                DBTask.type != "practice",
+            )
+            .order_by(DBTask.revision_number.asc(), DBTask.id.asc())
+            .all()
+        )
+        ef = 2.5
+        reps = 0
+        iv = 0
+        last_rev_at = None
+        for ct in remaining_completed:
+            g = int(ct.user_rating) if ct.user_rating is not None else 4
+            ef, reps, iv, _ = _advance_note_schedule(note.pattern, ef, reps, iv, g)
+            last_rev_at = ct.completed_at
+
+        note.ease_factor = ef
+        note.repetitions = reps
+        note.interval_days = iv
+        note.last_reviewed_at = last_rev_at
+        note.next_review_date = task.scheduled_date
+
     db.commit()
     return {"success": True}
 

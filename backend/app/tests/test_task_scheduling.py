@@ -902,3 +902,99 @@ def test_interleaved_practice_log_creates_calendar_practice_without_cluttering_l
         assert "Interleaved Recall" in practice_tasks[0]["note_title"]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_uncomplete_rolls_back_pattern_a_and_sm2_counters():
+    client, SessionLocal = _make_test_client()
+    try:
+        # 1. Pattern A rollback check
+        note_id_a, task_id_a = _seed_note_and_task(SessionLocal, scheduled_date="2026-12-01")
+        db = SessionLocal()
+        try:
+            note_a = db.query(DBNote).filter(DBNote.id == note_id_a).first()
+            note_a.pattern = "A"
+            db.commit()
+        finally:
+            db.close()
+
+        res_a1 = client.post(
+            f"/api/tasks/{task_id_a}/complete",
+            json={"rating": 4, "anchorOption": "B", "actualDate": "2026-12-01"},
+        )
+        assert res_a1.status_code == 200
+        assert res_a1.json()["nextInterval"] == 1
+        assert res_a1.json()["nextReviewDate"] == "2026-12-02"
+
+        un_a = client.post(f"/api/tasks/{task_id_a}/uncomplete")
+        assert un_a.status_code == 200
+
+        db = SessionLocal()
+        try:
+            note_a = db.query(DBNote).filter(DBNote.id == note_id_a).first()
+            assert note_a.repetitions == 0
+            assert note_a.interval_days == 0
+            assert note_a.next_review_date == "2026-12-01"
+            pending_a = db.query(DBTask).filter(DBTask.note_id == note_id_a, DBTask.is_completed == 0).all()
+            assert [t.id for t in pending_a] == [task_id_a]
+        finally:
+            db.close()
+
+        # Re-completing after uncomplete must give 1d (stage 0), not 2d!
+        res_a2 = client.post(
+            f"/api/tasks/{task_id_a}/complete",
+            json={"rating": 4, "anchorOption": "B", "actualDate": "2026-12-01"},
+        )
+        assert res_a2.status_code == 200
+        assert res_a2.json()["nextInterval"] == 1
+        assert res_a2.json()["nextReviewDate"] == "2026-12-02"
+
+        # 2. Pattern C (SM-2) second-task rollback check
+        note_id_c, task_c0 = _seed_note_and_task(SessionLocal, scheduled_date="2026-12-01")
+        res_c0 = client.post(
+            f"/api/tasks/{task_c0}/complete",
+            json={"rating": 5, "anchorOption": "B", "actualDate": "2026-12-01"},
+        )
+        assert res_c0.status_code == 200
+        assert res_c0.json()["nextInterval"] == 1
+
+        db = SessionLocal()
+        try:
+            task_c1_row = (
+                db.query(DBTask)
+                .filter(DBTask.note_id == note_id_c, DBTask.is_completed == 0)
+                .first()
+            )
+            assert task_c1_row is not None
+            task_c1 = task_c1_row.id
+            task_c1_date = task_c1_row.scheduled_date
+        finally:
+            db.close()
+
+        res_c1 = client.post(
+            f"/api/tasks/{task_c1}/complete",
+            json={"rating": 5, "anchorOption": "B", "actualDate": task_c1_date},
+        )
+        assert res_c1.status_code == 200
+        assert res_c1.json()["nextInterval"] == 6
+
+        un_c1 = client.post(f"/api/tasks/{task_c1}/uncomplete")
+        assert un_c1.status_code == 200
+
+        db = SessionLocal()
+        try:
+            note_c = db.query(DBNote).filter(DBNote.id == note_id_c).first()
+            assert note_c.repetitions == 1
+            assert note_c.interval_days == 1
+            assert note_c.next_review_date == task_c1_date
+        finally:
+            db.close()
+
+        # Re-completing task_c1 must yield 6 days (rep 1 -> 6d), not ~16 days
+        res_c1_again = client.post(
+            f"/api/tasks/{task_c1}/complete",
+            json={"rating": 5, "anchorOption": "B", "actualDate": task_c1_date},
+        )
+        assert res_c1_again.status_code == 200
+        assert res_c1_again.json()["nextInterval"] == 6
+    finally:
+        app.dependency_overrides.clear()

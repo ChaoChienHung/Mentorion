@@ -1274,19 +1274,19 @@ export default function App() {
                           selectedDateTasks.map((t) => (
                             <div 
                               key={t.id} 
-                              className={`p-4 rounded-xl border transition-all flex flex-col justify-between ${
+                              className={`p-4 rounded-xl border transition-all flex flex-col justify-between overflow-hidden ${
                                 t.is_completed 
                                   ? "bg-zinc-50 border-zinc-200/70" 
                                   : "bg-white border-zinc-200 hover:border-zinc-400"
                               }`}
                             >
-                              <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-start justify-between gap-2.5">
                                 <div 
                                   onClick={() => {
                                     setRevisionCardInitialMode("note");
                                     setActiveRevisionCardTask(t);
                                   }}
-                                  className="space-y-1.5 flex-1 cursor-pointer"
+                                  className="space-y-1.5 flex-1 min-w-0 cursor-pointer"
                                 >
                                   <div className="flex items-center space-x-2 flex-wrap">
                                     <span className="px-2 py-0.5 rounded text-[11px] font-semibold uppercase bg-zinc-100 text-zinc-800">
@@ -1308,16 +1308,18 @@ export default function App() {
                                 {/* Check complete action */}
                                 {t.is_completed ? (
                                   <button
+                                    type="button"
                                     onClick={() => handleUncompleteTask(t.id)}
-                                    className="p-1 text-emerald-600 bg-emerald-50 rounded-lg hover:bg-rose-50 hover:text-rose-600 transition-all cursor-pointer"
+                                    className="p-1.5 shrink-0 text-white bg-zinc-950 rounded-lg hover:bg-zinc-700 transition-colors cursor-pointer"
                                     title="取消完成"
                                   >
                                     <Check size={14} />
                                   </button>
                                 ) : (
                                   <button
+                                    type="button"
                                     onClick={() => handleCompleteTask(t)}
-                                    className="p-1 text-slate-400 hover:text-blue-600 bg-slate-50 hover:bg-blue-50 border border-slate-200/50 rounded-lg transition-all cursor-pointer"
+                                    className="p-1.5 shrink-0 text-zinc-400 hover:text-zinc-950 bg-white hover:bg-zinc-100 border border-zinc-200 hover:border-zinc-900 rounded-lg transition-colors cursor-pointer"
                                     title="標記完成"
                                   >
                                     <Check size={14} />
