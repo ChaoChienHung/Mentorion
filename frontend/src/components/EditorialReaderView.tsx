@@ -683,7 +683,7 @@ export function EditorialReaderView({
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-900 bg-white hover:bg-zinc-950 hover:text-white text-zinc-950 text-xs font-medium cursor-pointer transition-colors"
           >
             <SlidersHorizontal size={14} />
-            <span>{lang === "zh-Hant" ? "題庫管理" : "Question Bank"}</span>
+            <span>{lang === "zh-Hant" ? "題庫" : "Question Bank"}</span>
           </button>
 
           <button

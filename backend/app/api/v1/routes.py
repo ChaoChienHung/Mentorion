@@ -867,6 +867,9 @@ def get_stats(
     daily_completed_pts_to_today: dict[str, float] = {}
     activity_by_date: dict[str, dict[str, Any]] = {}
     completed_tasks_by_note: dict[int, int] = {}
+    completed_new_by_note: dict[int, int] = {}
+    completed_practice_by_note: dict[int, int] = {}
+    overdue_by_note: dict[int, int] = {}
 
     for t, cat in task_rows:
         cat_key = cat or "Other"
@@ -881,10 +884,14 @@ def get_stats(
             completed_tasks_by_note[t.note_id] = completed_tasks_by_note.get(t.note_id, 0) + 1
             if t.type == "new":
                 completed_new += 1
+                completed_new_by_note[t.note_id] = completed_new_by_note.get(t.note_id, 0) + 1
             elif t.type == "revision":
                 completed_revision += 1
             elif t.type == "practice":
                 completed_practice += 1
+                completed_practice_by_note[t.note_id] = (
+                    completed_practice_by_note.get(t.note_id, 0) + 1
+                )
 
             act_date = str(t.completed_at or "")[:10] or t.scheduled_date
             if len(act_date) == 10 and heatmap_start_str <= act_date <= today_str:
@@ -899,6 +906,7 @@ def get_stats(
             cat_entry["uncompleted"] += 1
             if t.type == "revision" and t.scheduled_date < today_str:
                 overdue_count += 1
+                overdue_by_note[t.note_id] = overdue_by_note.get(t.note_id, 0) + 1
 
         sched_pt = 1.0 if t.type == "new" else (0.5 if t.type == "practice" else 0.0)
         comp_pt = sched_pt if t.is_completed == 1 else 0.0
@@ -972,6 +980,9 @@ def get_stats(
                 "genre": g,
                 "totalNotes": 0,
                 "completedSeries": 0,
+                "completedNew": 0,
+                "completedPractice": 0,
+                "overdueCount": 0,
                 "completedTasks": 0,
                 "questionsAnswered": 0,
             },
@@ -979,6 +990,9 @@ def get_stats(
         entry["totalNotes"] += 1
         if int(n.interval_days or 0) >= SM2_GRADUATION_INTERVAL_DAYS and n.next_review_date is None:
             entry["completedSeries"] += 1
+        entry["completedNew"] += completed_new_by_note.get(n.id, 0)
+        entry["completedPractice"] += completed_practice_by_note.get(n.id, 0)
+        entry["overdueCount"] += overdue_by_note.get(n.id, 0)
         entry["completedTasks"] += completed_tasks_by_note.get(n.id, 0)
         entry["questionsAnswered"] += questions_by_note.get(n.id, 0)
 

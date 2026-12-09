@@ -118,6 +118,9 @@ export interface GenreStat {
   genre: string;
   totalNotes: number;
   completedSeries: number;
+  completedNew?: number;
+  completedPractice?: number;
+  overdueCount?: number;
   completedTasks: number;
   questionsAnswered: number;
 }

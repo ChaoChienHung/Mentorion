@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, CheckCircle2, Loader2, Lock, Plus, Send, Sparkles, X } from "lucide-react";
+import { Check, CheckCircle2, Loader2, Lock, Send, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import type { Note, QuestionMasteryItem, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 import { toLocalDateStr } from "../utils/date";
-import { ManualQuestionComposer } from "./ManualQuestionComposer";
+import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 
 export type { QuizQuestion } from "../types";
@@ -135,7 +135,6 @@ export function QuizPanel({
   const [remediatingIdx, setRemediatingIdx] = useState<number | null>(null);
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [llmAvailable, setLlmAvailable] = useState<boolean>(true);
-  const [llmLockReason, setLlmLockReason] = useState<string | null>(null);
 
   const [pendingOutcomes, setPendingOutcomes] = useState<Record<number, { is_correct: boolean }>>({});
   const [submittingSession, setSubmittingSession] = useState(false);
@@ -153,7 +152,6 @@ export function QuizPanel({
       .then((data) => {
         if (!active || !data) return;
         setLlmAvailable(Boolean(data.available));
-        setLlmLockReason(data.lock_reasons?.llm || null);
       })
       .catch(() => {});
     return () => {
@@ -509,31 +507,11 @@ export function QuizPanel({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setComposerOpen((v) => !v)}
+              onClick={() => setComposerOpen(true)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border border-zinc-300 bg-white hover:border-zinc-900 text-zinc-900 transition-colors cursor-pointer"
             >
-              <Plus size={13} />
-              <span>{zh ? "新增題目" : "Add Question"}</span>
-            </button>
-            <button
-              type="button"
-              disabled={loading || !llmAvailable}
-              onClick={() => void loadQuestions(true)}
-              title={
-                llmAvailable
-                  ? undefined
-                  : llmLockReason || (zh ? "未設定 LLM API Key" : "LLM API key not configured")
-              }
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white transition-colors cursor-pointer"
-            >
-              {loading ? (
-                <Loader2 size={13} className="animate-spin" />
-              ) : !llmAvailable ? (
-                <Lock size={13} />
-              ) : (
-                <Sparkles size={13} />
-              )}
-              <span>{zh ? "AI 出題" : "Generate"}</span>
+              <SlidersHorizontal size={13} />
+              <span>{zh ? "題庫" : "Question Bank"}</span>
             </button>
             <button
               type="button"
@@ -548,10 +526,10 @@ export function QuizPanel({
       )}
 
       {composerOpen && (
-        <ManualQuestionComposer
+        <QuestionBankManagerModal
           note={note}
           lang={lang}
-          onCreated={() => void loadQuestions(false)}
+          onChanged={() => void loadQuestions(false)}
           onClose={() => setComposerOpen(false)}
         />
       )}
@@ -582,25 +560,11 @@ export function QuizPanel({
           <div className="px-5 py-6 rounded-xl border border-zinc-200 bg-zinc-50 text-sm text-zinc-500">
             {zh ? (
               <>
-                目前尚無題目，點擊 <strong className="text-zinc-900">+ 新增題目</strong> 手動出題
-                {llmAvailable ? (
-                  <>
-                    ，或點擊 <strong className="text-zinc-900">AI 出題</strong>。
-                  </>
-                ) : (
-                  "。"
-                )}
+                目前尚無題目，點擊 <strong className="text-zinc-900">題庫</strong> 新增或生成題目。
               </>
             ) : (
               <>
-                No questions yet. Click <strong className="text-zinc-900">+ Add Question</strong> to author one
-                {llmAvailable ? (
-                  <>
-                    {" "}or <strong className="text-zinc-900">Generate</strong>.
-                  </>
-                ) : (
-                  "."
-                )}
+                No questions yet. Open <strong className="text-zinc-900">Question Bank</strong> to add or generate questions.
               </>
             )}
           </div>

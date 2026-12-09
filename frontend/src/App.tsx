@@ -138,6 +138,7 @@ export default function App() {
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [selectedStatsGenres, setSelectedStatsGenres] = useState<string[]>([]);
   const [filteredStats, setFilteredStats] = useState<StatsResponse | null>(null);
+  const [showGenreBreakdown, setShowGenreBreakdown] = useState(false);
 
   const showToast = useCallback((text: string, tone: "default" | "error" = "default") => {
     if (toastTimerRef.current !== null) {
@@ -1717,12 +1718,27 @@ export default function App() {
                             : "Filter notes, completed series, and attempts by genre."}
                         </p>
                       </div>
-                      <GenreFilterDropdown
-                        availableGenres={stats?.availableGenres || []}
-                        selectedGenres={selectedStatsGenres}
-                        lang={lang}
-                        onChange={setSelectedStatsGenres}
-                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowGenreBreakdown((v) => !v)}
+                          aria-expanded={showGenreBreakdown}
+                          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                            showGenreBreakdown
+                              ? "bg-zinc-950 border-zinc-950 text-white"
+                              : "bg-white border-zinc-200 hover:border-zinc-900 text-zinc-800"
+                          }`}
+                        >
+                          <BarChart3 size={13} />
+                          <span>{lang === "zh-Hant" ? "領域分佈" : "Genre Breakdown"}</span>
+                        </button>
+                        <GenreFilterDropdown
+                          availableGenres={stats?.availableGenres || []}
+                          selectedGenres={selectedStatsGenres}
+                          lang={lang}
+                          onChange={setSelectedStatsGenres}
+                        />
+                      </div>
                     </div>
 
                     {/* Stats Main Hero Grid (Monochrome, Generous Scale) */}
@@ -1784,12 +1800,12 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Per-Genre Breakdown Table */}
-                    {genreStatsList.length > 0 && (
+                    {/* Per-Genre Breakdown Table (toggled via Genre Breakdown button) */}
+                    {showGenreBreakdown && genreStatsList.length > 0 && (
                       <div className="bg-white rounded-2xl p-6 border border-zinc-200 space-y-4 text-left">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-semibold text-zinc-500">
-                            {lang === "zh-Hant" ? "各領域統計" : "By Genre"}
+                            {lang === "zh-Hant" ? "各領域完整分佈" : "Full Distribution by Genre"}
                           </span>
                           <span className="text-xs font-mono text-zinc-400">
                             {genreStatsList.length} {lang === "zh-Hant" ? "個領域" : "genres"}
@@ -1800,9 +1816,11 @@ export default function App() {
                             <thead>
                               <tr className="border-b border-zinc-200 text-zinc-400 font-medium">
                                 <th className="py-2 pr-4 font-medium">{lang === "zh-Hant" ? "領域" : "Genre"}</th>
+                                <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "總筆記" : "Notes"}</th>
                                 <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "已完成系列" : "Series"}</th>
-                                <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "筆記數" : "Notes"}</th>
-                                <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "已完成任務" : "Tasks"}</th>
+                                <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "已學習" : "New"}</th>
+                                <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "練習次數" : "Practice"}</th>
+                                <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "逾期" : "Overdue"}</th>
                                 <th className="py-2 pl-3 font-medium text-right">{lang === "zh-Hant" ? "答題數" : "Questions"}</th>
                               </tr>
                             </thead>
@@ -1810,14 +1828,20 @@ export default function App() {
                               {genreStatsList.map((row) => (
                                 <tr key={row.genre} className="hover:bg-zinc-50/80 transition-colors">
                                   <td className="py-2.5 pr-4 font-medium text-zinc-900">{row.genre}</td>
+                                  <td className="py-2.5 px-3 text-right font-mono text-zinc-700">
+                                    {row.totalNotes}
+                                  </td>
                                   <td className="py-2.5 px-3 text-right font-mono font-semibold text-zinc-950">
                                     {row.completedSeries}
                                   </td>
                                   <td className="py-2.5 px-3 text-right font-mono text-zinc-700">
-                                    {row.totalNotes}
+                                    {row.completedNew ?? 0}
                                   </td>
                                   <td className="py-2.5 px-3 text-right font-mono text-zinc-700">
-                                    {row.completedTasks}
+                                    {row.completedPractice ?? 0}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-mono text-zinc-700">
+                                    {row.overdueCount ?? 0}
                                   </td>
                                   <td className="py-2.5 pl-3 text-right font-mono text-zinc-700">
                                     {row.questionsAnswered}

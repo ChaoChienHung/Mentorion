@@ -119,7 +119,7 @@ def append_questions_for_note(
 ) -> Tuple[List[QuizQuestionItem], int]:
     """
     Deduplicates `new_questions` against existing questions for `note`,
-    stamps ownership (`owner_note_id`, `source_doc_id`, `category`),
+    stamps ownership (`owner_note_id`, `source_doc_id`),
     appends to centralized `questions.json`, and updates `note.question_ids` bidirectionally.
     Returns (added_questions, skipped_duplicates_count).
     """
@@ -144,7 +144,6 @@ def append_questions_for_note(
                 "id": qid,
                 "owner_note_id": note.id,
                 "source_doc_id": note.source_doc_id,
-                "category": note.category,
             }
         )
         all_questions.append(stamped)
@@ -218,7 +217,6 @@ def update_question_for_note(
                     "id": question_id,
                     "owner_note_id": note.id,
                     "source_doc_id": note.source_doc_id,
-                    "category": note.category,
                     "source": q.source,
                 }
             )

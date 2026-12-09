@@ -49,7 +49,6 @@ class BaseQuizQuestion(BaseModel):
     id: Optional[str] = None
     owner_note_id: Optional[int] = None
     source_doc_id: Optional[str] = None
-    category: Optional[str] = None
     bloom_level: Optional[BloomLevel] = None
     difficulty: Optional[QuestionDifficulty] = None
     prompt: str = Field(..., min_length=1)

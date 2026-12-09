@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Check, Loader2, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowLeft, Check, Loader2, Lock, Pencil, Plus, Search, Sparkles, Trash2, X } from "lucide-react";
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 import { ManualQuestionComposer } from "./ManualQuestionComposer";
@@ -39,6 +39,26 @@ export function QuestionBankManagerModal({
   const [typeFilter, setTypeFilter] = useState<string>("all");
   const [deletingQuestion, setDeletingQuestion] = useState<QuizQuestion | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [llmAvailable, setLlmAvailable] = useState(false);
+  const [llmLockReason, setLlmLockReason] = useState<string | null>(null);
+  const [generatingLlm, setGeneratingLlm] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/llm/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setLlmAvailable(Boolean(data.available));
+        setLlmLockReason(data.available ? null : data.lock_reasons?.llm || null);
+      })
+      .catch(() => {
+        if (active) setLlmAvailable(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const loadQuestions = useCallback(async () => {
     setLoading(true);
@@ -60,6 +80,35 @@ export function QuestionBankManagerModal({
   useEffect(() => {
     void loadQuestions();
   }, [loadQuestions]);
+
+  const handleGenerateAiQuestions = async () => {
+    if (!llmAvailable || generatingLlm) return;
+    setGeneratingLlm(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/quiz/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          note_id: note.id,
+          title: note.title,
+          content: note.content,
+          count: 3,
+          language: lang,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || (zh ? "AI 出題失敗" : "Failed to generate questions"));
+      }
+      await loadQuestions();
+      onChanged();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGeneratingLlm(false);
+    }
+  };
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -150,7 +199,7 @@ export function QuestionBankManagerModal({
                       ? "新增題目"
                       : "Add Question"
                     : zh
-                      ? "題庫管理"
+                      ? "題庫"
                       : "Question Bank"}
               </h3>
               <span className="px-2 py-0.5 rounded-full border border-zinc-200 bg-white text-[11px] font-mono text-zinc-700 font-semibold shrink-0">
@@ -162,17 +211,39 @@ export function QuestionBankManagerModal({
 
           <div className="flex items-center gap-2">
             {view === "list" ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingQuestion(null);
-                  setView("create");
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer transition-colors"
-              >
-                <Plus size={14} />
-                <span>{zh ? "新增" : "Add"}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={!llmAvailable || generatingLlm}
+                  onClick={() => void handleGenerateAiQuestions()}
+                  title={
+                    llmAvailable
+                      ? undefined
+                      : llmLockReason || (zh ? "未設定 LLM API Key" : "LLM API key not configured")
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-200 bg-white hover:border-zinc-900 disabled:opacity-40 disabled:cursor-not-allowed text-zinc-800 text-xs font-medium cursor-pointer transition-colors"
+                >
+                  {generatingLlm ? (
+                    <Loader2 size={13} className="animate-spin" />
+                  ) : !llmAvailable ? (
+                    <Lock size={12} />
+                  ) : (
+                    <Sparkles size={13} />
+                  )}
+                  <span>{zh ? "AI 出題" : "Generate"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingQuestion(null);
+                    setView("create");
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer transition-colors"
+                >
+                  <Plus size={14} />
+                  <span>{zh ? "新增" : "Add"}</span>
+                </button>
+              </>
             ) : (
               <button
                 type="button"
