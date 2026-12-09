@@ -96,6 +96,11 @@
 
 ### 4.3 集中題庫管理模式（Question Bank Manager）
 
-- **入口位置**：閱讀頁側欄「管理題庫」與 `RevisionCardModal` 工具列「管理題庫」，開啟黑白極簡 `QuestionBankManagerModal`。
+- **入口位置**：閱讀頁側欄「題庫管理」與 `RevisionCardModal` 工具列「題庫」，開啟黑白極簡 `QuestionBankManagerModal`。
 - **完整 CRUD 與 AI 擴充**：支援依關鍵字與題型篩選現有題目、編輯既有題目（題目敘述、選項、正解、填空挖空、參考要點、補充解析、1–5★ 難度）、刪除題目（同步清理該題 `question_mastery`，保留歷史統計），以及手動新增或依題型 AI 生成題目。
 - **唯讀外部 Vault 保護**：所有題目查詢、修改與刪除透過 `GET / PUT / DELETE /api/notes/{note_id}/questions` 直接讀寫 Mentorion 集中題庫 `questions.json` 與 SQLite `note.question_ids`，絕不寫入外部 Markdown Vault。
+
+### 4.4 完成系列統計與多領域（Genre）篩選
+
+- **已完成系列（`completedSeries`）**：筆記在任意排程模式（Pattern A/B/C）推進至 `>= 365` 天畢業（`interval_days >= 365` 且 `next_review_date == null`）後，即計入「已完成系列」統計。
+- **領域後綴（Genre Suffix）多選篩選**：從 `note.category` 路徑最後一段抽取領域名稱（例如 `Artificial Intelligence / Computer Vision` → `Computer Vision`），透過 `GET /api/stats?genres=...` 支援在統計頁多選切換單一或多個領域，同步過濾總筆記、已完成系列、任務數、答題數與熱力圖，並顯示各領域明細。

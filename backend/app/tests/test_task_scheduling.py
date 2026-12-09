@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 from backend.app.api.v1.dependencies import limiter
 from backend.app.db.base import Base
 from backend.app.db.dependency import get_db
-from backend.app.db.models import Note as DBNote, Task as DBTask, User as DBUser
+from backend.app.db.models import Note as DBNote, QuestionAttempt as DBQuestionAttempt, Task as DBTask, User as DBUser
 from backend.app.main import app
 
 
@@ -996,5 +996,153 @@ def test_uncomplete_rolls_back_pattern_a_and_sm2_counters():
         )
         assert res_c1_again.status_code == 200
         assert res_c1_again.json()["nextInterval"] == 6
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_stats_completed_series_and_multi_genre_filter():
+    client, SessionLocal = _make_test_client()
+    try:
+        db = SessionLocal()
+        try:
+            user = DBUser(
+                username="local",
+                email="local@mentorion.app",
+                hashed_password="local",
+                is_active=True,
+                created_at="2026-12-09T00:00:00Z",
+            )
+            db.add(user)
+            db.commit()
+            db.refresh(user)
+
+            n_cv = DBNote(
+                user_id=user.id,
+                title="ViT Architecture",
+                content="Vision Transformer.",
+                category="Artificial Intelligence / Computer Vision",
+                type="new",
+                pattern="A",
+                created_at="2026-12-01T00:00:00Z",
+                first_date="2026-12-01",
+                interval_days=512,
+                repetitions=9,
+                next_review_date=None,
+            )
+            n_nlp = DBNote(
+                user_id=user.id,
+                title="RoPE Positional Encoding",
+                content="Rotary embeddings.",
+                category="Artificial Intelligence / NLP",
+                type="new",
+                pattern="A",
+                created_at="2026-12-01T00:00:00Z",
+                first_date="2026-12-01",
+                interval_days=4,
+                repetitions=2,
+                next_review_date="2026-12-20",
+            )
+            n_cache = DBNote(
+                user_id=user.id,
+                title="HTTP Caching",
+                content="ETag and max-age.",
+                category="Systems / Caching",
+                type="new",
+                pattern="B",
+                created_at="2026-12-01T00:00:00Z",
+                first_date="2026-12-01",
+                interval_days=729,
+                repetitions=6,
+                next_review_date=None,
+            )
+            db.add_all([n_cv, n_nlp, n_cache])
+            db.commit()
+            for n in (n_cv, n_nlp, n_cache):
+                db.refresh(n)
+
+            db.add_all(
+                [
+                    DBTask(
+                        note_id=n_cv.id,
+                        type="new",
+                        scheduled_date="2026-12-01",
+                        revision_number=0,
+                        is_completed=1,
+                        completed_at="2026-12-01T10:00:00Z",
+                    ),
+                    DBTask(
+                        note_id=n_nlp.id,
+                        type="new",
+                        scheduled_date="2026-12-01",
+                        revision_number=0,
+                        is_completed=1,
+                        completed_at="2026-12-01T11:00:00Z",
+                    ),
+                    DBTask(
+                        note_id=n_cache.id,
+                        type="practice",
+                        scheduled_date="2026-12-02",
+                        revision_number=0,
+                        is_completed=1,
+                        completed_at="2026-12-02T09:00:00Z",
+                    ),
+                    DBQuestionAttempt(
+                        user_id=user.id,
+                        note_id=n_cv.id,
+                        question_id="q_cv_1",
+                        difficulty_stars=3,
+                        is_correct=True,
+                        mode="quiz",
+                        created_at="2026-12-01T10:05:00Z",
+                    ),
+                    DBQuestionAttempt(
+                        user_id=user.id,
+                        note_id=n_nlp.id,
+                        question_id="q_nlp_1",
+                        difficulty_stars=4,
+                        is_correct=True,
+                        mode="quiz",
+                        created_at="2026-12-01T11:05:00Z",
+                    ),
+                    DBQuestionAttempt(
+                        user_id=user.id,
+                        note_id=n_nlp.id,
+                        question_id="q_nlp_2",
+                        difficulty_stars=2,
+                        is_correct=False,
+                        mode="quiz",
+                        created_at="2026-12-01T11:10:00Z",
+                    ),
+                ]
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        # All mode
+        all_stats = client.get("/api/stats").json()
+        assert all_stats["completedSeries"] == 2
+        assert all_stats["availableGenres"] == ["Caching", "Computer Vision", "NLP"]
+        assert all_stats["selectedGenres"] == []
+        assert all_stats["totalNotes"] == 3
+        assert all_stats["totalQuestionsAnswered"] == 3
+
+        # Single genre filter
+        cv_stats = client.get("/api/stats", params={"genres": ["Computer Vision"]}).json()
+        assert cv_stats["completedSeries"] == 1
+        assert cv_stats["totalNotes"] == 1
+        assert cv_stats["totalQuestionsAnswered"] == 1
+        assert cv_stats["selectedGenres"] == ["Computer Vision"]
+        assert cv_stats["availableGenres"] == ["Caching", "Computer Vision", "NLP"]
+
+        # Multi-genre filter (toggle multiple)
+        multi_stats = client.get(
+            "/api/stats", params=[("genres", "Computer Vision"), ("genres", "Caching")]
+        ).json()
+        assert multi_stats["completedSeries"] == 2
+        assert multi_stats["totalNotes"] == 2
+        assert multi_stats["totalQuestionsAnswered"] == 1
+        assert multi_stats["selectedGenres"] == ["Caching", "Computer Vision"]
+        assert len(multi_stats["genreStats"]) == 2
     finally:
         app.dependency_overrides.clear()

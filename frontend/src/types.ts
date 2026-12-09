@@ -114,11 +114,23 @@ export interface ActivityHeatmapDay {
   total: number;
 }
 
+export interface GenreStat {
+  genre: string;
+  totalNotes: number;
+  completedSeries: number;
+  completedTasks: number;
+  questionsAnswered: number;
+}
+
 export interface StatsResponse {
   totalCompletedNew: number;
   totalCompletedRevision: number;
   totalCompletedPractice: number;
   totalNotes: number;
+  completedSeries?: number;
+  availableGenres?: string[];
+  selectedGenres?: string[];
+  genreStats?: GenreStat[];
   totalQuestionsAnswered?: number;
   questionsByDifficulty?: Record<string, number>;
   activityHeatmap?: Record<string, ActivityHeatmapDay>;

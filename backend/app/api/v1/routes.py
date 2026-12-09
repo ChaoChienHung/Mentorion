@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Any, List, Optional
 import json
 from sqlalchemy.orm import Session
@@ -758,180 +758,192 @@ def create_manual_event(payload: dict, db: Session = Depends(get_db), current_us
 # ----------------------
 # Get Rich Statistics
 # ----------------------
+def _extract_genre_suffix(category: Optional[str]) -> str:
+    """Extracts the leaf genre segment from a category path (e.g. 'AI / Computer Vision' -> 'Computer Vision')."""
+    parts = [p.strip() for p in (category or "").replace("\\", "/").split("/") if p.strip()]
+    return parts[-1] if parts else "Other"
+
+
+def _compute_task_duration_minutes(task: DBTask) -> int:
+    if task.time_start and task.time_end:
+        try:
+            sh, sm = map(int, task.time_start.split(":"))
+            eh, em = map(int, task.time_end.split(":"))
+            diff = (eh * 60 + em) - (sh * 60 + sm)
+            if diff > 0:
+                return diff
+        except Exception:
+            pass
+    if task.type == "new":
+        return 45
+    if task.type == "revision":
+        return 20
+    if task.type == "practice":
+        return 30
+    return 0
+
+
 @router.get("/stats")
-def get_stats(db: Session = Depends(get_db), current_user: DBUser = Depends(get_current_user_optional)):
-    completed_new = db.query(DBTask).join(DBNote).filter(DBTask.type == "new", DBTask.is_completed == 1, DBNote.user_id == current_user.id).count()
-    completed_revision = db.query(DBTask).join(DBNote).filter(DBTask.type == "revision", DBTask.is_completed == 1, DBNote.user_id == current_user.id).count()
-    completed_practice = db.query(DBTask).join(DBNote).filter(DBTask.type == "practice", DBTask.is_completed == 1, DBNote.user_id == current_user.id).count()
-    
-    total_notes = (
+def get_stats(
+    genres: Optional[List[str]] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    selected_genres: set[str] = set()
+    if genres:
+        for raw_entry in genres:
+            for piece in str(raw_entry).split(","):
+                cleaned = piece.strip()
+                if cleaned:
+                    selected_genres.add(cleaned)
+
+    all_user_notes = (
         db.query(DBNote)
         .filter(
             DBNote.user_id == current_user.id,
             or_(DBNote.source_doc_id.is_(None), DBNote.source_doc_id != INTERLEAVED_SYSTEM_DOC_ID),
         )
-        .count()
+        .all()
     )
-    
-    category_sql = """
-        SELECT n.category,
-               SUM(CASE WHEN t.is_completed = 1 THEN 1 ELSE 0 END) as completed,
-               SUM(CASE WHEN t.is_completed = 0 THEN 1 ELSE 0 END) as uncompleted,
-               COUNT(t.id) as total
-        FROM notes n
-        JOIN tasks t ON n.id = t.note_id
-        WHERE n.user_id = :user_id
-        GROUP BY n.category
-    """
-    category_stats = db.execute(text(category_sql), {"user_id": current_user.id}).mappings().all()
-    
-    completed_tasks_sql = """
-        SELECT n.category, t.type, t.time_start, t.time_end
-        FROM tasks t
-        JOIN notes n ON t.note_id = n.id
-        WHERE t.is_completed = 1 AND n.user_id = :user_id
-    """
-    completed_tasks = db.execute(text(completed_tasks_sql), {"user_id": current_user.id}).mappings().all()
-    
-    category_time = {}
-    for task in completed_tasks:
-        duration = 0
-        if task["time_start"] and task["time_end"]:
-            try:
-                sh, sm = map(int, task["time_start"].split(":"))
-                eh, em = map(int, task["time_end"].split(":"))
-                diff = (eh * 60 + em) - (sh * 60 + sm)
-                if diff > 0:
-                    duration = diff
-            except Exception:
-                pass
-                
-        if duration == 0:
-            if task["type"] == "new":
-                duration = 45
-            elif task["type"] == "revision":
-                duration = 20
-            elif task["type"] == "practice":
-                duration = 30
-                
-        cat = task["category"]
-        category_time[cat] = category_time.get(cat, 0) + duration
-        
-    categories_with_time = []
-    for c in category_stats:
-        cat = c["category"]
-        categories_with_time.append({
-            "category": cat,
-            "completed": int(c["completed"] or 0),
-            "uncompleted": int(c["uncompleted"] or 0),
-            "total": int(c["total"] or 0),
-            "timeSpentMinutes": category_time.get(cat, 0)
-        })
-        
-    today_str = datetime.now().strftime("%Y-%m-%d")
-    overdue_count = db.query(DBTask).join(DBNote).filter(
-        DBTask.type == "revision",
-        DBTask.is_completed == 0,
-        DBTask.scheduled_date < today_str,
-        DBNote.user_id == current_user.id
-    ).count()
-    
-    points_sql = """
-        SELECT t.scheduled_date,
-               SUM(CASE WHEN t.type = 'new' AND t.is_completed = 1 THEN 1.0
-                        WHEN t.type = 'practice' AND t.is_completed = 1 THEN 0.5
-                        ELSE 0.0 END) as points
-        FROM tasks t
-        JOIN notes n ON t.note_id = n.id
-        WHERE t.scheduled_date <= :today AND n.user_id = :user_id
-        GROUP BY t.scheduled_date
-    """
-    daily_completed_points = db.execute(text(points_sql), {"today": today_str, "user_id": current_user.id}).mappings().all()
-    
-    DAILY_GOAL = 5.0
-    deficit_points = 0.0
-    for day in daily_completed_points:
-        pts = float(day["points"] or 0.0)
-        if pts < DAILY_GOAL:
-            deficit_points += (DAILY_GOAL - pts)
-            
-    daily_points_sql = """
-        SELECT t.scheduled_date,
-               SUM(CASE WHEN t.type = 'new' THEN 1.0
-                        WHEN t.type = 'practice' THEN 0.5
-                        ELSE 0.0 END) as scheduled_points,
-               SUM(CASE WHEN t.type = 'new' AND t.is_completed = 1 THEN 1.0
-                        WHEN t.type = 'practice' AND t.is_completed = 1 THEN 0.5
-                        ELSE 0.0 END) as completed_points
-        FROM tasks t
-        JOIN notes n ON t.note_id = n.id
-        WHERE n.user_id = :user_id
-        GROUP BY t.scheduled_date
-        ORDER BY t.scheduled_date ASC
-    """
-    daily_points_list = db.execute(text(daily_points_sql), {"user_id": current_user.id}).mappings().all()
-    
-    total_questions_answered = (
-        db.query(DBQuestionAttempt)
-        .filter(DBQuestionAttempt.user_id == current_user.id)
-        .count()
-    )
-    diff_rows = db.execute(
-        text(
-            "SELECT difficulty_stars, COUNT(*) as cnt FROM question_attempts "
-            "WHERE user_id = :user_id AND difficulty_stars BETWEEN 1 AND 5 "
-            "GROUP BY difficulty_stars"
-        ),
-        {"user_id": current_user.id},
-    ).mappings().all()
-    questions_by_difficulty = {str(s): 0 for s in range(1, 6)}
-    for r in diff_rows:
-        questions_by_difficulty[str(int(r["difficulty_stars"]))] = int(r["cnt"] or 0)
+    available_genres = sorted({_extract_genre_suffix(n.category) for n in all_user_notes})
+    filtered_notes = [
+        n
+        for n in all_user_notes
+        if not selected_genres or _extract_genre_suffix(n.category) in selected_genres
+    ]
+    filtered_note_ids = [n.id for n in filtered_notes]
+    note_genre_by_id = {n.id: _extract_genre_suffix(n.category) for n in filtered_notes}
 
+    completed_series = sum(
+        1
+        for n in filtered_notes
+        if int(n.interval_days or 0) >= SM2_GRADUATION_INTERVAL_DAYS and n.next_review_date is None
+    )
+    total_notes = len(filtered_notes)
+
+    if selected_genres:
+        if filtered_note_ids:
+            task_rows = (
+                db.query(DBTask, DBNote.category)
+                .join(DBNote)
+                .filter(DBNote.user_id == current_user.id, DBTask.note_id.in_(filtered_note_ids))
+                .all()
+            )
+            attempt_rows = (
+                db.query(DBQuestionAttempt)
+                .filter(
+                    DBQuestionAttempt.user_id == current_user.id,
+                    DBQuestionAttempt.note_id.in_(filtered_note_ids),
+                )
+                .all()
+            )
+        else:
+            task_rows = []
+            attempt_rows = []
+    else:
+        task_rows = (
+            db.query(DBTask, DBNote.category)
+            .join(DBNote)
+            .filter(DBNote.user_id == current_user.id)
+            .all()
+        )
+        attempt_rows = (
+            db.query(DBQuestionAttempt)
+            .filter(DBQuestionAttempt.user_id == current_user.id)
+            .all()
+        )
+
+    today_str = datetime.now().strftime("%Y-%m-%d")
     today_dt = datetime.strptime(today_str, "%Y-%m-%d").date()
     heatmap_start_str = (today_dt - timedelta(days=364)).strftime("%Y-%m-%d")
 
-    task_activity_rows = db.execute(
-        text(
-            "SELECT COALESCE(NULLIF(substr(t.completed_at, 1, 10), ''), t.scheduled_date) as act_date, "
-            "COUNT(*) as task_count, "
-            "SUM(CASE WHEN t.type IN ('new', 'revision') THEN 1.0 "
-            "WHEN t.type = 'practice' THEN 0.5 ELSE 0.0 END) as pts "
-            "FROM tasks t JOIN notes n ON t.note_id = n.id "
-            "WHERE t.is_completed = 1 AND n.user_id = :user_id "
-            "GROUP BY act_date"
-        ),
-        {"user_id": current_user.id},
-    ).mappings().all()
+    completed_new = 0
+    completed_revision = 0
+    completed_practice = 0
+    overdue_count = 0
 
-    attempt_activity_rows = db.execute(
-        text(
-            "SELECT substr(created_at, 1, 10) as act_date, COUNT(*) as q_count "
-            "FROM question_attempts WHERE user_id = :user_id GROUP BY act_date"
-        ),
-        {"user_id": current_user.id},
-    ).mappings().all()
+    category_agg: dict[str, dict[str, int]] = {}
+    daily_points_agg: dict[str, dict[str, float]] = {}
+    daily_completed_pts_to_today: dict[str, float] = {}
+    activity_by_date: dict[str, dict[str, Any]] = {}
+    completed_tasks_by_note: dict[int, int] = {}
 
-    activity_by_date = {}
-    for row in task_activity_rows:
-        d = str(row["act_date"] or "")[:10]
+    for t, cat in task_rows:
+        cat_key = cat or "Other"
+        cat_entry = category_agg.setdefault(
+            cat_key, {"completed": 0, "uncompleted": 0, "total": 0, "timeSpentMinutes": 0}
+        )
+        cat_entry["total"] += 1
+
+        if t.is_completed == 1:
+            cat_entry["completed"] += 1
+            cat_entry["timeSpentMinutes"] += _compute_task_duration_minutes(t)
+            completed_tasks_by_note[t.note_id] = completed_tasks_by_note.get(t.note_id, 0) + 1
+            if t.type == "new":
+                completed_new += 1
+            elif t.type == "revision":
+                completed_revision += 1
+            elif t.type == "practice":
+                completed_practice += 1
+
+            act_date = str(t.completed_at or "")[:10] or t.scheduled_date
+            if len(act_date) == 10 and heatmap_start_str <= act_date <= today_str:
+                hm_entry = activity_by_date.setdefault(
+                    act_date, {"tasks": 0, "questions": 0, "points": 0.0, "total": 0}
+                )
+                pts = 1.0 if t.type in ("new", "revision") else (0.5 if t.type == "practice" else 0.0)
+                hm_entry["tasks"] += 1
+                hm_entry["points"] = round(hm_entry["points"] + pts, 1)
+                hm_entry["total"] += 1
+        else:
+            cat_entry["uncompleted"] += 1
+            if t.type == "revision" and t.scheduled_date < today_str:
+                overdue_count += 1
+
+        sched_pt = 1.0 if t.type == "new" else (0.5 if t.type == "practice" else 0.0)
+        comp_pt = sched_pt if t.is_completed == 1 else 0.0
+        dp = daily_points_agg.setdefault(
+            t.scheduled_date, {"scheduled_points": 0.0, "completed_points": 0.0}
+        )
+        dp["scheduled_points"] += sched_pt
+        dp["completed_points"] += comp_pt
+        if t.scheduled_date <= today_str:
+            daily_completed_pts_to_today[t.scheduled_date] = (
+                daily_completed_pts_to_today.get(t.scheduled_date, 0.0) + comp_pt
+            )
+
+    categories_with_time = [
+        {"category": cat, **vals} for cat, vals in category_agg.items()
+    ]
+
+    DAILY_GOAL = 5.0
+    deficit_points = 0.0
+    for pts in daily_completed_pts_to_today.values():
+        if pts < DAILY_GOAL:
+            deficit_points += DAILY_GOAL - pts
+
+    total_questions_answered = len(attempt_rows)
+    questions_by_difficulty = {str(s): 0 for s in range(1, 6)}
+    questions_by_note: dict[int, int] = {}
+
+    for att in attempt_rows:
+        if att.difficulty_stars is not None and 1 <= int(att.difficulty_stars) <= 5:
+            k = str(int(att.difficulty_stars))
+            questions_by_difficulty[k] += 1
+        if att.note_id is not None:
+            questions_by_note[att.note_id] = questions_by_note.get(att.note_id, 0) + 1
+        d = str(att.created_at or "")[:10]
         if len(d) == 10 and heatmap_start_str <= d <= today_str:
-            entry = activity_by_date.setdefault(d, {"tasks": 0, "questions": 0, "points": 0.0, "total": 0})
-            t_cnt = int(row["task_count"] or 0)
-            entry["tasks"] += t_cnt
-            entry["points"] = round(entry["points"] + float(row["pts"] or 0.0), 1)
-            entry["total"] += t_cnt
-
-    for row in attempt_activity_rows:
-        d = str(row["act_date"] or "")[:10]
-        if len(d) == 10 and heatmap_start_str <= d <= today_str:
-            entry = activity_by_date.setdefault(d, {"tasks": 0, "questions": 0, "points": 0.0, "total": 0})
-            q_cnt = int(row["q_count"] or 0)
-            entry["questions"] += q_cnt
-            entry["total"] += q_cnt
+            hm_entry = activity_by_date.setdefault(
+                d, {"tasks": 0, "questions": 0, "points": 0.0, "total": 0}
+            )
+            hm_entry["questions"] += 1
+            hm_entry["total"] += 1
 
     active_days = len(activity_by_date)
-    sorted_active_dates = sorted(datetime.strptime(d, "%Y-%m-%d").date() for d in activity_by_date.keys())
+    sorted_active_dates = sorted(
+        datetime.strptime(d, "%Y-%m-%d").date() for d in activity_by_date.keys()
+    )
     max_streak = 0
     running = 0
     prev_d = None
@@ -951,11 +963,39 @@ def get_stats(db: Session = Depends(get_db), current_user: DBUser = Depends(get_
         current_streak += 1
         cursor_dt -= timedelta(days=1)
 
+    genre_agg: dict[str, dict[str, Any]] = {}
+    for n in filtered_notes:
+        g = note_genre_by_id[n.id]
+        entry = genre_agg.setdefault(
+            g,
+            {
+                "genre": g,
+                "totalNotes": 0,
+                "completedSeries": 0,
+                "completedTasks": 0,
+                "questionsAnswered": 0,
+            },
+        )
+        entry["totalNotes"] += 1
+        if int(n.interval_days or 0) >= SM2_GRADUATION_INTERVAL_DAYS and n.next_review_date is None:
+            entry["completedSeries"] += 1
+        entry["completedTasks"] += completed_tasks_by_note.get(n.id, 0)
+        entry["questionsAnswered"] += questions_by_note.get(n.id, 0)
+
+    genre_stats = sorted(
+        genre_agg.values(),
+        key=lambda item: (-item["completedSeries"], -item["totalNotes"], item["genre"]),
+    )
+
     return {
         "totalCompletedNew": completed_new,
         "totalCompletedRevision": completed_revision,
         "totalCompletedPractice": completed_practice,
         "totalNotes": total_notes,
+        "completedSeries": completed_series,
+        "availableGenres": available_genres,
+        "selectedGenres": sorted(selected_genres),
+        "genreStats": genre_stats,
         "totalQuestionsAnswered": total_questions_answered,
         "questionsByDifficulty": questions_by_difficulty,
         "activityHeatmap": activity_by_date,
@@ -967,12 +1007,12 @@ def get_stats(db: Session = Depends(get_db), current_user: DBUser = Depends(get_
         "deficitPoints": round(deficit_points, 1),
         "dailyPoints": [
             {
-                "scheduled_date": d["scheduled_date"],
-                "scheduled_points": float(d["scheduled_points"] or 0.0),
-                "completed_points": float(d["completed_points"] or 0.0)
+                "scheduled_date": s_date,
+                "scheduled_points": vals["scheduled_points"],
+                "completed_points": vals["completed_points"],
             }
-            for d in daily_points_list
-        ]
+            for s_date, vals in sorted(daily_points_agg.items(), key=lambda kv: kv[0])
+        ],
     }
 
 

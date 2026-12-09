@@ -2,9 +2,9 @@
 
 ## 快照（Snapshot）
 
-- Updated: 2026-12-08. Branch: `main`.
-- Stopping point: 已完成「題庫管理模式（Question Bank Manager）」前後端 CRUD 與雙向同步、黑白極簡 `ToastBanner` / `ConfirmDialog`（移除所有原生 `alert` / `confirm`）、Pattern A/B 階級排程與作答後鎖定。
-- Working tree: 包含上述複習排程、作答鎖定、綜合強化練習與文件同步改動（尚未提交）。
+- Updated: 2026-12-09. Branch: `main`.
+- Stopping point: 已完成 365 天畢業「已完成系列（`completedSeries`）」與分類後綴（`genre`）多選篩選統計、取消完成計數器回滾修復、題庫管理模式、黑白極簡 `ToastBanner`/`ConfirmDialog` 與示範 `data/questions.json` + `data/library/`。
+- Working tree: 本次新增 `completedSeries` 與多選領域篩選（尚待最後驗證與確認是否提交）。
 
 ## 進行中工作（In-progress work）
 
@@ -16,6 +16,6 @@
 
 ## 本次完成：單軌熟練度、Pattern A/B/C 動態排程、單一 Revision 不變量與規格書整合
 
-- 後端：啟用 SQLite `PRAGMA foreign_keys=ON` 並在刪除筆記時連帶清除所有任務；強制每篇筆記最多同時存在一筆待辦 Revision（重複排程回傳 `409`）；將 Pattern A（`2ⁿ`）與 Pattern B（`3ⁿ`）改為階級式升降排程；`question_mastery` 改為單軌 `+1/-1`（`0–5`）；新增 `POST /api/questions/attempts/batch`、`POST /api/quiz/pool`、跨筆記 `POST /api/tasks/practice-log` 及集中題庫 CRUD `GET/PUT/DELETE /api/notes/{note_id}/questions`。
-- 前端：以 `FeedbackOverlay`（`ToastBanner` + `ConfirmDialog`）全面取代原生 `alert`/`confirm`；新增 `QuestionBankManagerModal` 支援瀏覽、搜尋、編輯、刪除與新增／AI 生成題目（由閱讀頁與 `RevisionCardModal` 開啟）；作答後鎖定選項與輸入；`Mastery-First` 與「綜合強化練習」獨立分頁已完成。
+- 後端：啟用 `PRAGMA foreign_keys=ON`；強制每篇筆記最多一筆待辦 Revision（重複回傳 `409`）；Pattern A/B 階級升降排程且達 `>= 365` 天畢業；`uncomplete` 重播歷史回滾計數器；`GET /api/stats` 新增 `completedSeries`（達 365 天畢業系列數）、`availableGenres`（分類路徑後綴）、`genreStats` 與 `?genres=` 多選篩選；題庫 CRUD `GET/PUT/DELETE /api/notes/{note_id}/questions`。
+- 前端：`FeedbackOverlay` 全面取代原生彈窗；`QuestionBankManagerModal` 支援編輯／刪除／逐行選項顯示；`Stats` 頁新增「已完成系列」指標、多選 `GenreFilterDropdown` 與「各領域統計」表；統一繁英簡潔文案。
 - 文件：已將 `docs/review-mode.md` 搬移並更新為 `docs/specs/review-mode-spec.md`，`docs/llm-api-guide.md` 搬移至 `docs/guide/llm-api-guide.md`。

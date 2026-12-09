@@ -10,6 +10,7 @@ import { InterleavedPracticeView } from "./components/InterleavedPracticeView";
 import { ActivityHeatmap } from "./components/ActivityHeatmap";
 import { CustomSelect } from "./components/CustomSelect";
 import { SettingsModal } from "./components/SettingsModal";
+import { GenreFilterDropdown } from "./components/GenreFilterDropdown";
 import { ConfirmDialog, ToastBanner, type ToastMessage } from "./components/FeedbackOverlay";
 import { MENTORION_COPY, type MentorionLang } from "./i18n";
 import { toLocalDateStr } from "./utils/date";
@@ -135,6 +136,8 @@ export default function App() {
     onConfirm: () => Promise<void> | void;
   } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const [selectedStatsGenres, setSelectedStatsGenres] = useState<string[]>([]);
+  const [filteredStats, setFilteredStats] = useState<StatsResponse | null>(null);
 
   const showToast = useCallback((text: string, tone: "default" | "error" = "default") => {
     if (toastTimerRef.current !== null) {
@@ -243,6 +246,29 @@ export default function App() {
   useEffect(() => {
     fetchData();
   }, []);
+
+  useEffect(() => {
+    if (selectedStatsGenres.length === 0) {
+      setFilteredStats(null);
+      return;
+    }
+    let cancelled = false;
+    const params = new URLSearchParams();
+    for (const genre of selectedStatsGenres) {
+      params.append("genres", genre);
+    }
+    authFetch(`/api/stats?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data && !data.error) {
+          setFilteredStats(data as StatsResponse);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedStatsGenres, stats]);
 
   // --- Google Calendar OAuth & Sync ---
   const handleConnectGoogle = async () => {
@@ -1639,6 +1665,7 @@ export default function App() {
 
               {/* --- VIEW 4: STATISTICS & DAILY CHART --- */}
               {activeTab === "stats" && (() => {
+                const displayStats = selectedStatsGenres.length > 0 ? (filteredStats ?? stats) : stats;
                 const CATEGORY_COLORS: Record<string, string> = {
                   English: "#3b82f6", // Blue
                   Math: "#ec4899",    // Pink
@@ -1650,15 +1677,15 @@ export default function App() {
                 const DEFAULT_COLOR = "#64748b";
 
                 const CATEGORY_LABELS: Record<string, string> = {
-                  English: "English 🇬🇧",
-                  Math: "數學 📐",
-                  Coding: "資訊學科 💻",
-                  Biology: "生物學科 🌿",
-                  History: "歷史學科 📜",
-                  Other: "其他項目 📁",
+                  English: "English",
+                  Math: "數學",
+                  Coding: "資訊學科",
+                  Biology: "生物學科",
+                  History: "歷史學科",
+                  Other: "其他",
                 };
 
-                const taskData = (stats?.categories || [])
+                const taskData = (displayStats?.categories || [])
                   .map(cat => ({
                     name: CATEGORY_LABELS[cat.category] || cat.category,
                     value: cat.total,
@@ -1666,7 +1693,7 @@ export default function App() {
                   }))
                   .filter(d => d.value > 0);
 
-                const timeData = (stats?.categories || [])
+                const timeData = (displayStats?.categories || [])
                   .map(cat => ({
                     name: CATEGORY_LABELS[cat.category] || cat.category,
                     value: cat.timeSpentMinutes || 0,
@@ -1674,52 +1701,138 @@ export default function App() {
                   }))
                   .filter(d => d.value > 0);
 
+                const genreStatsList = displayStats?.genreStats || [];
+
                 return (
                   <div className="max-w-5xl mx-auto space-y-8" id="view-stats">
+                    {/* Stats Filter Header */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 text-left">
+                      <div>
+                        <h2 className="text-xl font-bold font-display text-zinc-950">
+                          {lang === "zh-Hant" ? "統計數據" : "Statistics"}
+                        </h2>
+                        <p className="text-xs text-zinc-500 mt-0.5">
+                          {lang === "zh-Hant"
+                            ? "依領域篩選累積筆記、完成系列與作答表現。"
+                            : "Filter notes, completed series, and attempts by genre."}
+                        </p>
+                      </div>
+                      <GenreFilterDropdown
+                        availableGenres={stats?.availableGenres || []}
+                        selectedGenres={selectedStatsGenres}
+                        lang={lang}
+                        onChange={setSelectedStatsGenres}
+                      />
+                    </div>
+
                     {/* Stats Main Hero Grid (Monochrome, Generous Scale) */}
-                    <div className="grid grid-cols-1 md:grid-cols-4 gap-6 text-left">
-                      <div className="bg-white rounded-2xl p-7 border border-zinc-200 space-y-2">
-                        <span className="text-xs text-zinc-500 font-semibold uppercase tracking-wider block">
-                          {lang === "zh-Hant" ? "總學習筆記主題" : "Total Notes"}
+                    <div className="grid grid-cols-2 md:grid-cols-5 gap-5 text-left">
+                      <div className="bg-white rounded-2xl p-6 border border-zinc-200 space-y-2">
+                        <span className="text-xs text-zinc-500 font-semibold block">
+                          {lang === "zh-Hant" ? "總筆記數" : "Total Notes"}
                         </span>
-                        <p className="text-4xl font-semibold font-mono text-zinc-950">{stats?.totalNotes || 0}</p>
+                        <p className="text-4xl font-semibold font-mono text-zinc-950">
+                          {displayStats?.totalNotes || 0}
+                        </p>
                         <span className="text-xs text-zinc-400 block">
-                          {lang === "zh-Hant" ? "已收錄筆記總數" : "Canonical notes tracked"}
+                          {lang === "zh-Hant" ? "已收錄筆記" : "Tracked notes"}
                         </span>
                       </div>
 
-                      <div className="bg-white rounded-2xl p-7 border border-zinc-200 space-y-2">
-                        <span className="text-xs text-zinc-500 font-semibold uppercase tracking-wider block">
+                      <div className="bg-white rounded-2xl p-6 border border-zinc-200 space-y-2">
+                        <span className="text-xs text-zinc-500 font-semibold block">
+                          {lang === "zh-Hant" ? "已完成系列" : "Completed Series"}
+                        </span>
+                        <p className="text-4xl font-semibold font-mono text-zinc-950">
+                          {displayStats?.completedSeries || 0}
+                        </p>
+                        <span className="text-xs text-zinc-400 block">
+                          {lang === "zh-Hant" ? "已達 365 天門檻" : "Graduated ≥ 365d"}
+                        </span>
+                      </div>
+
+                      <div className="bg-white rounded-2xl p-6 border border-zinc-200 space-y-2">
+                        <span className="text-xs text-zinc-500 font-semibold block">
                           {t.metricNew}
                         </span>
-                        <p className="text-4xl font-semibold font-mono text-zinc-950">{stats?.totalCompletedNew || 0}</p>
-                        <span className="text-xs text-zinc-400 block">1.0 pt / item</span>
+                        <p className="text-4xl font-semibold font-mono text-zinc-950">
+                          {displayStats?.totalCompletedNew || 0}
+                        </p>
+                        <span className="text-xs text-zinc-400 block">1.0 pt</span>
                       </div>
 
-                      <div className="bg-white rounded-2xl p-7 border border-zinc-200 space-y-2">
-                        <span className="text-xs text-zinc-500 font-semibold uppercase tracking-wider block">
-                          {lang === "zh-Hant" ? "已完成練習項目" : "Practice Sessions"}
+                      <div className="bg-white rounded-2xl p-6 border border-zinc-200 space-y-2">
+                        <span className="text-xs text-zinc-500 font-semibold block">
+                          {lang === "zh-Hant" ? "練習次數" : "Practice"}
                         </span>
-                        <p className="text-4xl font-semibold font-mono text-zinc-950">{stats?.totalCompletedPractice || 0}</p>
-                        <span className="text-xs text-zinc-400 block">0.5 pt / item</span>
+                        <p className="text-4xl font-semibold font-mono text-zinc-950">
+                          {displayStats?.totalCompletedPractice || 0}
+                        </p>
+                        <span className="text-xs text-zinc-400 block">0.5 pt</span>
                       </div>
 
-                      <div className="bg-white rounded-2xl p-7 border border-zinc-200 space-y-2">
-                        <span className="text-xs text-zinc-500 font-semibold uppercase tracking-wider block">
+                      <div className="bg-white rounded-2xl p-6 border border-zinc-200 space-y-2">
+                        <span className="text-xs text-zinc-500 font-semibold block">
                           {t.overdue}
                         </span>
                         <p className="text-4xl font-semibold font-mono text-zinc-950">
-                          {stats?.overdueCount || 0}
+                          {displayStats?.overdueCount || 0}
                         </p>
                         <span className="text-xs text-zinc-400 block">
-                          {lang === "zh-Hant" ? "待補進度任務" : "Pending past-due tasks"}
+                          {lang === "zh-Hant" ? "待補進度" : "Past due"}
                         </span>
                       </div>
                     </div>
 
+                    {/* Per-Genre Breakdown Table */}
+                    {genreStatsList.length > 0 && (
+                      <div className="bg-white rounded-2xl p-6 border border-zinc-200 space-y-4 text-left">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-zinc-500">
+                            {lang === "zh-Hant" ? "各領域統計" : "By Genre"}
+                          </span>
+                          <span className="text-xs font-mono text-zinc-400">
+                            {genreStatsList.length} {lang === "zh-Hant" ? "個領域" : "genres"}
+                          </span>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs text-left">
+                            <thead>
+                              <tr className="border-b border-zinc-200 text-zinc-400 font-medium">
+                                <th className="py-2 pr-4 font-medium">{lang === "zh-Hant" ? "領域" : "Genre"}</th>
+                                <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "已完成系列" : "Series"}</th>
+                                <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "筆記數" : "Notes"}</th>
+                                <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "已完成任務" : "Tasks"}</th>
+                                <th className="py-2 pl-3 font-medium text-right">{lang === "zh-Hant" ? "答題數" : "Questions"}</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-zinc-100">
+                              {genreStatsList.map((row) => (
+                                <tr key={row.genre} className="hover:bg-zinc-50/80 transition-colors">
+                                  <td className="py-2.5 pr-4 font-medium text-zinc-900">{row.genre}</td>
+                                  <td className="py-2.5 px-3 text-right font-mono font-semibold text-zinc-950">
+                                    {row.completedSeries}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-mono text-zinc-700">
+                                    {row.totalNotes}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-mono text-zinc-700">
+                                    {row.completedTasks}
+                                  </td>
+                                  <td className="py-2.5 pl-3 text-right font-mono text-zinc-700">
+                                    {row.questionsAnswered}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
                     {/* Question Completion & 1-5 Star Difficulty Breakdown */}
                     {(() => {
-                      const diffMap = stats?.questionsByDifficulty || { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 };
+                      const diffMap = displayStats?.questionsByDifficulty || { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 };
                       const starCounts = [1, 2, 3, 4, 5].map((s) => ({
                         star: s,
                         count: Number(diffMap[String(s)] || 0),
@@ -1730,30 +1843,30 @@ export default function App() {
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-left">
                           <div className="bg-white rounded-2xl p-7 border border-zinc-200 space-y-2 flex flex-col justify-between">
                             <div>
-                              <span className="text-xs text-zinc-500 font-semibold uppercase tracking-wider block">
+                              <span className="text-xs text-zinc-500 font-semibold block">
                                 {lang === "zh-Hant" ? "總完成題目數" : "Questions Answered"}
                               </span>
                               <p className="text-4xl font-semibold font-mono text-zinc-950 mt-2">
-                                {stats?.totalQuestionsAnswered || 0}
+                                {displayStats?.totalQuestionsAnswered || 0}
                               </p>
                             </div>
                             <span className="text-xs text-zinc-400 block">
                               {lang === "zh-Hant"
-                                ? "累計作答紀錄（含測驗與複習）"
-                                : "Total quiz & revision attempts logged"}
+                                ? "累計作答紀錄"
+                                : "Total quiz & revision attempts"}
                             </span>
                           </div>
 
                           <div className="md:col-span-2 bg-white rounded-2xl p-7 border border-zinc-200 space-y-4">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs text-zinc-500 font-semibold uppercase tracking-wider">
+                              <span className="text-xs text-zinc-500 font-semibold">
                                 {lang === "zh-Hant"
-                                  ? "各難度星數完成題數（1★ – 5★）"
-                                  : "Completed Questions by Star Difficulty"}
+                                  ? "各難度完成題數"
+                                  : "Completed Questions by Difficulty"}
                               </span>
                               <span className="text-xs font-mono text-zinc-400">
                                 {starCounts.reduce((acc, item) => acc + item.count, 0)}{" "}
-                                {lang === "zh-Hant" ? "題已標記星數" : "rated"}
+                                {lang === "zh-Hant" ? "題" : "rated"}
                               </span>
                             </div>
                             <div className="space-y-2.5">
@@ -1860,10 +1973,10 @@ export default function App() {
 
                     {/* Monochrome LeetCode / GitHub Style Activity Calendar */}
                     <ActivityHeatmap
-                      activityHeatmap={stats?.activityHeatmap || {}}
-                      activeDays={stats?.activeDays || 0}
-                      currentStreak={stats?.currentStreak || 0}
-                      maxStreak={stats?.maxStreak || 0}
+                      activityHeatmap={displayStats?.activityHeatmap || {}}
+                      activeDays={displayStats?.activeDays || 0}
+                      currentStreak={displayStats?.currentStreak || 0}
+                      maxStreak={displayStats?.maxStreak || 0}
                       lang={lang}
                     />
                   </div>

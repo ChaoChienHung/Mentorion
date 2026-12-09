@@ -99,9 +99,11 @@ Request body（概念）：
 
 - `POST /api/tasks/from-note`：建立筆記排程時，強制「每篇筆記最多同時存在一筆待辦 Revision」（重複建立非 `practice` 排程回傳 `409`）；`practice` 任務不受限制。
 - `POST /api/tasks/{id}/complete`：動態推進 Pattern A（`2ⁿ`）、Pattern B（`3ⁿ`）與 Pattern C（SM-2）並更新 `note.next_review_date`（間隔 `>= 365` 天時畢業不再續排）；`practice` 任務僅標記完成，不衍生下一筆 `revision`。
+- `POST /api/tasks/{id}/uncomplete`：取消完成並刪除衍生排程與對應紀錄，依剩餘已完成任務歷史重播回滾 `note` 排程計數器與 `next_review_date`。
 - `DELETE /api/notes/{id}` 與 `DELETE /api/library/notes/{note_id}`：同步終止並刪除所有關聯的 `tasks`。
+- `GET / PUT / DELETE /api/notes/{note_id}/questions`：管理單篇筆記在集中題庫 `questions.json` 的題目並與 `note.question_ids` 雙向同步；刪除題目時同步清理對應 `question_mastery`（保留作答統計）。
 - `POST /api/tasks/practice-log`：於閱讀頁或「綜合強化練習」完成測驗後，依使用者確認記錄一筆當日已完成 `practice` 任務（0.5 pt；`note_id` 可為 `null` 以寫入跨筆記綜合練習），不動既有 `revision` 排程。
 - `POST /api/quiz/pool`：依選定多篇 `note_ids` 回傳跨筆記題目池、各題所屬筆記目前有效 Revision Pattern 與 `question_mastery` 狀態。
 - `POST /api/questions/attempt` 與 `POST /api/questions/attempts/batch`：於提交測驗時批次寫入單題作答（含 `difficulty_stars` 與 `is_correct`），採用單軌純對錯啟發式更新 `question_mastery`（對 `+1`、錯 `-1`，範圍 `0–5`，不維護第二套單題排程）。
 - `GET /api/questions/mastery?note_id=<id>`：取得使用者各題熟練度分數與 `last_practiced_at`。
-- `GET /api/stats`：除任務與時間統計外，回傳 `totalQuestionsAnswered`、`questionsByDifficulty`（`1`–`5` 星各完成題數）與近一年 `activityHeatmap`、`activeDays`、`currentStreak`、`maxStreak`。
+- `GET /api/stats`：支援重複 `?genres=<suffix>` 領域後綴多選過濾；回傳 `completedSeries`（達 `>= 365` 天門檻畢業系列數）、`availableGenres`、`selectedGenres`、`genreStats`、`totalQuestionsAnswered`、`questionsByDifficulty`（`1`–`5` 星各完成題數）與近一年 `activityHeatmap`、`activeDays`、`currentStreak`、`maxStreak`。
