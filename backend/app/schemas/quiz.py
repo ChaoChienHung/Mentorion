@@ -177,7 +177,14 @@ class EssayGradeRequest(BaseModel):
 
 class EssayGradeResponse(BaseModel):
     score: int = Field(..., ge=0, le=5)
+    is_correct: Optional[bool] = None
     correct_points: List[str] = Field(default_factory=list)
     corrections: List[str] = Field(default_factory=list)
     suggestions: List[str] = Field(default_factory=list)
     summary_feedback: str
+
+    @model_validator(mode="after")
+    def derive_is_correct(self) -> "EssayGradeResponse":
+        if self.is_correct is None:
+            self.is_correct = self.score >= 3
+        return self

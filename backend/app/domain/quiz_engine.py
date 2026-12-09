@@ -287,8 +287,8 @@ def generate_questions_via_function_calling(
 GRADE_ESSAY_DECLARATION = types.FunctionDeclaration(
     name="grade_essay_answer",
     description=(
-        "Grade a learner's short_essay or essay response against the source study note "
-        "on the 0-5 SM-2 scale with structured corrections and actionable suggestions."
+        "Grade a learner's short_answer, open, short_essay, or essay response against the source study note "
+        "on the 0-5 SM-2 scale with pass/fail judgment, feedback, corrections, and suggestions."
     ),
     parameters={
         "type": "OBJECT",
@@ -296,6 +296,10 @@ GRADE_ESSAY_DECLARATION = types.FunctionDeclaration(
             "score": {
                 "type": "INTEGER",
                 "description": "SM-2 mastery grade from 0 (no recall) to 5 (complete, accurate mastery).",
+            },
+            "is_correct": {
+                "type": "BOOLEAN",
+                "description": "Whether the learner passed/mastered the question (true = 答對, false = 未熟).",
             },
             "correct_points": {
                 "type": "ARRAY",
@@ -341,9 +345,10 @@ def grade_essay_via_function_calling(
 
     eval_prompt = (
         f"You are a rigorous but encouraging spaced-repetition tutor.\n"
-        f"Grade the learner's answer strictly against the source study note on a 0-5 SM-2 scale:\n"
+        f"Grade the learner's free-text answer (short_answer, open, short_essay, or essay) strictly against the source study note on a 0-5 SM-2 scale:\n"
         f"5 = thorough & accurate; 4 = mostly accurate with minor gaps; 3 = core idea right but noticeable gaps; "
         f"2 = partial recall with errors; 1 = mostly incorrect; 0 = blank/irrelevant.\n"
+        f"Set `is_correct` to true if the core answer is solid (score >= 3), otherwise false.\n"
         f"Call `grade_essay_answer` with your structured evaluation.\n\n"
         f"Study Note Title: {title}\n"
         f"Source Note:\n{content[:12000]}\n\n"

@@ -138,6 +138,7 @@ def test_grade_essay_via_function_calling_mock():
         client=fake_client,
     )
     assert res.score == 4
+    assert res.is_correct is True
     assert len(res.correct_points) == 1
     assert len(res.corrections) == 1
     assert len(res.suggestions) == 1

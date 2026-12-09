@@ -44,7 +44,8 @@
 
 - **單一待辦 Revision**：每篇筆記同時最多僅能有一筆未完成、未封存的非 `practice` 任務（重複透過 `/api/tasks/from-note` 建立將回傳 `409 Conflict`）。
 - **獨立 Practice**：同一筆記可擁有多筆 `practice` 任務（單次 `0.5 pt`），完成 `practice` 絕不衍生下一筆 `revision`。
-- **Note 綁定生命週期**：啟用 SQLite `PRAGMA foreign_keys=ON`，且刪除筆記（`DELETE /api/notes/{id}` 或 `DELETE /api/library/notes/{note_id}`）會連帶終止並刪除所有關聯的 `tasks`。
+- **Note 綁定生命週期**：啟用 SQLite `PRAGMA foreign_keys=ON`，刪除筆記（`DELETE /api/notes/{id}` 或 `DELETE /api/library/notes/{note_id}`）會連帶清除關聯 `tasks`；手動執行 `POST /api/schema-sync/import` 同步資料來源時，若偵測到該目錄下先前匯入的外部檔案已被刪除，會同步終止該筆記未完成的 `Revision` 任務並清空 `next_review_date`（保留已完成統計）。
+- **畢業後重開新輪次**：已達 `>= 365` 天畢業的筆記可透過 `POST /api/tasks/from-note` 重新建立新一輪排程（自動將 `repetitions / interval_days / ease_factor` 歸零從階段 `0` 開始），同時保留過往 `DBReviewLog` 畢業紀錄使 `completedSeries` 統計不回跌。
 - **閱讀頁側欄整合**：閱讀頁側欄區分「優先複習任務（跨筆記所有待辦 Revision）」與「此筆記相關任務與練習（點擊直開 `RevisionCardModal`）」，並於筆記標題列與側欄拉柄標註待辦 Revision。
 
 ---
@@ -61,8 +62,8 @@
 
 - 單題熟練度記錄於 SQLite `question_mastery` 與 `question_attempts`（絕不寫入唯讀外部 vault 或污染 `questions.json`）。
 - **純對錯啟發式（`0–5`）**：
-  - 答對（選擇／是非／填空正確、申論 AI 分數 `>= 3`、或簡答／開放題自評「答對了 (+1)」）：`mastery_score = min(5, mastery_score + 1)`。
-  - 答錯（或申論 `< 3`、簡答／開放題自評「沒記熟 (-1)」）：`mastery_score = max(0, mastery_score - 1)`。
+  - 答對（選擇／是非／填空正確、簡答／開放／申論題 AI 判定 `is_correct == true`，或無 LLM 時／直接查看答案後自評「答對」）：`mastery_score = min(5, mastery_score + 1)`。
+  - 答錯（或 AI 判定 `is_correct == false`、自由作答自評「未熟」）：`mastery_score = max(0, mastery_score - 1)`。
   - 題卡標題列以彩色圓點呈現目前熟練度（灰 `未練過`、紅 `不熟 1–2/5`、黃 `模糊 3/5`、綠 `精熟 4–5/5`）。
 - **按提交才入帳**：作答期間僅在前端暫存結果並預覽豆豆變化，按下「提交本次測驗結果」才呼叫 `POST /api/questions/attempts/batch` 原子寫入 `question_attempts`、更新 `question_mastery` 與 Stats 統計（未提交離開會跳防呆提醒）。
 
@@ -100,7 +101,8 @@
 - **完整 CRUD 與 AI 擴充**：支援依關鍵字與題型篩選現有題目、編輯既有題目（題目敘述、選項、正解、填空挖空、參考要點、補充解析、1–5★ 難度）、刪除題目（同步清理該題 `question_mastery`，保留歷史統計），以及手動新增或依題型 AI 生成題目。
 - **唯讀外部 Vault 保護**：所有題目查詢、修改與刪除透過 `GET / PUT / DELETE /api/notes/{note_id}/questions` 直接讀寫 Mentorion 集中題庫 `questions.json` 與 SQLite `note.question_ids`，絕不寫入外部 Markdown Vault。
 
-### 4.4 完成系列統計與多領域（Genre）篩選
+### 4.4 雙軌目標、完成系列統計與多領域（Genre）篩選
 
-- **已完成系列（`completedSeries`）**：筆記在任意排程模式（Pattern A/B/C）推進至 `>= 365` 天畢業（`interval_days >= 365` 且 `next_review_date == null`）後，即計入「已完成系列」統計。
-- **領域後綴（Genre Suffix）多選篩選**：從 `note.category` 路徑最後一段抽取領域名稱（例如 `Artificial Intelligence / Computer Vision` → `Computer Vision`），透過 `GET /api/stats?genres=...` 支援在統計頁多選切換單一或多個領域，同步過濾總筆記、已完成系列、任務數、答題數與熱力圖，並顯示各領域明細。
+- **雙軌每日目標**：左側目標卡片拆分為兩軌——「新學與練習」（`New 1.0 + Practice 0.5`，每日目標 `5.0` 與 `deficitPoints`）與「今日到期複習」（`todayDueRevisionsCompleted / todayDueRevisionsTotal`）。
+- **已完成系列（`completedSeries`）**：結合 `DBReviewLog` 的畢業紀錄與目前 `interval_days >= 365` 狀態累計，即使後續重開新一輪排程亦保留過往完成系列數。
+- **領域後綴（Genre Suffix）多選篩選**：從 `note.category` 路徑最後一段抽取領域名稱（例如 `Artificial Intelligence / Computer Vision` → `Computer Vision`），透過 `GET /api/stats?genres=...` 支援在統計頁多選切換單一或多個領域，並可於統計頁按「領域分佈」展開完整各領域對照表。

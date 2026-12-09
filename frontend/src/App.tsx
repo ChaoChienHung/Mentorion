@@ -864,30 +864,66 @@ export default function App() {
 
           <div className="pt-4 border-t border-zinc-800/80 my-4" />
 
-          {/* Minimal Daily Target widget */}
-          <div className="px-4 py-4 rounded-xl bg-zinc-900/75 border border-zinc-800/80 text-[13px] space-y-3">
-            <div className="flex items-center justify-between text-zinc-300">
-              <span className="font-medium">{t.dailyTarget}</span>
-              <span className="font-mono text-white font-semibold">{todayPoints.completed} / 5.0</span>
-            </div>
-            <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-white transition-all duration-300"
-                style={{ width: `${Math.min(100, (todayPoints.completed / 5.0) * 100)}%` }}
-              />
+          {/* Dual-Track Daily Target widget */}
+          <div className="px-4 py-4 rounded-xl bg-zinc-900/75 border border-zinc-800/80 text-[13px] space-y-3.5">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-zinc-300">
+                <span className="font-medium">
+                  {lang === "zh-Hant" ? "新學與練習" : "New & Practice"}
+                </span>
+                <span className="font-mono text-white font-semibold">{todayPoints.completed} / 5.0</span>
+              </div>
+              <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-white transition-all duration-300"
+                  style={{ width: `${Math.min(100, (todayPoints.completed / 5.0) * 100)}%` }}
+                />
+              </div>
             </div>
 
             {stats && (
-              <div className="pt-2.5 space-y-1.5 border-t border-zinc-800/80 font-mono text-xs text-zinc-400">
-                <div className="flex justify-between">
-                  <span>{t.deficit}</span>
-                  <span className="text-zinc-200">{stats.deficitPoints} pts</span>
+              <>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-zinc-300">
+                    <span className="font-medium">
+                      {lang === "zh-Hant" ? "今日到期複習" : "Due Revisions"}
+                    </span>
+                    <span className="font-mono text-white font-semibold">
+                      {stats.todayDueRevisionsCompleted ?? 0} / {stats.todayDueRevisionsTotal ?? 0}
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-zinc-400 transition-all duration-300"
+                      style={{
+                        width: `${
+                          (stats.todayDueRevisionsTotal ?? 0) > 0
+                            ? Math.min(
+                                100,
+                                Math.round(
+                                  ((stats.todayDueRevisionsCompleted ?? 0) /
+                                    (stats.todayDueRevisionsTotal ?? 1)) *
+                                    100,
+                                ),
+                              )
+                            : 100
+                        }%`,
+                      }}
+                    />
+                  </div>
                 </div>
-                <div className="flex justify-between">
-                  <span>{t.overdue}</span>
-                  <span className="text-zinc-200">{stats.overdueCount}</span>
+
+                <div className="pt-2.5 space-y-1.5 border-t border-zinc-800/80 font-mono text-xs text-zinc-400">
+                  <div className="flex justify-between">
+                    <span>{t.deficit}</span>
+                    <span className="text-zinc-200">{stats.deficitPoints} pts</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>{t.overdue}</span>
+                    <span className="text-zinc-200">{stats.overdueCount}</span>
+                  </div>
                 </div>
-              </div>
+              </>
             )}
           </div>
         </nav>

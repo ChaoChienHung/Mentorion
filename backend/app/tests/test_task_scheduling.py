@@ -1126,6 +1126,8 @@ def test_stats_completed_series_and_multi_genre_filter():
         assert all_stats["selectedGenres"] == []
         assert all_stats["totalNotes"] == 3
         assert all_stats["totalQuestionsAnswered"] == 3
+        assert all_stats["todayDueRevisionsCompleted"] == 0
+        assert all_stats["todayDueRevisionsTotal"] == 0
 
         # Single genre filter
         cv_stats = client.get("/api/stats", params={"genres": ["Computer Vision"]}).json()
@@ -1144,5 +1146,120 @@ def test_stats_completed_series_and_multi_genre_filter():
         assert multi_stats["totalQuestionsAnswered"] == 1
         assert multi_stats["selectedGenres"] == ["Caching", "Computer Vision"]
         assert len(multi_stats["genreStats"]) == 2
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_graduated_note_re_enrollment_resets_counters_and_preserves_completed_series():
+    client, SessionLocal = _make_test_client()
+    try:
+        note_id, task_id = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-01")
+        db = SessionLocal()
+        try:
+            note = db.query(DBNote).filter(DBNote.id == note_id).first()
+            note.pattern = "B"
+            note.repetitions = 5
+            note.interval_days = 243
+            db.commit()
+        finally:
+            db.close()
+
+        # Graduate at stage 6 (3^6 = 729 >= 365)
+        grad_res = client.post(
+            f"/api/tasks/{task_id}/complete",
+            json={"rating": 4, "anchorOption": "B", "actualDate": "2026-11-01"},
+        )
+        assert grad_res.status_code == 200
+        assert grad_res.json()["graduated"] is True
+
+        assert client.get("/api/stats").json()["completedSeries"] == 1
+
+        # Re-enroll graduated note into a brand new cycle
+        reenroll = client.post(
+            "/api/tasks/from-note",
+            json={"note_id": note_id, "type": "new", "pattern": "A", "first_date": "2026-12-10"},
+        )
+        assert reenroll.status_code == 201
+        new_task_id = reenroll.json()["task_id"]
+
+        db = SessionLocal()
+        try:
+            note = db.query(DBNote).filter(DBNote.id == note_id).first()
+            assert note.repetitions == 0
+            assert note.interval_days == 0
+            assert note.next_review_date == "2026-12-10"
+        finally:
+            db.close()
+
+        # Preserves prior completedSeries count!
+        stats_during_new_cycle = client.get("/api/stats").json()
+        assert stats_during_new_cycle["completedSeries"] == 1
+
+        # First completion of restarted cycle must start from stage 0 (1 day), not graduate immediately
+        step0 = client.post(
+            f"/api/tasks/{new_task_id}/complete",
+            json={"rating": 4, "anchorOption": "B", "actualDate": "2026-12-10"},
+        )
+        assert step0.status_code == 200
+        assert step0.json()["graduated"] is False
+        assert step0.json()["nextInterval"] == 1
+        assert step0.json()["nextReviewDate"] == "2026-12-11"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_schema_sync_terminates_uncompleted_tasks_for_deleted_external_file(tmp_path):
+    client, SessionLocal = _make_test_client()
+    try:
+        doc_a = tmp_path / "Systems" / "cache" / "index.md"
+        doc_b = tmp_path / "Systems" / "wal" / "index.md"
+        doc_a.parent.mkdir(parents=True, exist_ok=True)
+        doc_b.parent.mkdir(parents=True, exist_ok=True)
+        doc_a.write_text(
+            "---\nid: doc.cache\ntitle: Cache\ncategory: Systems / Cache\nreview: fresh\n---\nCache body.\n",
+            encoding="utf-8",
+        )
+        doc_b.write_text(
+            "---\nid: doc.wal\ntitle: WAL\ncategory: Systems / WAL\nreview: fresh\n---\nWAL body.\n",
+            encoding="utf-8",
+        )
+
+        imp1 = client.post(
+            "/api/schema-sync/import",
+            json={
+                "source_dir": str(tmp_path),
+                "schema_name": "nexus",
+                "only_fresh": False,
+                "create_tasks": True,
+            },
+        )
+        assert imp1.status_code == 200
+        assert imp1.json()["created"] == 2
+
+        # Delete doc_b externally on disk and re-sync
+        doc_b.unlink()
+        imp2 = client.post(
+            "/api/schema-sync/import",
+            json={
+                "source_dir": str(tmp_path),
+                "schema_name": "nexus",
+                "only_fresh": False,
+                "create_tasks": False,
+            },
+        )
+        assert imp2.status_code == 200
+        assert imp2.json()["terminated_missing_tasks"] == 1
+
+        db = SessionLocal()
+        try:
+            note_a = db.query(DBNote).filter(DBNote.source_doc_id == "doc.cache").first()
+            note_b = db.query(DBNote).filter(DBNote.source_doc_id == "doc.wal").first()
+            pending_a = db.query(DBTask).filter(DBTask.note_id == note_a.id, DBTask.is_completed == 0).count()
+            pending_b = db.query(DBTask).filter(DBTask.note_id == note_b.id, DBTask.is_completed == 0).count()
+            assert pending_a == 1
+            assert pending_b == 0
+            assert note_b.next_review_date is None
+        finally:
+            db.close()
     finally:
         app.dependency_overrides.clear()

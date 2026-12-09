@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pathlib import Path
 from typing import Any, List, Optional
 import json
 from sqlalchemy.orm import Session
@@ -641,11 +642,24 @@ def uncomplete_task_endpoint(id: int, db: Session = Depends(get_db), current_use
             .order_by(DBTask.revision_number.asc(), DBTask.id.asc())
             .all()
         )
+        if task.type == "new":
+            cycle_tasks = []
+        else:
+            start_idx = 0
+            for i, ct in enumerate(remaining_completed):
+                if ct.type == "new":
+                    start_idx = i
+            cycle_tasks = [
+                ct
+                for ct in remaining_completed[start_idx:]
+                if ct.id < task.id or ct.revision_number < task.revision_number
+            ]
+
         ef = 2.5
         reps = 0
         iv = 0
         last_rev_at = None
-        for ct in remaining_completed:
+        for ct in cycle_tasks:
             g = int(ct.user_rating) if ct.user_rating is not None else 4
             ef, reps, iv, _ = _advance_note_schedule(note.pattern, ef, reps, iv, g)
             last_rev_at = ct.completed_at
@@ -814,11 +828,35 @@ def get_stats(
     filtered_note_ids = [n.id for n in filtered_notes]
     note_genre_by_id = {n.id: _extract_genre_suffix(n.category) for n in filtered_notes}
 
-    completed_series = sum(
-        1
-        for n in filtered_notes
-        if int(n.interval_days or 0) >= SM2_GRADUATION_INTERVAL_DAYS and n.next_review_date is None
-    )
+    grad_logs_by_note: dict[int, int] = {}
+    if filtered_note_ids:
+        grad_log_rows = (
+            db.query(DBReviewLog.note_id)
+            .filter(
+                DBReviewLog.note_id.in_(filtered_note_ids),
+                or_(
+                    DBReviewLog.feedback.contains("已完成長期記憶排程"),
+                    DBReviewLog.feedback.contains("≥ 365 天"),
+                ),
+            )
+            .all()
+        )
+        for (nid,) in grad_log_rows:
+            if nid is not None:
+                grad_logs_by_note[nid] = grad_logs_by_note.get(nid, 0) + 1
+
+    completed_series_by_note: dict[int, int] = {}
+    for n in filtered_notes:
+        is_curr_grad = (
+            int(n.interval_days or 0) >= SM2_GRADUATION_INTERVAL_DAYS
+            and n.next_review_date is None
+        )
+        completed_series_by_note[n.id] = max(
+            grad_logs_by_note.get(n.id, 0),
+            1 if is_curr_grad else 0,
+        )
+
+    completed_series = sum(completed_series_by_note.values())
     total_notes = len(filtered_notes)
 
     if selected_genres:
@@ -861,6 +899,8 @@ def get_stats(
     completed_revision = 0
     completed_practice = 0
     overdue_count = 0
+    today_due_rev_completed = 0
+    today_due_rev_pending = 0
 
     category_agg: dict[str, dict[str, int]] = {}
     daily_points_agg: dict[str, dict[str, float]] = {}
@@ -887,6 +927,9 @@ def get_stats(
                 completed_new_by_note[t.note_id] = completed_new_by_note.get(t.note_id, 0) + 1
             elif t.type == "revision":
                 completed_revision += 1
+                comp_day = str(t.completed_at or "")[:10]
+                if comp_day == today_str or (not comp_day and t.scheduled_date == today_str):
+                    today_due_rev_completed += 1
             elif t.type == "practice":
                 completed_practice += 1
                 completed_practice_by_note[t.note_id] = (
@@ -904,9 +947,12 @@ def get_stats(
                 hm_entry["total"] += 1
         else:
             cat_entry["uncompleted"] += 1
-            if t.type == "revision" and t.scheduled_date < today_str:
-                overdue_count += 1
-                overdue_by_note[t.note_id] = overdue_by_note.get(t.note_id, 0) + 1
+            if t.type == "revision":
+                if t.scheduled_date < today_str:
+                    overdue_count += 1
+                    overdue_by_note[t.note_id] = overdue_by_note.get(t.note_id, 0) + 1
+                if t.is_archived == 0 and t.scheduled_date <= today_str:
+                    today_due_rev_pending += 1
 
         sched_pt = 1.0 if t.type == "new" else (0.5 if t.type == "practice" else 0.0)
         comp_pt = sched_pt if t.is_completed == 1 else 0.0
@@ -988,8 +1034,7 @@ def get_stats(
             },
         )
         entry["totalNotes"] += 1
-        if int(n.interval_days or 0) >= SM2_GRADUATION_INTERVAL_DAYS and n.next_review_date is None:
-            entry["completedSeries"] += 1
+        entry["completedSeries"] += completed_series_by_note.get(n.id, 0)
         entry["completedNew"] += completed_new_by_note.get(n.id, 0)
         entry["completedPractice"] += completed_practice_by_note.get(n.id, 0)
         entry["overdueCount"] += overdue_by_note.get(n.id, 0)
@@ -1018,6 +1063,8 @@ def get_stats(
         "maxStreak": max_streak,
         "categories": categories_with_time,
         "overdueCount": overdue_count,
+        "todayDueRevisionsCompleted": today_due_rev_completed,
+        "todayDueRevisionsTotal": today_due_rev_completed + today_due_rev_pending,
         "deficitPoints": round(deficit_points, 1),
         "dailyPoints": [
             {
@@ -1159,11 +1206,42 @@ def import_schema_sync(
                 db.add(task)
             created_count += 1
 
+    terminated_missing_tasks = 0
+    root_dir = Path(payload.source_dir).expanduser().resolve()
+    if root_dir.is_dir():
+        candidate_notes = (
+            db.query(DBNote)
+            .filter(DBNote.user_id == user_id, DBNote.file_path.isnot(None))
+            .all()
+        )
+        for cn in candidate_notes:
+            if not cn.file_path:
+                continue
+            try:
+                resolved_fp = Path(cn.file_path).expanduser().resolve()
+                in_synced_root = resolved_fp.is_relative_to(root_dir)
+            except (ValueError, OSError):
+                in_synced_root = False
+            if in_synced_root and not resolved_fp.is_file():
+                deleted_cnt = (
+                    db.query(DBTask)
+                    .filter(
+                        DBTask.note_id == cn.id,
+                        DBTask.is_completed == 0,
+                        DBTask.type != "practice",
+                    )
+                    .delete(synchronize_session=False)
+                )
+                if deleted_cnt:
+                    terminated_missing_tasks += deleted_cnt
+                cn.next_review_date = None
+
     db.commit()
     return {
         "ok": True,
         "created": created_count,
         "updated": updated_count,
+        "terminated_missing_tasks": terminated_missing_tasks,
         "total": len(docs),
         "failed_count": len(failed),
         "failed": [{"path": f.path, "reason": f.reason} for f in failed],
@@ -1295,6 +1373,15 @@ def schedule_task_from_library_note(
                 detail="此筆記已有進行中的複習排程（每篇筆記最多同時存在一筆待辦 Revision）。",
             )
 
+        was_graduated = (
+            int(note.interval_days or 0) >= SM2_GRADUATION_INTERVAL_DAYS
+            and note.next_review_date is None
+        )
+        if was_graduated:
+            note.repetitions = 0
+            note.interval_days = 0
+            note.ease_factor = 2.5
+
         note.type = payload.type
         note.pattern = payload.pattern
         note.first_date = payload.first_date
@@ -1311,7 +1398,7 @@ def schedule_task_from_library_note(
 
         initial_task = DBTask(
             note_id=note.id,
-            type=payload.type if next_rev_num == 0 else "revision",
+            type="new" if (next_rev_num == 0 or was_graduated) else ("revision" if payload.type != "new" else "new"),
             scheduled_date=payload.first_date,
             revision_number=next_rev_num,
             time_start=payload.time_start,

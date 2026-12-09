@@ -142,6 +142,8 @@ export interface StatsResponse {
   maxStreak?: number;
   categories: CategoryStat[];
   overdueCount: number;
+  todayDueRevisionsCompleted?: number;
+  todayDueRevisionsTotal?: number;
   deficitPoints: number;
   dailyPoints: DailyPoints[];
 }

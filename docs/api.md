@@ -106,4 +106,4 @@ Request body（概念）：
 - `POST /api/quiz/pool`：依選定多篇 `note_ids` 回傳跨筆記題目池、各題所屬筆記目前有效 Revision Pattern 與 `question_mastery` 狀態。
 - `POST /api/questions/attempt` 與 `POST /api/questions/attempts/batch`：於提交測驗時批次寫入單題作答（含 `difficulty_stars` 與 `is_correct`），採用單軌純對錯啟發式更新 `question_mastery`（對 `+1`、錯 `-1`，範圍 `0–5`，不維護第二套單題排程）。
 - `GET /api/questions/mastery?note_id=<id>`：取得使用者各題熟練度分數與 `last_practiced_at`。
-- `GET /api/stats`：支援重複 `?genres=<suffix>` 領域後綴多選過濾；回傳 `completedSeries`（達 `>= 365` 天門檻畢業系列數）、`availableGenres`、`selectedGenres`、`genreStats`、`totalQuestionsAnswered`、`questionsByDifficulty`（`1`–`5` 星各完成題數）與近一年 `activityHeatmap`、`activeDays`、`currentStreak`、`maxStreak`。
+- `GET /api/stats`：支援重複 `?genres=<suffix>` 領域後綴多選過濾；回傳 `completedSeries`（含歷史畢業紀錄的完成系列數）、`todayDueRevisionsCompleted`／`todayDueRevisionsTotal`（雙軌到期複習清空率）、`availableGenres`、`selectedGenres`、`genreStats`、`totalQuestionsAnswered`、`questionsByDifficulty`（`1`–`5` 星各完成題數）與近一年 `activityHeatmap`、`activeDays`、`currentStreak`、`maxStreak`。

@@ -21,6 +21,7 @@ interface SocraticState {
 
 interface EssayGrade {
   score: number;
+  is_correct?: boolean | null;
   correct_points: string[];
   corrections: string[];
   suggestions: string[];
@@ -357,16 +358,25 @@ export function QuizPanel({
           content: note.content,
           prompt: q.prompt,
           user_answer: answerText,
-          reference_points: q.reference_points || q.rubric || [],
+          reference_points:
+            q.reference_points && q.reference_points.length > 0
+              ? q.reference_points
+              : q.rubric && q.rubric.length > 0
+                ? q.rubric
+                : q.answer
+                  ? [String(q.answer)]
+                  : [],
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed to grade essay");
       const grade = data as EssayGrade;
+      const passed =
+        typeof grade.is_correct === "boolean" ? grade.is_correct : grade.score >= 3;
       setEssayGrades((prev) => ({ ...prev, [idx]: grade }));
       setRevealed((prev) => ({ ...prev, [idx]: true }));
       void recordAttempt(idx, q, {
-        is_correct: grade.score >= 3,
+        is_correct: passed,
         mastery_rating: Math.max(1, Math.min(5, Math.round(grade.score))),
       });
     } catch (err) {
@@ -643,6 +653,8 @@ export function QuizPanel({
             const chosen = selectedAnswers[idx];
             const isRevealed = !!revealed[idx];
             const isEssay = q.type === "short_essay" || q.type === "essay";
+            const isFreeText =
+              q.type === "short_answer" || q.type === "open" || isEssay;
             const grade = essayGrades[idx];
             const qid = q.id || `temp_${note.id}_${idx}`;
             const qMastery = masteryMap[qid];
@@ -844,55 +856,63 @@ export function QuizPanel({
                   </div>
                 )}
 
-                {isEssay && (
+                {isFreeText && (() => {
+                  const freeTextLocked = Boolean(grade) || Boolean(pendingOutcomes[idx]);
+                  const aiPassed = grade
+                    ? typeof grade.is_correct === "boolean"
+                      ? grade.is_correct
+                      : grade.score >= 3
+                    : false;
+                  return (
                   <div className="space-y-3">
                     <textarea
-                      rows={q.type === "essay" ? 5 : 3}
+                      rows={q.type === "essay" ? 5 : isEssay ? 3 : 2}
+                      disabled={freeTextLocked}
                       value={essayDrafts[idx] || ""}
                       onChange={(e) =>
                         setEssayDrafts((prev) => ({ ...prev, [idx]: e.target.value }))
                       }
                       placeholder={zh ? "輸入你的作答內容..." : "Write your answer..."}
-                      className="w-full px-4 py-3 rounded-xl border border-zinc-200 bg-white focus:border-zinc-900 focus:outline-none text-sm leading-relaxed"
+                      className="w-full px-4 py-3 rounded-xl border border-zinc-200 bg-white focus:border-zinc-900 focus:outline-none disabled:bg-zinc-100 disabled:text-zinc-600 text-sm leading-relaxed"
                     />
                     <div className="flex flex-wrap items-center gap-2.5">
-                      <button
-                        type="button"
-                        disabled={!llmAvailable || gradingIdx === idx || !(essayDrafts[idx] || "").trim()}
-                        onClick={() => void handleGradeEssay(idx, q)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer"
-                      >
-                        {gradingIdx === idx ? (
-                          <Loader2 size={13} className="animate-spin" />
-                        ) : !llmAvailable ? (
-                          <Lock size={13} />
-                        ) : (
-                          <Send size={13} />
-                        )}
-                        <span>{zh ? "AI 批改" : "Grade"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!llmAvailable || socraticLoadingIdx === idx || !(essayDrafts[idx] || "").trim()}
-                        onClick={() => void handleSocraticProbe(idx, q)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-300 bg-white hover:border-zinc-900 disabled:opacity-40 disabled:cursor-not-allowed text-zinc-800 text-xs font-medium cursor-pointer"
-                      >
-                        {socraticLoadingIdx === idx ? (
-                          <Loader2 size={13} className="animate-spin" />
-                        ) : !llmAvailable ? (
-                          <Lock size={13} />
-                        ) : (
-                          <Sparkles size={13} />
-                        )}
-                        <span>{zh ? "引導提示" : "Hint"}</span>
-                      </button>
+                      {llmAvailable && (
+                        <button
+                          type="button"
+                          disabled={gradingIdx === idx || freeTextLocked || !(essayDrafts[idx] || "").trim()}
+                          onClick={() => void handleGradeEssay(idx, q)}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer"
+                        >
+                          {gradingIdx === idx ? (
+                            <Loader2 size={13} className="animate-spin" />
+                          ) : (
+                            <Send size={13} />
+                          )}
+                          <span>{zh ? "AI 批改" : "Grade"}</span>
+                        </button>
+                      )}
+                      {llmAvailable && isEssay && (
+                        <button
+                          type="button"
+                          disabled={socraticLoadingIdx === idx || freeTextLocked || !(essayDrafts[idx] || "").trim()}
+                          onClick={() => void handleSocraticProbe(idx, q)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-300 bg-white hover:border-zinc-900 disabled:opacity-40 disabled:cursor-not-allowed text-zinc-800 text-xs font-medium cursor-pointer"
+                        >
+                          {socraticLoadingIdx === idx ? (
+                            <Loader2 size={13} className="animate-spin" />
+                          ) : (
+                            <Sparkles size={13} />
+                          )}
+                          <span>{zh ? "引導提示" : "Hint"}</span>
+                        </button>
+                      )}
                       {!isRevealed && (
                         <button
                           type="button"
                           onClick={() => setRevealed((prev) => ({ ...prev, [idx]: true }))}
                           className="px-3.5 py-2 rounded-xl border border-zinc-200 bg-white hover:border-zinc-400 text-xs font-medium text-zinc-700 cursor-pointer"
                         >
-                          {zh ? "參考要點" : "Reference"}
+                          {zh ? "顯示答案" : "Show Answer"}
                         </button>
                       )}
                     </div>
@@ -929,13 +949,24 @@ export function QuizPanel({
 
                     {grade && (
                       <div className="rounded-xl border border-zinc-300 bg-white p-4 space-y-3 text-sm">
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-semibold text-zinc-950">
-                            {zh ? "批改結果" : "Evaluation"}
+                            {zh ? "AI 批改結果" : "AI Evaluation"}
                           </span>
-                          <span className="px-2.5 py-1 rounded-full bg-zinc-950 text-white font-mono text-xs font-semibold">
-                            {zh ? `評分 ${grade.score} / 5` : `Score: ${grade.score} / 5`}
-                          </span>
+                          <div className="flex items-center gap-1.5 font-mono text-xs">
+                            <span
+                              className={`px-2.5 py-1 rounded-full font-semibold ${
+                                aiPassed
+                                  ? "bg-zinc-950 text-white"
+                                  : "bg-zinc-200 text-zinc-800"
+                              }`}
+                            >
+                              {aiPassed ? (zh ? "答對" : "Mastered") : zh ? "未熟" : "Needs Review"}
+                            </span>
+                            <span className="px-2.5 py-1 rounded-full border border-zinc-300 bg-zinc-50 text-zinc-800 font-semibold">
+                              {zh ? `評分 ${grade.score} / 5` : `Score: ${grade.score} / 5`}
+                            </span>
+                          </div>
                         </div>
                         <p className="text-zinc-700 leading-relaxed">{grade.summary_feedback}</p>
                         {grade.correct_points.length > 0 && (
@@ -977,17 +1008,8 @@ export function QuizPanel({
                       </div>
                     )}
                   </div>
-                )}
-
-                {(q.type === "short_answer" || q.type === "open") && !isRevealed && (
-                  <button
-                    type="button"
-                    onClick={() => setRevealed((prev) => ({ ...prev, [idx]: true }))}
-                    className="px-4 py-2 rounded-lg border border-zinc-300 bg-white hover:border-zinc-500 text-xs font-medium text-zinc-800 cursor-pointer"
-                  >
-                    {zh ? "顯示答案" : "Show Answer"}
-                  </button>
-                )}
+                  );
+                })()}
 
                 {isRevealed && (
                   <div className="pt-3 border-t border-zinc-200 space-y-3 text-[14px] text-zinc-700">
@@ -1010,8 +1032,8 @@ export function QuizPanel({
                       <p className="text-zinc-500 leading-relaxed">{q.explanation}</p>
                     )}
 
-                    {/* Binary Heuristic Self-Check for Short Answer / Open Questions */}
-                    {(q.type === "short_answer" || q.type === "open") && (() => {
+                    {/* Binary Self-Check for all Free-Text types when not AI-graded */}
+                    {isFreeText && !grade && (() => {
                       const selfCheckLocked = Boolean(pendingOutcomes[idx]);
                       return (
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
