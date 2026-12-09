@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Loader2, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowLeft, Check, Loader2, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 import { ManualQuestionComposer } from "./ManualQuestionComposer";
@@ -349,20 +349,31 @@ export function QuestionBankManagerModal({
                         </p>
 
                         {q.type === "mcq" && q.options && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {q.options.map((opt) => {
+                          <div className="space-y-1.5">
+                            {q.options.map((opt, optIdx) => {
                               const isCorrect = opt === String(q.answer ?? "");
+                              const letter = String.fromCharCode(65 + optIdx);
                               return (
-                                <span
-                                  key={opt}
-                                  className={`px-2.5 py-1 rounded-lg border text-xs ${
+                                <div
+                                  key={`${letter}-${opt}`}
+                                  className={`w-full flex items-start justify-between gap-2 px-3 py-2 rounded-lg border text-xs leading-relaxed ${
                                     isCorrect
                                       ? "bg-zinc-950 border-zinc-950 text-white font-medium"
                                       : "bg-white border-zinc-200 text-zinc-700"
                                   }`}
                                 >
-                                  {opt}
-                                </span>
+                                  <div className="flex items-start gap-2 min-w-0">
+                                    <span
+                                      className={`font-mono text-[11px] shrink-0 mt-0.5 ${
+                                        isCorrect ? "text-zinc-300" : "text-zinc-400"
+                                      }`}
+                                    >
+                                      {letter}.
+                                    </span>
+                                    <span className="break-words">{opt}</span>
+                                  </div>
+                                  {isCorrect && <Check size={13} className="shrink-0 mt-0.5" />}
+                                </div>
                               );
                             })}
                           </div>

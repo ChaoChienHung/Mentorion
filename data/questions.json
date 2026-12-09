@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "questions": [
+    {
+      "id": "q_demo_01",
+      "owner_note_id": null,
+      "source_doc_id": "demo.spaced_repetition",
+      "category": "Learning Science",
+      "bloom_level": "understand",
+      "difficulty": 2,
+      "type": "mcq",
+      "prompt": "Why does interleaved practice improve long-term discrimination compared to blocked practice?",
+      "options": [
+        "It forces learners to choose the appropriate strategy rather than repeating one template",
+        "It eliminates all retrieval errors during the initial study session",
+        "It replaces the need for spaced intervals between study sessions",
+        "It guarantees every question is answered in under five seconds"
+      ],
+      "answer": "It forces learners to choose the appropriate strategy rather than repeating one template",
+      "explanation": "Switching across topics makes learners identify which concept applies before solving.",
+      "source": "manual"
+    },
+    {
+      "id": "q_demo_02",
+      "owner_note_id": null,
+      "source_doc_id": "demo.spaced_repetition",
+      "category": "Learning Science",
+      "bloom_level": "recall",
+      "difficulty": 1,
+      "type": "true_false",
+      "prompt": "In SM-2 scheduling, rating a review session below 3 resets repetitions to 0 and schedules the next review in 1 day.",
+      "answer": true,
+      "explanation": "Failed recall (< 3) restarts the interval ladder while adjusting the ease factor downward.",
+      "source": "manual"
+    },
+    {
+      "id": "q_demo_03",
+      "owner_note_id": null,
+      "source_doc_id": "demo.spaced_repetition",
+      "category": "Learning Science",
+      "bloom_level": "apply",
+      "difficulty": 3,
+      "type": "fill_in_blank",
+      "prompt": "Under Pattern A, intervals double at each stage (___), and any stage reaching at least ___ days graduates from active scheduling.",
+      "blanks": [
+        "2^n",
+        "365"
+      ],
+      "explanation": "Both fixed-base progression and adaptive SM-2 graduate once the computed interval is >= 365 days.",
+      "source": "manual"
+    },
+    {
+      "id": "q_demo_04",
+      "owner_note_id": null,
+      "source_doc_id": "demo.http_caching",
+      "category": "Systems",
+      "bloom_level": "understand",
+      "difficulty": 3,
+      "type": "short_answer",
+      "prompt": "How does Cache-Control: max-age=60 interact with a conditional ETag revalidation request after expiration?",
+      "answer": "For 60 seconds the response is served fresh without network validation; afterward the cache sends If-None-Match with the stored ETag so the server can return 304 Not Modified if unchanged.",
+      "rubric": [
+        "Fresh window avoids network round-trips for 60 seconds",
+        "Stale entry triggers If-None-Match using the ETag",
+        "Unchanged resource yields 304 Not Modified without resending body"
+      ],
+      "explanation": "Combining freshness lifetimes with conditional validators balances latency and consistency.",
+      "source": "manual"
+    },
+    {
+      "id": "q_demo_05",
+      "owner_note_id": null,
+      "source_doc_id": "demo.http_caching",
+      "category": "Systems",
+      "bloom_level": "analyze",
+      "difficulty": 4,
+      "type": "short_essay",
+      "prompt": "Compare stale-while-revalidate and immutable Cache-Control directives in terms of deployment safety and cache invalidation.",
+      "reference_points": [
+        "immutable prevents conditional revalidation on versioned assets with content hashes",
+        "stale-while-revalidate serves expired cached responses while refreshing asynchronously",
+        "Unversioned HTML entrypoints should avoid long immutable lifetimes to prevent serving broken chunk references"
+      ],
+      "rubric": [
+        "Explains content-hashed filenames for immutable",
+        "Explains background refresh behavior of stale-while-revalidate",
+        "Identifies risk of stale HTML pointing to removed hashed bundles"
+      ],
+      "explanation": "Content-addressed static bundles pair well with immutable, whereas mutable manifests benefit from short max-age plus revalidation.",
+      "source": "manual"
+    },
+    {
+      "id": "q_demo_06",
+      "owner_note_id": null,
+      "source_doc_id": "demo.http_caching",
+      "category": "Systems",
+      "bloom_level": "analyze",
+      "difficulty": 5,
+      "type": "essay",
+      "prompt": "Design a multi-tier caching strategy across browser, CDN, and origin database for read-heavy personalized API responses without leaking user-private data.",
+      "reference_points": [
+        "Separate public shared responses from user-scoped responses using Cache-Control: private or no-store",
+        "Include Vary headers or normalized cache keys so authorization context never collides across tenants",
+        "Pair short TTL or surrogate keys at CDN edge with origin read-through caching and stampede protection"
+      ],
+      "rubric": [
+        "Prevents cross-user cache poisoning with private/no-store or scoped keys",
+        "Addresses invalidation and thundering-herd mitigation",
+        "Distinguishes CDN shared cache behavior from browser cache behavior"
+      ],
+      "explanation": "Shared CDN caches must never cache personalized responses without explicit isolation or private directives.",
+      "source": "manual"
+    }
+  ]
+}
