@@ -197,7 +197,10 @@ class QuizPromptRequest(BaseModel):
     content: str
     count: int = Field(default=5, ge=1, le=20)
     question_types: List[QuestionType] = Field(default_factory=lambda: ["mcq"], min_length=1)
+    # Language the questions are written in.
     language: Optional[str] = None
+    # Language of the prompt's own instructions (defaults to `language`, else English). JSON shape is the same.
+    prompt_language: Optional[Literal["en", "zh-Hant"]] = None
     difficulty: Optional[QuestionDifficulty] = None
 
 

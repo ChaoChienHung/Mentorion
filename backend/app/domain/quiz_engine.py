@@ -161,43 +161,79 @@ def load_inline_schema_questions(
     return validate_questions(raw_questions, "inline_schema")
 
 
+# Instruction text for the question-generation rules, per rules language. JSON field names and type keys
+# (`mcq`, `prompt`, `blanks`, ...) stay in English in every version so replies validate against the same schema.
+_RULES_TEXT: Dict[str, Dict[str, str]] = {
+    "en": {
+        "intro": "You are an expert spaced-repetition tutor. Generate {count} high-signal active-recall questions from the study note below.\n",
+        "types": "Allowed question types: [{types}].\n",
+        "mcq": "- For `mcq`, choose an appropriate number of options (2-5) and ensure `answer` matches one option verbatim.\n",
+        "blank": "- For `fill_in_blank`, use `___` for each blank in `prompt` and provide the exact ordered answers in `blanks`.\n",
+        "essay": "- For `short_essay` or `essay`, provide clear `reference_points` and `rubric` criteria.\n",
+        "levels": "- Assign each question an integer difficulty from 1 to 5 (1=basic recall, 2=elementary, 3=application, 4=analysis, 5=hard synthesis).\n",
+        "target": "Target difficulty: {difficulty} star(s) out of 5. Design every question for this level; label its actual 1-5 integer difficulty.\n",
+        "explain": "- Always include a clear, concise `explanation`.\n",
+        "lang:zh-Hant": "- Output ALL prompts, options, blanks, answers, rubrics, reference_points, and explanations strictly in Traditional Chinese (繁體中文).\n",
+        "lang:en": "- Output ALL prompts, options, blanks, answers, rubrics, reference_points, and explanations strictly in English.\n",
+        "json": "- Reply with ONE JSON object only (a ```json code block is fine), no other text, in exactly this shape (replace every \"...\" with real content; keep all field names and type values exactly as shown):\n\n",
+        "dedup": "\nAlready asked questions (DO NOT repeat or closely paraphrase these; test uncovered concepts or deeper angles instead):\n",
+        "title": "Title",
+        "content": "Content",
+    },
+    "zh-Hant": {
+        "intro": "你是一位專精間隔重複學習的導師。請根據下方的學習筆記，出 {count} 題高品質的主動回想題目。\n",
+        "types": "允許的題型：[{types}]。\n",
+        "mcq": "- `mcq`（選擇題）：選項數量 2–5 個，`answer` 必須與其中一個選項一字不差。\n",
+        "blank": "- `fill_in_blank`（填空題）：在 `prompt` 中每個空格用 `___` 表示，並在 `blanks` 依序列出每格的正確答案。\n",
+        "essay": "- `short_essay` 或 `essay`（申論題）：提供清楚的 `reference_points`（參考要點）與 `rubric`（評分標準）。\n",
+        "levels": "- 每題標上 1–5 的整數難度（1=基本記憶、2=基礎、3=應用、4=分析、5=高難度綜合）。\n",
+        "target": "目標難度：5 顆星中的 {difficulty} 顆。每題都依此難度設計，並標上實際的 1–5 整數難度。\n",
+        "explain": "- 每題都要附上清楚、精簡的 `explanation`（解析）。\n",
+        "lang:zh-Hant": "- 所有題目、選項、空格答案、答案、評分標準、參考要點與解析，一律使用繁體中文。\n",
+        "lang:en": "- 所有題目、選項、空格答案、答案、評分標準、參考要點與解析，一律使用英文（English）。\n",
+        "json": "- 只回覆一個 JSON 物件（可以包在 ```json 程式碼區塊裡），不要有其他文字，格式完全照下面（把每個 \"...\" 換成實際內容；欄位名稱與 type 的值保持英文原樣，不要翻譯）：\n\n",
+        "dedup": "\n已經出過的題目（不要重複或只換句話說，請改考尚未涵蓋的概念或更深的角度）：\n",
+        "title": "標題",
+        "content": "內容",
+    },
+}
+
+
+def _rules_text(rules_lang: Optional[str]) -> Dict[str, str]:
+    return _RULES_TEXT.get(rules_lang or "en", _RULES_TEXT["en"])
+
+
 def _question_rules(
     count: int,
     question_types: Sequence[QuestionType],
     language: Optional[str],
     difficulty: Optional[QuestionDifficulty],
+    rules_lang: Optional[str] = "en",
 ) -> str:
-    """Generation rules shared by LLM function calling and the Prompt Bridge (one source of truth)."""
-    types_str = ", ".join(question_types)
-    lang_instruction = ""
-    if language == "zh-Hant":
-        lang_instruction = "- Output ALL prompts, options, blanks, answers, rubrics, reference_points, and explanations strictly in Traditional Chinese (繁體中文).\n"
-    elif language == "en":
-        lang_instruction = "- Output ALL prompts, options, blanks, answers, rubrics, reference_points, and explanations strictly in English.\n"
+    """Generation rules shared by LLM function calling and the Prompt Bridge (one source of truth).
 
-    difficulty_instruction = f"Target difficulty: {difficulty} star(s) out of 5. Design every question for this level; label its actual 1-5 integer difficulty.\n" if difficulty else ""
+    `language` is the language the questions are written in; `rules_lang` is the language of these
+    instructions themselves.
+    """
+    t = _rules_text(rules_lang)
     return (
-        f"You are an expert spaced-repetition tutor. Generate {count} high-signal "
-        f"active-recall questions from the study note below.\n"
-        f"Allowed question types: [{types_str}].\n"
-        f"- For `mcq`, choose an appropriate number of options (2-5) and ensure `answer` matches one option verbatim.\n"
-        f"- For `fill_in_blank`, use `___` for each blank in `prompt` and provide the exact ordered answers in `blanks`.\n"
-        f"- For `short_essay` or `essay`, provide clear `reference_points` and `rubric` criteria.\n"
-        f"- Assign each question an integer difficulty from 1 to 5 (1=basic recall, 2=elementary, 3=application, 4=analysis, 5=hard synthesis).\n"
-        f"{difficulty_instruction}"
-        f"- Always include a clear, concise `explanation`.\n"
-        f"{lang_instruction}"
+        t["intro"].format(count=count)
+        + t["types"].format(types=", ".join(question_types))
+        + t["mcq"]
+        + t["blank"]
+        + t["essay"]
+        + t["levels"]
+        + (t["target"].format(difficulty=difficulty) if difficulty else "")
+        + t["explain"]
+        + t.get(f"lang:{language}", "")
     )
 
 
-def _dedup_block(existing_prompts: Sequence[str]) -> str:
+def _dedup_block(existing_prompts: Sequence[str], rules_lang: Optional[str] = "en") -> str:
     if not existing_prompts:
         return ""
     listed = "\n".join(f"- {p}" for p in existing_prompts[:30])
-    return (
-        f"\nAlready asked questions (DO NOT repeat or closely paraphrase these; "
-        f"test uncovered concepts or deeper angles instead):\n{listed}\n"
-    )
+    return _rules_text(rules_lang)["dedup"] + f"{listed}\n"
 
 
 def generate_questions_via_function_calling(
@@ -439,19 +475,26 @@ def build_bridge_prompt(
     existing_prompts: Sequence[str] = (),
     language: Optional[str] = None,
     difficulty: Optional[QuestionDifficulty] = None,
+    rules_lang: Optional[str] = None,
 ) -> str:
-    """Same rules as LLM function calling, but asks for a plain JSON reply the user pastes back."""
-    example = {"questions": [_BRIDGE_EXAMPLES[t] for t in question_types]}
+    """Same rules as LLM function calling, but asks for a plain JSON reply the user pastes back.
+
+    `language` = question language; `rules_lang` = instruction language (defaults to `language` when that
+    has a translation, else English). The JSON shape is identical in every rules language.
+    """
+    if rules_lang is None:
+        rules_lang = language if language in _RULES_TEXT else "en"
+    t = _rules_text(rules_lang)
+    example = {"questions": [_BRIDGE_EXAMPLES[q] for q in question_types]}
     return (
-        _question_rules(count, question_types, language, difficulty)
-        + "- Reply with ONE JSON object only (a ```json code block is fine), no other text, in exactly this shape "
-        "(replace every \"...\" with real content):\n\n"
+        _question_rules(count, question_types, language, difficulty, rules_lang)
+        + t["json"]
         + "```json\n"
         + json.dumps(example, ensure_ascii=False, indent=2)
         + "\n```\n"
-        + _dedup_block(existing_prompts)
-        + f"\nTitle: {title}\n\n"
-        + f"Content:\n{content[:12000]}"
+        + _dedup_block(existing_prompts, rules_lang)
+        + f"\n{t['title']}: {title}\n\n"
+        + f"{t['content']}:\n{content[:12000]}"
     )
 
 

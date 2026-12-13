@@ -29,7 +29,7 @@ GOOD = [
 
 
 def test_build_bridge_prompt_shares_rules_and_asks_for_json():
-    prompt = build_bridge_prompt("Clustering", "Clustering groups points.", 4, ["mcq", "fill_in_blank"], ["Old question?"], "zh-Hant", 3)
+    prompt = build_bridge_prompt("Clustering", "Clustering groups points.", 4, ["mcq", "fill_in_blank"], ["Old question?"], "zh-Hant", 3, rules_lang="en")
     assert "Generate 4 high-signal" in prompt
     assert "Allowed question types: [mcq, fill_in_blank]" in prompt
     assert "Traditional Chinese" in prompt
@@ -39,6 +39,24 @@ def test_build_bridge_prompt_shares_rules_and_asks_for_json():
     assert '"short_essay"' not in prompt
     assert "submit_quiz_questions" not in prompt
     assert prompt.rstrip().endswith("Clustering groups points.")
+
+
+def test_bridge_prompt_rules_language_is_independent_of_question_language():
+    # zh-Hant rules, English questions: instructions in Chinese, the JSON shape and field names unchanged.
+    zh_rules = build_bridge_prompt("Clustering", "Clustering groups points.", 2, ["mcq", "fill_in_blank"], ["Old?"], "en", 2, rules_lang="zh-Hant")
+    en_rules = build_bridge_prompt("Clustering", "Clustering groups points.", 2, ["mcq", "fill_in_blank"], ["Old?"], "en", 2, rules_lang="en")
+    assert "出 2 題" in zh_rules and "一律使用英文" in zh_rules and "已經出過的題目" in zh_rules
+    assert "Generate 2 high-signal" not in zh_rules
+    assert "strictly in English" in en_rules
+
+    def json_block(p):
+        return p.split("```json\n", 1)[1].split("\n```", 1)[0]
+
+    assert json_block(zh_rules) == json_block(en_rules)
+    # Rules language defaults to the question language when translated, else English.
+    assert "一律使用繁體中文" in build_bridge_prompt("t", "c", 1, ["mcq"], language="zh-Hant")
+    assert "strictly in English" in build_bridge_prompt("t", "c", 1, ["mcq"], language="en")
+    assert "Generate 1 high-signal" in build_bridge_prompt("t", "c", 1, ["mcq"], language="ja")
 
 
 def test_extract_json_text_strips_fences_and_chatter():
@@ -121,6 +139,9 @@ def test_prompt_and_parse_endpoints(tmp_path, monkeypatch):
         res = client.post("/api/quiz/prompt", json={"note_id": note_id, "title": "Clustering", "content": "Clustering groups points.", "count": 4, "question_types": ["mcq", "fill_in_blank"], "language": "en"})
         assert res.status_code == 200
         assert "strictly in English" in res.json()["prompt"]
+        res = client.post("/api/quiz/prompt", json={"title": "Clustering", "content": "Clustering groups points.", "language": "en", "prompt_language": "zh-Hant"})
+        assert res.status_code == 200 and "一律使用英文" in res.json()["prompt"]
+        assert client.post("/api/quiz/prompt", json={"title": "x", "content": "y", "prompt_language": "fr"}).status_code == 422
         assert client.post("/api/quiz/prompt", json={"title": "x", "content": "  "}).status_code == 400
 
         # Preview: validates but does not save

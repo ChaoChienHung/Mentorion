@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, ClipboardCopy, Loader2, Lock, Sparkles, Wand2 } from "lucide-react";
 import type { Note, QuizQuestion } from "../types";
-import type { MentorionLang } from "../i18n";
+import { MENTORION_LANGUAGES, type MentorionLang } from "../i18n";
 
 type AiQuestionType =
   | "mcq"
@@ -40,6 +40,9 @@ const TYPES: { id: AiQuestionType; zh: string; en: string }[] = [
 const inputClass =
   "w-full px-4 py-3 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm leading-relaxed";
 
+const selectClass =
+  "px-3 py-1.5 rounded-xl border border-zinc-200 bg-white text-sm font-normal text-zinc-900 focus:border-zinc-900 focus:outline-none cursor-pointer";
+
 /** FastAPI `detail` may be a string or `{ message, issues }` (from /api/quiz/parse). */
 function readDetail(data: unknown, fallback: string): { message: string; issues: ParseIssue[] } {
   const detail = (data as { detail?: unknown })?.detail;
@@ -61,6 +64,9 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
   const zh = lang === "zh-Hant";
   const [types, setTypes] = useState<AiQuestionType[]>([defaultType]);
   const [count, setCount] = useState(3);
+  // 題目語言（LLM API 與 Prompt 都用）與 Prompt 說明文字的語言；預設都跟介面語言。JSON 格式不受影響。
+  const [questionLang, setQuestionLang] = useState<MentorionLang>(lang);
+  const [promptLang, setPromptLang] = useState<MentorionLang>(lang);
   const [busy, setBusy] = useState<"" | "api" | "prompt" | "parse" | "save">("");
   const [prompt, setPrompt] = useState<string | null>(null);
   const [reply, setReply] = useState("");
@@ -87,7 +93,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
     count,
     question_types: types,
     difficulty: difficulty || undefined,
-    language: lang,
+    language: questionLang,
   };
 
   const post = async (url: string, body: unknown) => {
@@ -120,7 +126,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
     reset();
     setBusy("prompt");
     try {
-      const { ok, data } = await post("/api/quiz/prompt", request);
+      const { ok, data } = await post("/api/quiz/prompt", { ...request, prompt_language: promptLang });
       if (!ok) throw new Error(readDetail(data, zh ? "產生 Prompt 失敗" : "Failed to build prompt").message);
       setPrompt(data.prompt);
       setPreview(null);
@@ -205,17 +211,50 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
         </div>
       </div>
 
-      <label className="flex items-center gap-3 text-xs font-semibold tracking-wide text-zinc-500">
-        {zh ? "題數" : "Count"}
-        <input
-          type="number"
-          min={1}
-          max={10}
-          value={count}
-          onChange={(e) => setCount(Math.max(1, Math.min(10, Number(e.target.value) || 1)))}
-          className="w-20 px-3 py-1.5 rounded-xl border border-zinc-200 bg-white text-sm font-mono text-zinc-900 focus:border-zinc-900 focus:outline-none"
-        />
-      </label>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+        <label className="flex items-center gap-3 text-xs font-semibold tracking-wide text-zinc-500">
+          {zh ? "題數" : "Count"}
+          <input
+            type="number"
+            min={1}
+            max={10}
+            value={count}
+            onChange={(e) => setCount(Math.max(1, Math.min(10, Number(e.target.value) || 1)))}
+            className="w-20 px-3 py-1.5 rounded-xl border border-zinc-200 bg-white text-sm font-mono text-zinc-900 focus:border-zinc-900 focus:outline-none"
+          />
+        </label>
+        <label className="flex items-center gap-3 text-xs font-semibold tracking-wide text-zinc-500">
+          {zh ? "題目語言" : "Question language"}
+          <select
+            value={questionLang}
+            onChange={(e) => setQuestionLang(e.target.value as MentorionLang)}
+            className={selectClass}
+          >
+            {MENTORION_LANGUAGES.map((l) => (
+              <option key={l.value} value={l.value}>
+                {l.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label
+          className="flex items-center gap-3 text-xs font-semibold tracking-wide text-zinc-500"
+          title={zh ? "只影響 Prompt 裡寫給 LLM 的說明文字，回傳的 JSON 格式不變" : "Only the instructions in the prompt; the JSON format stays the same"}
+        >
+          {zh ? "Prompt 說明語言" : "Prompt language"}
+          <select
+            value={promptLang}
+            onChange={(e) => setPromptLang(e.target.value as MentorionLang)}
+            className={selectClass}
+          >
+            {MENTORION_LANGUAGES.map((l) => (
+              <option key={l.value} value={l.value}>
+                {l.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative group">

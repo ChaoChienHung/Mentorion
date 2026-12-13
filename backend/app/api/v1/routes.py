@@ -1838,6 +1838,7 @@ def build_quiz_prompt(
             existing_prompts=existing_prompts,
             language=payload.language,
             difficulty=payload.difficulty,
+            rules_lang=payload.prompt_language,
         )
     )
 

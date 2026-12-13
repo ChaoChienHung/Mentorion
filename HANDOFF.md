@@ -3,7 +3,7 @@
 ## 快照（Snapshot）
 
 - Updated: 2026-12-13. Branch: `main`.
-- Stopping point: 新增「每日學習模式」（可開關；每天要完成 N 個 new task，缺額累積成欠債；`GET/PUT /api/daily-mode`、新表 `daily_study_settings`、`DailyModePanel.tsx`），已 commit，等待審查（`REVIEW.md`）。前一項 AI 出題 Prompt Bridge（`c9ea37f7`）也在 `REVIEW.md` 等待審查。
+- Stopping point: 新增「每日學習模式」（可開關；每天要完成 N 個 new task，缺額累積成欠債；`GET/PUT /api/daily-mode`、新表 `daily_study_settings`、`DailyModePanel.tsx`），已 commit，等待審查（`REVIEW.md`）。前一項 AI 出題 Prompt Bridge（`c9ea37f7`）也在 `REVIEW.md` 等待審查；之後補上 AI 出題面板的「題目語言」與「Prompt 說明語言」選單（`prompt_language`，中英兩版規則在 `quiz_engine._RULES_TEXT`，JSON 格式不變）。
 - Working tree: 用 `git status --short` 確認。
 
 ## 進行中工作（In-progress work）
