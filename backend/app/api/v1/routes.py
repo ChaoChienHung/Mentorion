@@ -58,6 +58,7 @@ from ...db.models import (
     QuestionMastery as DBQuestionMastery,
     DailyStudySettings as DBDailyStudySettings,
 )
+from ...schemas.task import TaskDateUpdate, TaskDateUpdateResponse
 from ...schemas.daily_mode import DEFAULT_DAILY_TARGET, DailyModeSettings, DailyModeStatus
 from ...domain.daily_mode import compute_daily_mode_status, counting_window
 from ...core.llm import (
@@ -693,6 +694,41 @@ def clear_completed_endpoint(db: Session = Depends(get_db), current_user: DBUser
     ).update({DBTask.is_archived: 1}, synchronize_session=False)
     db.commit()
     return {"success": True}
+
+# ---------------------------
+# Set a Single Task's Date
+# ---------------------------
+@router.patch("/tasks/{task_id}/date", response_model=TaskDateUpdateResponse)
+def update_task_date(
+    task_id: int,
+    payload: TaskDateUpdate,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Move one pending task to any day, past or future. Completed tasks are history: uncomplete first."""
+    task = db.query(DBTask).join(DBNote).filter(DBTask.id == task_id, DBNote.user_id == current_user.id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found.")
+    if task.is_completed:
+        raise HTTPException(status_code=409, detail="已完成的任務不能改日期；請先取消完成。")
+
+    new_date = payload.scheduled_date.isoformat()
+    task.scheduled_date = new_date
+    if task.type != "practice":
+        note = db.query(DBNote).filter(DBNote.id == task.note_id).first()
+        if note:
+            note.next_review_date = new_date
+            has_completed = (
+                db.query(DBTask)
+                .filter(DBTask.note_id == note.id, DBTask.is_completed == 1, DBTask.type != "practice")
+                .count()
+                > 0
+            )
+            if task.type == "new" and not has_completed:
+                note.first_date = new_date
+    db.commit()
+    return TaskDateUpdateResponse(id=task.id, scheduled_date=payload.scheduled_date)
+
 
 # -----------------------
 # Shift Note Trajectory

@@ -109,6 +109,7 @@ Request body（概念）：
 
 - `POST /api/tasks/from-note`：建立筆記排程時，強制「每篇筆記最多同時存在一筆待辦 Revision」（重複建立非 `practice` 排程回傳 `409`）；`practice` 任務不受限制。
 - `POST /api/tasks/{id}/complete`：動態推進 Pattern A（`2ⁿ`）、Pattern B（`3ⁿ`）與 Pattern C（SM-2）並更新 `note.next_review_date`（間隔 `>= 365` 天時畢業不再續排）；`practice` 任務僅標記完成，不衍生下一筆 `revision`。
+- `PATCH /api/tasks/{task_id}/date`：`TaskDateUpdate { scheduled_date }`（`backend/app/schemas/task.py`）把一筆**未完成**的 task 移到任何一天，過去或未來都可以（例如補每日學習模式的欠債）；非 `practice` 時同步 `note.next_review_date`，筆記還沒有任何完成紀錄的 `new` task 也同步 `note.first_date`。已完成的回 `409`（先取消完成），找不到回 `404`，日期格式錯回 `422`。建立 task 時的 `first_date`（`POST /api/notes`、`POST /api/tasks/from-note`）本來就接受過去日期。
 - `POST /api/tasks/{id}/uncomplete`：取消完成並刪除衍生排程與對應紀錄，依剩餘已完成任務歷史重播回滾 `note` 排程計數器與 `next_review_date`。
 - `DELETE /api/notes/{id}` 與 `DELETE /api/library/notes/{note_id}`：同步終止並刪除所有關聯的 `tasks`。
 - `GET / PUT / DELETE /api/notes/{note_id}/questions`：管理單篇筆記在集中題庫 `questions.json` 的題目並與 `note.question_ids` 雙向同步；刪除題目時同步清理對應 `question_mastery`（保留作答統計）。

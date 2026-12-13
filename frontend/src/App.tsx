@@ -541,6 +541,28 @@ export default function App() {
     });
   };
 
+  // Move a single pending task to another day (past dates allowed, e.g. to back-fill Daily Study Mode debt)
+  const handleRescheduleTask = async (taskId: number, isoDate: string): Promise<string | null> => {
+    try {
+      const res = await authFetch(`/api/tasks/${taskId}/date`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scheduled_date: isoDate }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        return typeof err.detail === "string" ? err.detail : `Failed (${res.status})`;
+      }
+      setActiveRevisionCardTask((prev) =>
+        prev && prev.id === taskId ? { ...prev, scheduled_date: isoDate } : prev,
+      );
+      await fetchData();
+      return null;
+    } catch {
+      return lang === "zh-Hant" ? "改日期失敗" : "Could not change the date";
+    }
+  };
+
   // Manually tune a note's SM-2 Ease Factor (1.30 - 3.00)
   const handleUpdateEaseFactor = async (noteId: number, nextEf: number) => {
     const clamped = Math.max(1.3, Math.min(3.0, Math.round(nextEf * 100) / 100));
@@ -2238,6 +2260,7 @@ export default function App() {
             }}
             onRefresh={fetchData}
             onUpdateEaseFactor={handleUpdateEaseFactor}
+            onRescheduleTask={handleRescheduleTask}
           />
         );
       })()}

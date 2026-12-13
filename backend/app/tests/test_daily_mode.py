@@ -222,3 +222,55 @@ def test_api_rejects_end_before_start(api):
         json={"enabled": True, "start_date": "2026-12-13", "end_date": "2026-12-01"},
     )
     assert res.status_code == 422
+
+
+# ---------- setting a task's date (back-fill) ----------
+
+def _task_ids(SessionLocal):
+    db = SessionLocal()
+    try:
+        return [(t.id, t.note_id) for t in db.query(DBTask).order_by(DBTask.id).all()]
+    finally:
+        db.close()
+
+
+def test_api_create_task_on_past_date_counts_for_that_day(api):
+    client, _ = api
+    client.put("/api/daily-mode", json={"enabled": True, "start_date": "2026-12-11", "daily_target": 1})
+    res = client.post("/api/notes", json={"title": "Backfill", "type": "new", "first_date": "2026-12-11"})
+    assert res.status_code == 201
+    task_id = next(t["id"] for t in client.get("/api/tasks").json() if t["note_title"] == "Backfill")
+    assert client.post(f"/api/tasks/{task_id}/complete", json={"rating": 4}).status_code == 200
+    body = client.get("/api/daily-mode").json()
+    assert [d["date"] for d in body["debt_days"]] == ["2026-12-12"]
+
+
+def test_api_move_pending_task_to_past_date_backfills_debt(api):
+    client, SessionLocal = api
+    _seed_tasks(SessionLocal, [("new", "2026-12-20", False)])
+    (task_id, note_id), = _task_ids(SessionLocal)
+    client.put("/api/daily-mode", json={"enabled": True, "start_date": "2026-12-12", "daily_target": 1})
+
+    res = client.patch(f"/api/tasks/{task_id}/date", json={"scheduled_date": "2026-12-12"})
+    assert res.status_code == 200
+    assert res.json() == {"id": task_id, "scheduled_date": "2026-12-12"}
+    db = SessionLocal()
+    try:
+        note = db.get(DBNote, note_id)
+        assert note.first_date == "2026-12-12"
+        assert note.next_review_date == "2026-12-12"
+    finally:
+        db.close()
+
+    assert client.get("/api/daily-mode").json()["debt"] == 1
+    client.post(f"/api/tasks/{task_id}/complete", json={"rating": 4})
+    assert client.get("/api/daily-mode").json()["debt"] == 0
+
+
+def test_api_move_task_rejects_completed_missing_and_bad_dates(api):
+    client, SessionLocal = api
+    _seed_tasks(SessionLocal, [("new", "2026-12-10", True)])
+    (task_id, _), = _task_ids(SessionLocal)
+    assert client.patch(f"/api/tasks/{task_id}/date", json={"scheduled_date": "2026-12-01"}).status_code == 409
+    assert client.patch("/api/tasks/9999/date", json={"scheduled_date": "2026-12-01"}).status_code == 404
+    assert client.patch(f"/api/tasks/{task_id}/date", json={"scheduled_date": "12/01"}).status_code == 422

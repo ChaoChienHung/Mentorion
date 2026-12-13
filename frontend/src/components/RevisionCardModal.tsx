@@ -29,6 +29,8 @@ interface RevisionCardModalProps {
   onClose: () => void;
   onRefresh: () => Promise<void>;
   onUpdateEaseFactor?: (noteId: number, nextEf: number) => Promise<void>;
+  /** Move this pending task to another day (past dates allowed). Returns an error message or null. */
+  onRescheduleTask?: (taskId: number, isoDate: string) => Promise<string | null>;
 }
 
 export function RevisionCardModal({
@@ -41,6 +43,7 @@ export function RevisionCardModal({
   onAnchorOptionChange,
   onClose,
   onRefresh,
+  onRescheduleTask,
 }: RevisionCardModalProps) {
   const zh = lang === "zh-Hant";
   const [mode, setMode] = useState<"note" | "setup" | "quiz">(initialMode);
@@ -62,6 +65,15 @@ export function RevisionCardModal({
   const [questionManagerOpen, setQuestionManagerOpen] = useState(false);
   const [bankRefreshKey, setBankRefreshKey] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [savingDate, setSavingDate] = useState(false);
+
+  const handleDateChange = async (isoDate: string) => {
+    if (!onRescheduleTask || !isoDate || isoDate === task.scheduled_date || savingDate) return;
+    setSavingDate(true);
+    const err = await onRescheduleTask(task.id, isoDate);
+    setSavingDate(false);
+    setErrorMsg(err);
+  };
 
   useEffect(() => {
     setMode(initialMode);
@@ -514,9 +526,21 @@ export function RevisionCardModal({
                 </>
               ) : (
                 <>
-                  <span>
+                  <span className="inline-flex items-center gap-1">
                     {zh ? "本次排程" : "Scheduled"}:{" "}
-                    <strong className="text-zinc-800">{task.scheduled_date}</strong>
+                    {onRescheduleTask ? (
+                      <input
+                        type="date"
+                        value={task.scheduled_date}
+                        disabled={savingDate}
+                        onChange={(e) => handleDateChange(e.target.value)}
+                        aria-label={zh ? "修改排程日期" : "Change scheduled date"}
+                        title={zh ? "可改到過去或未來的日期" : "Past or future dates allowed"}
+                        className="px-1.5 py-0.5 border border-zinc-200 rounded-md bg-white text-zinc-800 font-semibold font-mono text-[11.5px] focus:border-zinc-900 focus:outline-none disabled:opacity-50"
+                      />
+                    ) : (
+                      <strong className="text-zinc-800">{task.scheduled_date}</strong>
+                    )}
                   </span>
                   <span>·</span>
                   <span>
