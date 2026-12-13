@@ -1,0 +1,224 @@
+from datetime import date, datetime
+
+import pytest
+from pydantic import ValidationError
+
+from backend.app.api.v1 import routes
+from backend.app.db.models import Note as DBNote, Task as DBTask, User as DBUser
+from backend.app.domain.daily_mode import compute_daily_mode_status
+from backend.app.main import app
+from backend.app.schemas.daily_mode import DailyModeSettings
+from backend.app.tests.test_task_scheduling import _make_test_client
+
+TODAY = date(2026, 12, 13)
+
+
+def _settings(**kw) -> DailyModeSettings:
+    base = {"enabled": True, "start_date": date(2026, 12, 10), "daily_target": 5}
+    base.update(kw)
+    return DailyModeSettings(**base)
+
+
+# ---------- pure domain ----------
+
+def test_off_returns_zeroes():
+    status = compute_daily_mode_status(_settings(enabled=False), {TODAY: 9}, TODAY)
+    assert status.phase == "off"
+    assert status.debt == 0 and status.today_target == 0
+
+
+def test_upcoming_before_start_has_no_debt():
+    status = compute_daily_mode_status(_settings(start_date=date(2026, 12, 20)), {}, TODAY)
+    assert status.phase == "upcoming"
+    assert status.debt == 0 and status.debt_days == []
+
+
+def test_debt_accumulates_per_day_and_today_is_not_debt():
+    # start 12/10 -> past days 12/10, 12/11, 12/12 (3 x 5 = 15 owed)
+    counts = {date(2026, 12, 10): 5, date(2026, 12, 11): 2, TODAY: 1}
+    status = compute_daily_mode_status(_settings(), counts, TODAY)
+    assert status.phase == "active"
+    assert status.debt == 3 + 5
+    assert [(d.date, d.shortfall) for d in status.debt_days] == [
+        (date(2026, 12, 11), 3),
+        (date(2026, 12, 12), 5),
+    ]
+    assert status.today_completed == 1
+    assert status.today_remaining == 4
+    assert status.completed_in_range == 8
+
+
+def test_extra_work_on_one_day_does_not_offset_another_day():
+    counts = {date(2026, 12, 10): 12, date(2026, 12, 11): 0, date(2026, 12, 12): 5}
+    status = compute_daily_mode_status(_settings(), counts, TODAY)
+    assert status.debt == 5
+    assert [d.date for d in status.debt_days] == [date(2026, 12, 11)]
+
+
+def test_today_overachievement_does_not_reduce_debt():
+    counts = {TODAY: 9}
+    status = compute_daily_mode_status(_settings(start_date=date(2026, 12, 12)), counts, TODAY)
+    assert status.debt == 5
+    assert status.today_remaining == 0
+
+
+def test_no_end_date_keeps_running():
+    status = compute_daily_mode_status(_settings(start_date=date(2026, 1, 1), end_date=None), {}, TODAY)
+    assert status.phase == "active"
+    assert status.debt == (TODAY - date(2026, 1, 1)).days * 5
+
+
+def test_ended_counts_only_through_end_date():
+    counts = {date(2026, 12, 10): 5, date(2026, 12, 11): 1, TODAY: 5}
+    status = compute_daily_mode_status(_settings(end_date=date(2026, 12, 11)), counts, TODAY)
+    assert status.phase == "ended"
+    assert status.debt == 4
+    assert status.today_target == 0
+    assert status.completed_in_range == 6
+
+
+def test_end_date_today_is_still_active():
+    status = compute_daily_mode_status(_settings(start_date=TODAY, end_date=TODAY), {TODAY: 2}, TODAY)
+    assert status.phase == "active"
+    assert status.debt == 0 and status.today_remaining == 3
+
+
+def test_settings_validation():
+    with pytest.raises(ValidationError):
+        DailyModeSettings(enabled=True, start_date=date(2026, 12, 10), end_date=date(2026, 12, 9))
+    with pytest.raises(ValidationError):
+        DailyModeSettings(enabled=True, start_date=date(2026, 12, 10), daily_target=0)
+    assert DailyModeSettings(start_date=TODAY).daily_target == 5
+
+
+# ---------- API ----------
+
+@pytest.fixture
+def api(monkeypatch):
+    monkeypatch.setattr(routes, "_local_today", lambda: TODAY)
+    client, SessionLocal = _make_test_client()
+    try:
+        yield client, SessionLocal
+    finally:
+        app.dependency_overrides.clear()
+
+
+def _seed_tasks(SessionLocal, specs):
+    """specs: list of (type, scheduled_date, is_completed)."""
+    db = SessionLocal()
+    try:
+        # The token-less API falls back to user id 1.
+        user = db.query(DBUser).filter(DBUser.id == 1).first()
+        if not user:
+            user = DBUser(
+                id=1,
+                username="default_user",
+                email="default@mentorion.internal",
+                hashed_password="local",
+                is_active=True,
+                created_at=datetime.now().isoformat(),
+            )
+            db.add(user)
+            db.commit()
+            db.refresh(user)
+        for i, (ttype, sched, done) in enumerate(specs):
+            note = DBNote(
+                user_id=user.id,
+                title=f"Note {i}",
+                content="",
+                category="AI",
+                type="new",
+                pattern="C",
+                first_date=sched,
+                created_at=datetime.now().isoformat(),
+            )
+            db.add(note)
+            db.commit()
+            db.refresh(note)
+            db.add(
+                DBTask(
+                    note_id=note.id,
+                    type=ttype,
+                    scheduled_date=sched,
+                    revision_number=0,
+                    is_completed=1 if done else 0,
+                    completed_at=datetime.now().isoformat() if done else None,
+                    is_archived=0,
+                )
+            )
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_api_defaults_to_off_with_target_five(api):
+    client, _ = api
+    res = client.get("/api/daily-mode")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["phase"] == "off"
+    assert body["settings"]["daily_target"] == 5
+    assert body["settings"]["start_date"] == "2026-12-13"
+    assert body["settings"]["end_date"] is None
+
+
+def test_api_counts_tasks_completed_before_enabling_and_excludes_revisions(api):
+    client, SessionLocal = api
+    _seed_tasks(
+        SessionLocal,
+        [
+            ("new", "2026-12-11", True),
+            ("new", "2026-12-11", True),
+            ("new", "2026-12-11", False),  # not completed
+            ("revision", "2026-12-11", True),  # revisions never count
+            ("practice", "2026-12-11", True),  # practice never counts
+            ("new", "2026-12-09", True),  # before start_date
+            ("new", "2026-12-13", True),
+        ],
+    )
+    # Enable the mode *after* the work above was done, backdated to 12/11.
+    res = client.put(
+        "/api/daily-mode",
+        json={"enabled": True, "start_date": "2026-12-11", "end_date": None, "daily_target": 5},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["phase"] == "active"
+    assert body["today_completed"] == 1
+    assert body["today_remaining"] == 4
+    # 12/11: 2 done -> 3 short; 12/12: 0 done -> 5 short
+    assert body["debt"] == 8
+    assert [(d["date"], d["shortfall"]) for d in body["debt_days"]] == [
+        ("2026-12-11", 3),
+        ("2026-12-12", 5),
+    ]
+    # Settings persist
+    again = client.get("/api/daily-mode").json()
+    assert again == body
+
+
+def test_api_backfilling_a_past_day_reduces_that_days_debt(api):
+    client, SessionLocal = api
+    client.put("/api/daily-mode", json={"enabled": True, "start_date": "2026-12-12", "daily_target": 2})
+    assert client.get("/api/daily-mode").json()["debt"] == 2
+    _seed_tasks(SessionLocal, [("new", "2026-12-12", True)])
+    assert client.get("/api/daily-mode").json()["debt"] == 1
+
+
+def test_api_debt_accumulates_across_days(api, monkeypatch):
+    client, _ = api
+    client.put("/api/daily-mode", json={"enabled": True, "start_date": "2026-12-13"})
+    assert client.get("/api/daily-mode").json()["debt"] == 0
+    monkeypatch.setattr(routes, "_local_today", lambda: date(2026, 12, 15))
+    body = client.get("/api/daily-mode").json()
+    assert body["debt"] == 10
+    assert body["today_remaining"] == 5
+
+
+def test_api_rejects_end_before_start(api):
+    client, _ = api
+    res = client.put(
+        "/api/daily-mode",
+        json={"enabled": True, "start_date": "2026-12-13", "end_date": "2026-12-01"},
+    )
+    assert res.status_code == 422

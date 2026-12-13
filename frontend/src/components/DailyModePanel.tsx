@@ -1,0 +1,382 @@
+import { useEffect, useState } from "react";
+import { CalendarCheck, Loader2, Settings2, X } from "lucide-react";
+import type { MentorionLang } from "../i18n";
+import type { DailyModeSettings, DailyModeStatus } from "../types";
+
+// Daily Study Mode (每日學習模式) UI. All counting and debt math lives in the
+// backend (`GET/PUT /api/daily-mode`); these components only render it.
+
+const COPY = {
+  "zh-Hant": {
+    title: "每日學習模式",
+    off: "未開啟",
+    upcoming: (d: string) => `將於 ${d} 開始`,
+    ended: (d: string) => `已於 ${d} 結束`,
+    today: "今日 New Task",
+    debt: "累積欠債",
+    remainingToday: (n: number) => `今天還差 ${n} 個 new task`,
+    todayDone: "今天的 new task 已完成",
+    debtSummary: (n: number) => `累積欠債 ${n} 個`,
+    debtHint: "點日期，到「新增任務」把 new task 排到那一天並完成，就能補上。",
+    addTask: "新增任務",
+    settings: "設定",
+    enable: "開啟每日學習模式",
+    enableHint: "每天要完成指定數量的 new task；沒完成的會累積成欠債。複習與練習不算。",
+    startDate: "開始日期",
+    endDate: "結束日期",
+    noEnd: "不設結束日",
+    dailyTarget: "每日數量",
+    save: "儲存",
+    cancel: "取消",
+    more: (n: number) => `還有 ${n} 天`,
+    saveFailed: "儲存失敗",
+  },
+  en: {
+    title: "Daily Study Mode",
+    off: "Off",
+    upcoming: (d: string) => `Starts ${d}`,
+    ended: (d: string) => `Ended ${d}`,
+    today: "New tasks today",
+    debt: "Debt",
+    remainingToday: (n: number) => `${n} new task${n === 1 ? "" : "s"} left today`,
+    todayDone: "Today's new tasks are done",
+    debtSummary: (n: number) => `${n} owed from past days`,
+    debtHint: "Pick a day to schedule a new task on it in New Task; completing it pays that day back.",
+    addTask: "New Task",
+    settings: "Settings",
+    enable: "Enable Daily Study Mode",
+    enableHint: "Complete a set number of new tasks each day; any shortfall becomes debt. Revisions and practice don't count.",
+    startDate: "Start date",
+    endDate: "End date",
+    noEnd: "No end date",
+    dailyTarget: "Per day",
+    save: "Save",
+    cancel: "Cancel",
+    more: (n: number) => `+${n} more days`,
+    saveFailed: "Save failed",
+  },
+} as const;
+
+function shortDate(iso: string): string {
+  const [, m, d] = iso.split("-");
+  return `${Number(m)}/${Number(d)}`;
+}
+
+interface SidebarCardProps {
+  status: DailyModeStatus | null;
+  lang: MentorionLang;
+  onOpenSettings: () => void;
+}
+
+export function DailyModeSidebarCard({ status, lang, onOpenSettings }: SidebarCardProps) {
+  const t = COPY[lang];
+  const phase = status?.phase ?? "off";
+  const pct =
+    status && status.today_target > 0
+      ? Math.min(100, Math.round((status.today_completed / status.today_target) * 100))
+      : 0;
+
+  return (
+    <div className="px-4 py-3.5 rounded-xl bg-zinc-900/75 border border-zinc-800/80 text-[13px] space-y-2.5" id="daily-mode-card">
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-2 font-medium text-zinc-300">
+          <CalendarCheck size={15} strokeWidth={1.75} />
+          {t.title}
+        </span>
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          aria-label={t.settings}
+          className="p-1 rounded-md text-zinc-500 hover:text-zinc-100 hover:bg-white/6 transition-colors cursor-pointer"
+        >
+          <Settings2 size={15} />
+        </button>
+      </div>
+
+      {phase === "off" && (
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="w-full text-left text-xs text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
+        >
+          {t.off} · {t.enable} →
+        </button>
+      )}
+      {phase === "upcoming" && status && (
+        <p className="text-xs text-zinc-400">{t.upcoming(status.settings.start_date)}</p>
+      )}
+      {phase === "ended" && status && (
+        <p className="text-xs text-zinc-400">{t.ended(status.settings.end_date ?? "")}</p>
+      )}
+
+      {phase === "active" && status && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-zinc-300">
+            <span>{t.today}</span>
+            <span className="font-mono text-white font-semibold">
+              {status.today_completed} / {status.today_target}
+            </span>
+          </div>
+          <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+            <div className="h-full bg-white transition-all duration-300" style={{ width: `${pct}%` }} />
+          </div>
+        </div>
+      )}
+
+      {(phase === "active" || phase === "ended") && status && (
+        <div className="flex justify-between font-mono text-xs text-zinc-400">
+          <span>{t.debt}</span>
+          <span className={status.debt > 0 ? "text-white font-semibold" : "text-zinc-200"}>{status.debt}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface BannerProps {
+  status: DailyModeStatus | null;
+  lang: MentorionLang;
+  onScheduleOn: (isoDate: string) => void;
+}
+
+const MAX_DEBT_CHIPS = 7;
+
+export function DailyModeBanner({ status, lang, onScheduleOn }: BannerProps) {
+  const t = COPY[lang];
+  if (!status || (status.phase !== "active" && status.phase !== "ended")) return null;
+  const owesToday = status.phase === "active" && status.today_remaining > 0;
+  if (!owesToday && status.debt === 0) return null;
+
+  const chips = status.debt_days.slice(0, MAX_DEBT_CHIPS);
+  const hidden = status.debt_days.length - chips.length;
+
+  return (
+    <div
+      className="mb-8 bg-zinc-100 border border-zinc-300 rounded-2xl px-5 py-4 space-y-3"
+      role="status"
+      id="daily-mode-banner"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-start gap-3 text-sm text-zinc-800 min-w-0">
+          <CalendarCheck size={18} className="text-zinc-900 shrink-0 mt-0.5" />
+          <div className="min-w-0">
+            <span className="font-semibold">{t.title}</span>
+            <span className="text-zinc-400 mx-1.5">·</span>
+            <span>
+              {status.phase === "active"
+                ? owesToday
+                  ? t.remainingToday(status.today_remaining)
+                  : t.todayDone
+                : t.ended(status.settings.end_date ?? "")}
+            </span>
+            {status.debt > 0 && (
+              <>
+                <span className="text-zinc-400 mx-1.5">·</span>
+                <span className="font-semibold">{t.debtSummary(status.debt)}</span>
+              </>
+            )}
+          </div>
+        </div>
+        {owesToday && (
+          <button
+            type="button"
+            onClick={() => onScheduleOn(status.today)}
+            className="text-xs font-semibold text-zinc-950 underline underline-offset-4 cursor-pointer shrink-0"
+          >
+            {t.addTask} →
+          </button>
+        )}
+      </div>
+
+      {chips.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-2">
+            {chips.map((day) => (
+              <button
+                key={day.date}
+                type="button"
+                onClick={() => onScheduleOn(day.date)}
+                title={`${day.date}: ${day.completed} / ${day.target}`}
+                className="px-2.5 py-1 rounded-lg bg-white border border-zinc-300 hover:border-zinc-900 text-xs font-mono text-zinc-800 transition-colors cursor-pointer"
+              >
+                {shortDate(day.date)} −{day.shortfall}
+              </button>
+            ))}
+            {hidden > 0 && <span className="px-1 py-1 text-xs text-zinc-500">{t.more(hidden)}</span>}
+          </div>
+          <p className="text-xs text-zinc-500">{t.debtHint}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface SettingsModalProps {
+  open: boolean;
+  status: DailyModeStatus | null;
+  lang: MentorionLang;
+  onClose: () => void;
+  onSave: (settings: DailyModeSettings) => Promise<string | null>;
+}
+
+export function DailyModeSettingsModal({ open, status, lang, onClose, onSave }: SettingsModalProps) {
+  const t = COPY[lang];
+  const [enabled, setEnabled] = useState(false);
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [target, setTarget] = useState(5);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open || !status) return;
+    setEnabled(status.settings.enabled);
+    setStartDate(status.settings.start_date);
+    setEndDate(status.settings.end_date ?? "");
+    setTarget(status.settings.daily_target);
+    setError(null);
+  }, [open, status]);
+
+  if (!open) return null;
+
+  const endBeforeStart = Boolean(endDate && startDate && endDate < startDate);
+  const targetValid = Number.isInteger(target) && target >= 1 && target <= 50;
+  const canSave = Boolean(startDate) && !endBeforeStart && targetValid && !saving;
+
+  const handleSave = async () => {
+    if (!canSave) return;
+    setSaving(true);
+    setError(null);
+    const err = await onSave({
+      enabled,
+      start_date: startDate,
+      end_date: endDate || null,
+      daily_target: target,
+    });
+    setSaving(false);
+    if (err !== null) setError(err || t.saveFailed);
+    else onClose();
+  };
+
+  const inputCls =
+    "w-full px-3.5 py-2.5 border border-zinc-200 rounded-xl bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-[15px] disabled:opacity-50";
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/45 backdrop-blur-xs p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="daily-mode-title"
+      >
+        <div className="flex items-center justify-between px-6 py-5 border-b border-zinc-200">
+          <h2 id="daily-mode-title" className="text-lg font-semibold text-zinc-950 font-display">
+            {t.title}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t.cancel}
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-950 hover:bg-zinc-100 transition-colors cursor-pointer"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="p-6 space-y-5">
+          <label className="flex items-start justify-between gap-4 cursor-pointer">
+            <div>
+              <div className="text-[15px] font-medium text-zinc-950">{t.enable}</div>
+              <div className="text-xs text-zinc-500 mt-0.5 leading-relaxed">{t.enableHint}</div>
+            </div>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
+              className="mt-1 w-5 h-5 accent-zinc-950 shrink-0"
+            />
+          </label>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label htmlFor="dm-start" className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider">
+                {t.startDate}
+              </label>
+              <input
+                id="dm-start"
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="dm-end" className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider">
+                {t.endDate}
+              </label>
+              <input
+                id="dm-end"
+                type="date"
+                value={endDate}
+                min={startDate || undefined}
+                onChange={(e) => setEndDate(e.target.value)}
+                disabled={!endDate}
+                className={inputCls}
+              />
+              <label className="flex items-center gap-2 text-xs text-zinc-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={!endDate}
+                  onChange={(e) => setEndDate(e.target.checked ? "" : startDate)}
+                  className="w-3.5 h-3.5 accent-zinc-950"
+                />
+                {t.noEnd}
+              </label>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="dm-target" className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider">
+              {t.dailyTarget}
+            </label>
+            <input
+              id="dm-target"
+              type="number"
+              min={1}
+              max={50}
+              value={Number.isNaN(target) ? "" : target}
+              onChange={(e) => setTarget(e.target.valueAsNumber)}
+              className={`${inputCls} sm:w-32`}
+            />
+          </div>
+
+          {error && <p className="text-xs text-red-600">{error}</p>}
+        </div>
+
+        <div className="flex justify-end gap-2 px-6 py-4 border-t border-zinc-200">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2.5 text-sm font-medium text-zinc-600 hover:text-zinc-950 rounded-xl cursor-pointer"
+          >
+            {t.cancel}
+          </button>
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={!canSave}
+            className="px-5 py-2.5 bg-zinc-950 hover:bg-zinc-800 text-white text-sm font-semibold rounded-xl transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed flex items-center gap-2"
+          >
+            {saving && <Loader2 size={14} className="animate-spin" />}
+            {t.save}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

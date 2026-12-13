@@ -135,3 +135,17 @@ class QuestionMastery(Base):
     next_review_date = Column(String, nullable=True)
 
 
+
+
+class DailyStudySettings(Base):
+    """Per-user Daily Study Mode settings (see schemas/daily_mode.py)."""
+
+    __tablename__ = "daily_study_settings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    enabled = Column(Boolean, nullable=False, default=False)
+    start_date = Column(String, nullable=False)
+    end_date = Column(String, nullable=True)
+    daily_target = Column(Integer, nullable=False, default=5)
+    updated_at = Column(String, nullable=False)

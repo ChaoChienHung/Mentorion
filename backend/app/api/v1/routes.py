@@ -4,7 +4,7 @@ from typing import Any, List, Optional
 import json
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, text
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from ...schemas.note import Note, NoteRequest
 from ...schemas.error import ErrorResponse
@@ -56,7 +56,10 @@ from ...db.models import (
     NoteResource as DBNoteResource,
     QuestionAttempt as DBQuestionAttempt,
     QuestionMastery as DBQuestionMastery,
+    DailyStudySettings as DBDailyStudySettings,
 )
+from ...schemas.daily_mode import DEFAULT_DAILY_TARGET, DailyModeSettings, DailyModeStatus
+from ...domain.daily_mode import compute_daily_mode_status, counting_window
 from ...core.llm import (
     LLMNotConfiguredError,
     UnsupportedCapabilityError,
@@ -3160,3 +3163,77 @@ def generate_cross_source_quiz(
         questions=added_qs,
         sources_used=["llm"],
     )
+
+
+
+# -------------------------------------------
+# Daily Study Mode (每日學習模式)
+# -------------------------------------------
+
+def _local_today() -> date:
+    """Backend-local calendar day (midnight cut); patched in tests."""
+    return datetime.now().date()
+
+
+def _load_daily_mode_settings(db: Session, user_id: int, today: date) -> DailyModeSettings:
+    row = db.query(DBDailyStudySettings).filter(DBDailyStudySettings.user_id == user_id).first()
+    if not row:
+        return DailyModeSettings(enabled=False, start_date=today, daily_target=DEFAULT_DAILY_TARGET)
+    return DailyModeSettings(
+        enabled=bool(row.enabled),
+        start_date=row.start_date,
+        end_date=row.end_date or None,
+        daily_target=int(row.daily_target or DEFAULT_DAILY_TARGET),
+    )
+
+
+def _build_daily_mode_status(db: Session, user_id: int, settings: DailyModeSettings, today: date) -> DailyModeStatus:
+    counts: dict[date, int] = {}
+    window = counting_window(settings, today)
+    if window:
+        start, last = window
+        rows = (
+            db.query(DBTask.scheduled_date)
+            .join(DBNote, DBTask.note_id == DBNote.id)
+            .filter(
+                DBNote.user_id == user_id,
+                DBTask.type == "new",
+                DBTask.is_completed == 1,
+                DBTask.scheduled_date >= start.isoformat(),
+                DBTask.scheduled_date <= last.isoformat(),
+            )
+            .all()
+        )
+        for (sched,) in rows:
+            try:
+                d = date.fromisoformat(str(sched)[:10])
+            except ValueError:
+                continue
+            counts[d] = counts.get(d, 0) + 1
+    return compute_daily_mode_status(settings, counts, today)
+
+
+@router.get("/daily-mode", response_model=DailyModeStatus)
+def get_daily_mode(db: Session = Depends(get_db), current_user: DBUser = Depends(get_current_user_optional)):
+    today = _local_today()
+    settings = _load_daily_mode_settings(db, current_user.id, today)
+    return _build_daily_mode_status(db, current_user.id, settings, today)
+
+
+@router.put("/daily-mode", response_model=DailyModeStatus)
+def update_daily_mode(
+    payload: DailyModeSettings,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    row = db.query(DBDailyStudySettings).filter(DBDailyStudySettings.user_id == current_user.id).first()
+    if not row:
+        row = DBDailyStudySettings(user_id=current_user.id)
+        db.add(row)
+    row.enabled = payload.enabled
+    row.start_date = payload.start_date.isoformat()
+    row.end_date = payload.end_date.isoformat() if payload.end_date else None
+    row.daily_target = payload.daily_target
+    row.updated_at = datetime.now().isoformat()
+    db.commit()
+    return _build_daily_mode_status(db, current_user.id, payload, _local_today())

@@ -100,6 +100,11 @@ Request body（概念）：
 - `POST /api/quiz/prompt`：`QuizPromptRequest`（`note_id?`、`title`、`content`、`count` 1–20、`question_types`、`language?`、`difficulty?`）→ `{ "prompt": str }`。出題規則與 `/api/quiz/generate` 共用（`quiz_engine._question_rules`），並帶入該筆記既有題目避免重複，但要求模型直接回覆 `{"questions": [...]}` JSON，而非呼叫 Function。內容空白回 `400`。
 - `POST /api/quiz/parse`：`QuizParseRequest`（`note_id?`、`text`、`save`）。`text` 是外部 LLM 的整段回答，可包在 ```` ```json ```` 區塊或前後有說明文字；接受 `{"questions": [...]}` 或直接的題目陣列；填空題除 `___` + `blanks` 外也接受 `{{答案}}` 標記。每題以 `QuizQuestionItem` 驗證（`source` 為 `llm`）。任何一題錯就整批拒絕：`422`，`detail = { message, issues: [{ index, field, message }] }`（`index` 為 1 起算題號，`null` 表示整段回答）。`save=false` 只回傳預覽 `QuizParseResponse { questions }`；`save=true` 需 `note_id`（缺少 `400`、找不到 `404`），經 `append_questions_for_note` 去重後存入集中題庫，回傳 `{ questions: 新增的題目, added, skipped }`。
 
+## 每日學習模式（Daily Study Mode）
+
+- `GET /api/daily-mode` → `DailyModeStatus`；`PUT /api/daily-mode`（body `DailyModeSettings`：`enabled`、`start_date`、`end_date?`（`null` = 沒有結束日）、`daily_target` 1–50，預設 `5`；`end_date < start_date` 回 `422`）→ 存入 SQLite `daily_study_settings`（每位使用者一筆）並回傳最新 `DailyModeStatus`。Schema 在 `backend/app/schemas/daily_mode.py`，計算在 `backend/app/domain/daily_mode.py`。
+- `DailyModeStatus`：`settings`、`today`、`phase`（`off`／`upcoming`／`active`／`ended`）、`today_completed`／`today_target`／`today_remaining`、`debt`、`debt_days[]`（`{date, completed, target, shortfall}`，只列有缺額的過去日期）、`completed_in_range`。規則見 [specs/review-mode-spec.md](specs/review-mode-spec.md) §4.5。
+
 ## Practice 記錄、單題熟練度與統計
 
 - `POST /api/tasks/from-note`：建立筆記排程時，強制「每篇筆記最多同時存在一筆待辦 Revision」（重複建立非 `practice` 排程回傳 `409`）；`practice` 任務不受限制。

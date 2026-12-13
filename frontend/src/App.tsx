@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { Note, Task, JournalEvent, StatsResponse, CategoryStat } from "./types";
+import { Note, Task, JournalEvent, StatsResponse, CategoryStat, DailyModeSettings, DailyModeStatus } from "./types";
 import { useAuth } from "./context/AuthContext";
 import { authApi } from "./api/auth";
 import { EditorialReaderView } from "./components/EditorialReaderView";
@@ -10,6 +10,11 @@ import { InterleavedPracticeView } from "./components/InterleavedPracticeView";
 import { ActivityHeatmap } from "./components/ActivityHeatmap";
 import { CustomSelect } from "./components/CustomSelect";
 import { SettingsModal } from "./components/SettingsModal";
+import {
+  DailyModeBanner,
+  DailyModeSettingsModal,
+  DailyModeSidebarCard,
+} from "./components/DailyModePanel";
 import { GenreFilterDropdown } from "./components/GenreFilterDropdown";
 import { ConfirmDialog, ToastBanner, type ToastMessage } from "./components/FeedbackOverlay";
 import { MENTORION_COPY, type MentorionLang } from "./i18n";
@@ -109,6 +114,8 @@ export default function App() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [events, setEvents] = useState<JournalEvent[]>([]);
   const [stats, setStats] = useState<StatsResponse | null>(null);
+  const [dailyMode, setDailyMode] = useState<DailyModeStatus | null>(null);
+  const [dailyModeOpen, setDailyModeOpen] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Calendar view parameters
@@ -226,17 +233,19 @@ export default function App() {
   // Fetch all V2 study & schedule data
   const fetchData = async () => {
     try {
-      const [notesRes, tasksRes, eventsRes, statsRes] = await Promise.all([
+      const [notesRes, tasksRes, eventsRes, statsRes, dailyModeRes] = await Promise.all([
         authFetch("/api/notes").then((r) => r.json()),
         authFetch("/api/tasks?hideArchived=1").then((r) => r.json()),
         authFetch("/api/events").then((r) => r.json()),
         authFetch("/api/stats").then((r) => r.json()),
+        authFetch("/api/daily-mode").then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
 
       if (Array.isArray(notesRes)) setNotes(notesRes);
       if (Array.isArray(tasksRes)) setTasks(tasksRes);
       if (Array.isArray(eventsRes)) setEvents(eventsRes);
       if (statsRes && !statsRes.error) setStats(statsRes);
+      if (dailyModeRes && dailyModeRes.phase) setDailyMode(dailyModeRes as DailyModeStatus);
     } catch (err) {
       console.error("Error fetching data:", err);
     } finally {
@@ -247,6 +256,30 @@ export default function App() {
   useEffect(() => {
     fetchData();
   }, []);
+
+  const saveDailyMode = async (settings: DailyModeSettings): Promise<string | null> => {
+    try {
+      const res = await authFetch("/api/daily-mode", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(settings),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        return typeof err.detail === "string" ? err.detail : "";
+      }
+      setDailyMode((await res.json()) as DailyModeStatus);
+      return null;
+    } catch {
+      return "";
+    }
+  };
+
+  const scheduleNewTaskOn = (isoDate: string) => {
+    setNewTaskType("new");
+    setNewTaskFirstDate(isoDate);
+    setActiveTab("add_task");
+  };
 
   useEffect(() => {
     if (selectedStatsGenres.length === 0) {
@@ -926,6 +959,14 @@ export default function App() {
               </>
             )}
           </div>
+
+          <div className="mt-3">
+            <DailyModeSidebarCard
+              status={dailyMode}
+              lang={lang}
+              onOpenSettings={() => setDailyModeOpen(true)}
+            />
+          </div>
         </nav>
 
         {/* Sidebar Footer Google Calendar status */}
@@ -957,7 +998,8 @@ export default function App() {
             </div>
           ) : (
             <div>
-              
+              <DailyModeBanner status={dailyMode} lang={lang} onScheduleOn={scheduleNewTaskOn} />
+
               {/* --- VIEW 1: COVER / OVERVIEW (Nexus-Parity Full-Viewport Hero -> Stats -> Workspace) --- */}
               {activeTab === "cover" && (
                 <div className="max-w-5xl mx-auto space-y-20 pb-20" id="view-cover">
@@ -2308,6 +2350,14 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <DailyModeSettingsModal
+        open={dailyModeOpen}
+        status={dailyMode}
+        lang={lang}
+        onClose={() => setDailyModeOpen(false)}
+        onSave={saveDailyMode}
+      />
 
       <SettingsModal
         open={settingsOpen}

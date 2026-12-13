@@ -2,6 +2,11 @@
 
 ## Awaiting review
 
+- [ ] 每日學習模式（Daily Study Mode）
+  - **Delivered:** 可開關的提醒模式：開始／結束日期（結束日可不填）、每日 new task 數（預設 5）。只算已完成的 `type=new` task，依 `scheduled_date` 歸日；revision、practice 不算；開啟前完成的也算。每天缺額累積成欠債，多做不互抵，補法是把 new task 排到欠的那天並完成。後端 `GET/PUT /api/daily-mode`（`schemas/daily_mode.py`、`domain/daily_mode.py`、新表 `daily_study_settings`，由 `create_all` 建立，沒有改既有表）；前端 `components/DailyModePanel.tsx`（側欄卡片、主畫面提醒、設定視窗）。規則見 `docs/specs/review-mode-spec.md` §4.5。
+  - **Evidence:** `pytest` 95 個通過（新增 `test_daily_mode.py` 14 個：關閉、尚未開始、跨日欠債累積、多做不互抵、今天多做不抵、沒有結束日、已結束、結束日當天、開啟前已完成的算進去、revision／practice 不算、補過去某天、設定驗證與 422）；`npx tsc --noEmit`、`npm run lint`、`npm run build` 通過。瀏覽器用暫時 HOME 與 vault（:8010／:5180）在桌面與 375px 看過：卡片、提醒、欠債日期跳到新增任務並帶入日期、設定視窗儲存（含設結束日變成「已結束」）、關閉後提醒消失。
+  - **Review focus:** 側欄同時有舊的「待補赤字（pts）」與新的「累積欠債（個）」是否會混淆；欠債日期很多時只顯示前 7 個。
+
 - [ ] AI 出題的兩種方式：LLM API／Prompt Bridge（產生 Prompt、貼回解析）
   - **Delivered:** 題庫的「AI 出題」與「新增題目」裡的「AI 出題」都打開同一個面板（`frontend/src/components/AiQuestionPanel.tsx`）：可多選題型、設定題數，再選「用 LLM API 產生」（沿用 `/api/quiz/generate`，沒有 API Key 時鎖住）或「產生 Prompt（貼到任何 LLM）」→ 把回答整段貼回 →「解析並預覽」→「存入題庫」。後端新增 `POST /api/quiz/prompt`、`POST /api/quiz/parse`（`quiz_engine.build_bridge_prompt`、`parse_pasted_questions`；出題規則抽成 `_question_rules` 與 Function Calling 共用）；schema 在 `backend/app/schemas/quiz.py`。沒有改 DB schema 或題庫格式。
   - **Evidence:** `pytest` 81 個測試通過（新增 `test_prompt_bridge.py`：Prompt 內容、剝圍欄、多題解析、`{{答案}}` 轉 `___`、錯誤標出第幾題與欄位、非 JSON／空回答、預覽不寫入、422 不寫入、存入與去重、缺 note 400／404）；`npx tsc --noEmit`、`npm run lint`、`npm run build` 通過。瀏覽器用暫時資料（獨立 HOME 與 vault、:8010／:5180、無 API Key）：LLM API 按鈕鎖住、產生 Prompt、貼回有錯的回答顯示「第 1 題 · answer」、修正後預覽 3 題、存入後題庫顯示 3 題；375px 寬度看過。**沒有**用真的 LLM 測。

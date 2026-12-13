@@ -148,6 +148,33 @@ export interface StatsResponse {
   dailyPoints: DailyPoints[];
 }
 
+// Daily Study Mode (backend/app/schemas/daily_mode.py)
+export interface DailyModeSettings {
+  enabled: boolean;
+  start_date: string;
+  end_date: string | null;
+  daily_target: number;
+}
+
+export interface DailyModeDay {
+  date: string;
+  completed: number;
+  target: number;
+  shortfall: number;
+}
+
+export interface DailyModeStatus {
+  settings: DailyModeSettings;
+  today: string;
+  phase: "off" | "upcoming" | "active" | "ended";
+  today_completed: number;
+  today_target: number;
+  today_remaining: number;
+  debt: number;
+  debt_days: DailyModeDay[];
+  completed_in_range: number;
+}
+
 export interface User {
   id: number;
   username: string;
