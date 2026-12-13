@@ -188,3 +188,41 @@ class EssayGradeResponse(BaseModel):
         if self.is_correct is None:
             self.is_correct = self.score >= 3
         return self
+
+
+class QuizPromptRequest(BaseModel):
+    """Prompt Bridge: build a copyable question-generation prompt for any external LLM."""
+    note_id: Optional[int] = None
+    title: str
+    content: str
+    count: int = Field(default=5, ge=1, le=20)
+    question_types: List[QuestionType] = Field(default_factory=lambda: ["mcq"], min_length=1)
+    language: Optional[str] = None
+    difficulty: Optional[QuestionDifficulty] = None
+
+
+class QuizPromptResponse(BaseModel):
+    prompt: str
+
+
+class QuizParseRequest(BaseModel):
+    """Prompt Bridge: parse an external LLM reply (JSON, optionally inside ```json fences).
+
+    `save=false` only validates (preview); `save=true` appends to the note's question bank.
+    """
+    note_id: Optional[int] = None
+    text: str
+    save: bool = False
+
+
+class QuizParseIssue(BaseModel):
+    index: Optional[int] = None  # 1-based question number; None = whole reply
+    field: str = ""
+    message: str
+
+
+class QuizParseResponse(BaseModel):
+    questions: List[QuizQuestionItem]
+    added: int = 0
+    skipped: int = 0
+

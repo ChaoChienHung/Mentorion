@@ -2,15 +2,15 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from google.genai import types
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from ..core.ai_client import create_gemini_client
 from ..core.config import settings
-from ..core.llm import ToolSpec, require_active_provider
 from ..core.llm import ToolSpec, require_active_provider
 from ..schemas.quiz import (
     EssayGradeResponse,
@@ -161,6 +161,45 @@ def load_inline_schema_questions(
     return validate_questions(raw_questions, "inline_schema")
 
 
+def _question_rules(
+    count: int,
+    question_types: Sequence[QuestionType],
+    language: Optional[str],
+    difficulty: Optional[QuestionDifficulty],
+) -> str:
+    """Generation rules shared by LLM function calling and the Prompt Bridge (one source of truth)."""
+    types_str = ", ".join(question_types)
+    lang_instruction = ""
+    if language == "zh-Hant":
+        lang_instruction = "- Output ALL prompts, options, blanks, answers, rubrics, reference_points, and explanations strictly in Traditional Chinese (繁體中文).\n"
+    elif language == "en":
+        lang_instruction = "- Output ALL prompts, options, blanks, answers, rubrics, reference_points, and explanations strictly in English.\n"
+
+    difficulty_instruction = f"Target difficulty: {difficulty} star(s) out of 5. Design every question for this level; label its actual 1-5 integer difficulty.\n" if difficulty else ""
+    return (
+        f"You are an expert spaced-repetition tutor. Generate {count} high-signal "
+        f"active-recall questions from the study note below.\n"
+        f"Allowed question types: [{types_str}].\n"
+        f"- For `mcq`, choose an appropriate number of options (2-5) and ensure `answer` matches one option verbatim.\n"
+        f"- For `fill_in_blank`, use `___` for each blank in `prompt` and provide the exact ordered answers in `blanks`.\n"
+        f"- For `short_essay` or `essay`, provide clear `reference_points` and `rubric` criteria.\n"
+        f"- Assign each question an integer difficulty from 1 to 5 (1=basic recall, 2=elementary, 3=application, 4=analysis, 5=hard synthesis).\n"
+        f"{difficulty_instruction}"
+        f"- Always include a clear, concise `explanation`.\n"
+        f"{lang_instruction}"
+    )
+
+
+def _dedup_block(existing_prompts: Sequence[str]) -> str:
+    if not existing_prompts:
+        return ""
+    listed = "\n".join(f"- {p}" for p in existing_prompts[:30])
+    return (
+        f"\nAlready asked questions (DO NOT repeat or closely paraphrase these; "
+        f"test uncovered concepts or deeper angles instead):\n{listed}\n"
+    )
+
+
 def generate_questions_via_function_calling(
     title: str,
     content: str,
@@ -179,14 +218,7 @@ def generate_questions_via_function_calling(
     LLM provider (Gemini, OpenAI, or Anthropic) to generate schema-validated quiz questions
     from note content (and optional saved external resource summaries) while avoiding duplicates.
     """
-    types_str = ", ".join(question_types)
-    dedup_block = ""
-    if existing_prompts:
-        listed = "\n".join(f"- {p}" for p in existing_prompts[:30])
-        dedup_block = (
-            f"\nAlready asked questions (DO NOT repeat or closely paraphrase these; "
-            f"test uncovered concepts or deeper angles instead):\n{listed}\n"
-        )
+    dedup_block = _dedup_block(existing_prompts)
 
     resources_block = ""
     if extra_resources_context.strip():
@@ -213,25 +245,9 @@ def generate_questions_via_function_calling(
                 + "\n"
             )
 
-    lang_instruction = ""
-    if language == "zh-Hant":
-        lang_instruction = "- Output ALL prompts, options, blanks, answers, rubrics, reference_points, and explanations strictly in Traditional Chinese (繁體中文).\n"
-    elif language == "en":
-        lang_instruction = "- Output ALL prompts, options, blanks, answers, rubrics, reference_points, and explanations strictly in English.\n"
-
-    difficulty_instruction = f"Target difficulty: {difficulty} star(s) out of 5. Design every question for this level; label its actual 1-5 integer difficulty.\n" if difficulty else ""
     prompt = (
-        f"You are an expert spaced-repetition tutor. Generate {count} high-signal "
-        f"active-recall questions from the study note below.\n"
-        f"Allowed question types: [{types_str}].\n"
-        f"- For `mcq`, choose an appropriate number of options (2-5) and ensure `answer` matches one option verbatim.\n"
-        f"- For `fill_in_blank`, use `___` for each blank in `prompt` and provide the exact ordered answers in `blanks`.\n"
-        f"- For `short_essay` or `essay`, provide clear `reference_points` and `rubric` criteria.\n"
-        f"- Assign each question an integer difficulty from 1 to 5 (1=basic recall, 2=elementary, 3=application, 4=analysis, 5=hard synthesis).\n"
-        f"{difficulty_instruction}"
-        f"- Always include a clear, concise `explanation`.\n"
-        f"{lang_instruction}"
-        f"- Call the `submit_quiz_questions` function with the result.\n"
+        _question_rules(count, question_types, language, difficulty)
+        + f"- Call the `submit_quiz_questions` function with the result.\n"
         f"{dedup_block}"
         f"{resources_block}"
         f"{concepts_block}\n"
@@ -398,3 +414,116 @@ def grade_essay_via_function_calling(
         return EssayGradeResponse.model_validate(result.args)
 
     raise RuntimeError("LLM did not invoke grade_essay_answer function call.")
+
+
+# ---------------------------------------------------------------------------
+# Prompt Bridge: copyable prompt for any external LLM + parsing its pasted reply
+# ---------------------------------------------------------------------------
+
+_BRIDGE_EXAMPLES: Dict[str, Dict[str, Any]] = {
+    "mcq": {"type": "mcq", "difficulty": 3, "prompt": "...", "options": ["...", "...", "...", "..."], "answer": "(one option, verbatim)", "explanation": "..."},
+    "fill_in_blank": {"type": "fill_in_blank", "difficulty": 2, "prompt": "... ___ ...", "blanks": ["(answer for each ___, in order)"], "explanation": "..."},
+    "true_false": {"type": "true_false", "difficulty": 2, "prompt": "...", "answer": True, "explanation": "..."},
+    "short_answer": {"type": "short_answer", "difficulty": 3, "prompt": "...", "answer": "...", "rubric": ["..."], "explanation": "..."},
+    "open": {"type": "open", "difficulty": 4, "prompt": "...", "reference_points": ["..."], "explanation": "..."},
+    "short_essay": {"type": "short_essay", "difficulty": 4, "prompt": "...", "reference_points": ["..."], "rubric": ["..."], "explanation": "..."},
+    "essay": {"type": "essay", "difficulty": 5, "prompt": "...", "reference_points": ["..."], "rubric": ["..."], "explanation": "..."},
+}
+
+
+def build_bridge_prompt(
+    title: str,
+    content: str,
+    count: int = 5,
+    question_types: Sequence[QuestionType] = ("mcq",),
+    existing_prompts: Sequence[str] = (),
+    language: Optional[str] = None,
+    difficulty: Optional[QuestionDifficulty] = None,
+) -> str:
+    """Same rules as LLM function calling, but asks for a plain JSON reply the user pastes back."""
+    example = {"questions": [_BRIDGE_EXAMPLES[t] for t in question_types]}
+    return (
+        _question_rules(count, question_types, language, difficulty)
+        + "- Reply with ONE JSON object only (a ```json code block is fine), no other text, in exactly this shape "
+        "(replace every \"...\" with real content):\n\n"
+        + "```json\n"
+        + json.dumps(example, ensure_ascii=False, indent=2)
+        + "\n```\n"
+        + _dedup_block(existing_prompts)
+        + f"\nTitle: {title}\n\n"
+        + f"Content:\n{content[:12000]}"
+    )
+
+
+_FENCE_RE = re.compile(r"```[a-zA-Z]*\s*\n(.*?)```", re.DOTALL)
+_CURLY_BLANK_RE = re.compile(r"\{\{([^{}]+)\}\}")
+
+
+def extract_json_text(text: str) -> str:
+    """Prefer the first ``` fenced block; otherwise the first `{`/`[` through the last `}`/`]`."""
+    fence = _FENCE_RE.search(text)
+    if fence:
+        return fence.group(1).strip()
+    starts = [i for i in (text.find("{"), text.find("[")) if i >= 0]
+    end = max(text.rfind("}"), text.rfind("]"))
+    if starts and end > min(starts):
+        return text[min(starts) : end + 1]
+    return text.strip()
+
+
+def _curly_blanks_to_underscores(item: Dict[str, Any]) -> Dict[str, Any]:
+    """Accept `{{answer}}` markers (the manual composer's syntax) as well as `___` + `blanks`."""
+    prompt = item.get("prompt")
+    if item.get("type") != "fill_in_blank" or not isinstance(prompt, str) or item.get("blanks"):
+        return item
+    blanks = [m.strip() for m in _CURLY_BLANK_RE.findall(prompt)]
+    if not blanks:
+        return item
+    return {**item, "prompt": _CURLY_BLANK_RE.sub("___", prompt), "blanks": blanks}
+
+
+_ITEM_ADAPTER = TypeAdapter(QuizQuestionItem)
+
+
+def parse_pasted_questions(text: str) -> tuple[List[QuizQuestionItem], List[Dict[str, Any]]]:
+    """
+    Parses an external LLM reply into validated questions (source `llm`).
+    Returns (questions, issues); each issue is {index (1-based or None), field, message}.
+    Any issue means the whole reply is rejected, so nothing is half-saved.
+    """
+    if not text.strip():
+        return [], [{"index": None, "field": "", "message": "Reply is empty."}]
+    try:
+        raw = json.loads(extract_json_text(text))
+    except json.JSONDecodeError as exc:
+        return [], [{"index": None, "field": "", "message": f"Not valid JSON: {exc}"}]
+
+    items = raw if isinstance(raw, list) else raw.get("questions") if isinstance(raw, dict) else None
+    if not isinstance(items, list):
+        return [], [{"index": None, "field": "questions", "message": "No `questions` array found."}]
+    if not items:
+        return [], [{"index": None, "field": "questions", "message": "The `questions` array is empty."}]
+
+    questions: List[QuizQuestionItem] = []
+    issues: List[Dict[str, Any]] = []
+    for i, item in enumerate(items):
+        if not isinstance(item, dict):
+            issues.append({"index": i + 1, "field": "", "message": "Question must be a JSON object."})
+            continue
+        normalized = _normalize_raw_question(_curly_blanks_to_underscores(item), "llm", i)
+        try:
+            questions.append(_ITEM_ADAPTER.validate_python(normalized))
+        except ValidationError as exc:
+            for err in exc.errors():
+                loc = [str(x) for x in err.get("loc", ())]
+                if loc and loc[0] == str(normalized.get("type")):
+                    loc = loc[1:]
+                message = str(err.get("msg", "")).removeprefix("Value error, ")
+                field = ".".join(loc)
+                if not field and err.get("type") in ("union_tag_invalid", "union_tag_not_found"):
+                    field = "type"
+                if not field and "answer" in message.lower():
+                    field = "answer"
+                issues.append({"index": i + 1, "field": field, "message": message})
+    return questions, issues
+

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Loader2, Lock, Plus, Scissors, Sparkles, Trash2, X } from "lucide-react";
+import { Check, Loader2, Plus, Scissors, Sparkles, Trash2, X } from "lucide-react";
+import { AiQuestionPanel } from "./AiQuestionPanel";
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 
@@ -135,7 +136,7 @@ export function ManualQuestionComposer({
   });
 
   const [saving, setSaving] = useState(false);
-  const [generatingLlm, setGeneratingLlm] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
   const [llmAvailable, setLlmAvailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -201,43 +202,6 @@ export function ManualQuestionComposer({
       active = false;
     };
   }, []);
-
-  const activeTypeMeta = QUESTION_TYPES.find((item) => item.id === qType) || QUESTION_TYPES[0];
-
-  const handleGenerateByType = async () => {
-    if (!llmAvailable) return;
-    setGeneratingLlm(true);
-    setError(null);
-    setSuccessMsg(null);
-    try {
-      const res = await fetch("/api/quiz/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          note_id: note.id,
-          title: note.title,
-          content: note.content,
-          count: 2,
-          question_types: [qType],
-          difficulty: difficulty || undefined,
-          language: lang,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || (zh ? "AI 生成題目失敗" : "Failed to generate questions"));
-      const count = Array.isArray(data.questions) ? data.questions.length : 0;
-      setSuccessMsg(
-        zh
-          ? `已由 AI 生成 ${count} 題${activeTypeMeta.zh}並加入集中題庫！`
-          : `Generated ${count} ${activeTypeMeta.en} question(s) via LLM and saved to question bank!`,
-      );
-      onCreated();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setGeneratingLlm(false);
-    }
-  };
 
   useEffect(() => {
     if (embedded) return;
@@ -451,38 +415,29 @@ export function ManualQuestionComposer({
             {zh ? "題型" : "Question Type"}
           </label>
           {!isEditing && (
-            <div className="relative group">
-              <button
-                type="button"
-                disabled={!llmAvailable || generatingLlm}
-                onClick={() => void handleGenerateByType()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer transition-colors"
-              >
-                {generatingLlm ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : !llmAvailable ? (
-                  <Lock size={12} />
-                ) : (
-                  <Sparkles size={13} />
-                )}
-                <span>{zh ? "AI 出題" : `Generate ${activeTypeMeta.en}`}</span>
-              </button>
-              {!llmAvailable && (
-                <div
-                  role="tooltip"
-                  className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-1.5 z-50 w-max max-w-xs rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 shadow-xl text-left"
-                >
-                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-white">
-                    <Lock size={11} className="shrink-0 text-zinc-400" />
-                    <span>
-                      {zh ? "未偵測到任何 LLM API Key" : "No LLM API key detected"}
-                    </span>
-                  </div>
-                </div>
-              )}
-            </div>
+            <button
+              type="button"
+              aria-expanded={aiOpen}
+              onClick={() => setAiOpen((open) => !open)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors ${
+                aiOpen ? "bg-zinc-200 text-zinc-900" : "bg-zinc-950 hover:bg-zinc-800 text-white"
+              }`}
+            >
+              <Sparkles size={13} />
+              <span>{zh ? "AI 出題" : "AI Generate"}</span>
+            </button>
           )}
         </div>
+        {!isEditing && aiOpen && (
+          <AiQuestionPanel
+            note={note}
+            lang={lang}
+            llmAvailable={llmAvailable}
+            defaultType={qType}
+            difficulty={difficulty}
+            onCreated={onCreated}
+          />
+        )}
         <div className="flex flex-wrap gap-2">
           {QUESTION_TYPES.map((item) => (
             <button

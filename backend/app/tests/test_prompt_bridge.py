@@ -1,0 +1,149 @@
+"""Prompt Bridge: copyable question-generation prompt + parsing a pasted external LLM reply."""
+import json
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from backend.app.api.v1.dependencies import limiter
+from backend.app.db.base import Base
+from backend.app.db.dependency import get_db
+from backend.app.db.models import Note as DBNote, User as DBUser
+from backend.app.domain import question_bank as qb_domain
+from backend.app.domain.quiz_engine import build_bridge_prompt, extract_json_text, parse_pasted_questions
+from backend.app.main import app
+
+
+def _reply(questions, fenced=True):
+    body = json.dumps({"questions": questions}, ensure_ascii=False)
+    return f"好的，以下是題目：\n```json\n{body}\n```\n祝學習順利" if fenced else body
+
+
+GOOD = [
+    {"type": "mcq", "prompt": "Clustering is?", "options": ["supervised", "unsupervised"], "answer": "unsupervised", "difficulty": 2},
+    {"type": "fill_in_blank", "prompt": "K-means minimizes ___ distance.", "blanks": ["within-cluster"]},
+    {"type": "true_false", "prompt": "K must be chosen up front in k-means.", "answer": "true"},
+    {"type": "short_essay", "prompt": "Compare k-means and DBSCAN.", "reference_points": ["shape", "noise"]},
+]
+
+
+def test_build_bridge_prompt_shares_rules_and_asks_for_json():
+    prompt = build_bridge_prompt("Clustering", "Clustering groups points.", 4, ["mcq", "fill_in_blank"], ["Old question?"], "zh-Hant", 3)
+    assert "Generate 4 high-signal" in prompt
+    assert "Allowed question types: [mcq, fill_in_blank]" in prompt
+    assert "Traditional Chinese" in prompt
+    assert "Target difficulty: 3" in prompt
+    assert "Old question?" in prompt
+    assert '"blanks"' in prompt and '"options"' in prompt
+    assert '"short_essay"' not in prompt
+    assert "submit_quiz_questions" not in prompt
+    assert prompt.rstrip().endswith("Clustering groups points.")
+
+
+def test_extract_json_text_strips_fences_and_chatter():
+    assert extract_json_text('Sure!\n```json\n{"a": 1}\n```\nBye') == '{"a": 1}'
+    assert extract_json_text('Result: [{"a": 1}] done') == '[{"a": 1}]'
+
+
+def test_parse_multiple_questions_from_fenced_reply():
+    questions, issues = parse_pasted_questions(_reply(GOOD))
+    assert issues == []
+    assert [q.type for q in questions] == ["mcq", "fill_in_blank", "true_false", "short_essay"]
+    assert all(q.source == "llm" for q in questions)
+    assert questions[2].answer is True
+
+
+def test_parse_accepts_bare_list_and_curly_blank_syntax():
+    questions, issues = parse_pasted_questions(json.dumps([{"type": "fill_in_blank", "prompt": "A {{b}} c {{d}}"}]))
+    assert issues == []
+    assert questions[0].prompt == "A ___ c ___"
+    assert questions[0].blanks == ["b", "d"]
+
+
+def test_parse_reports_question_number_and_field():
+    bad = [
+        GOOD[0],
+        {"type": "mcq", "prompt": "x", "options": ["a", "b"], "answer": "c"},
+        {"type": "essay2", "prompt": "x"},
+        {"type": "fill_in_blank", "prompt": "no blanks here"},
+        "oops",
+    ]
+    questions, issues = parse_pasted_questions(_reply(bad, fenced=False))
+    pairs = {(i["index"], i["field"]) for i in issues}
+    assert (2, "answer") in pairs
+    assert (3, "type") in pairs
+    assert (4, "blanks") in pairs
+    assert (5, "") in pairs
+    assert not any(i["index"] == 1 for i in issues)
+
+
+def test_parse_rejects_non_json_and_empty():
+    for text in ["", "   ", "抱歉，我無法出題", '{"foo": 1}', '{"questions": []}']:
+        questions, issues = parse_pasted_questions(text)
+        assert questions == [] and issues and issues[0]["index"] is None
+
+
+def _client_with_note(tmp_path, monkeypatch):
+    limiter.store.clear()
+    monkeypatch.setattr(qb_domain, "DEFAULT_QUESTION_BANK_PATH", tmp_path / "questions.json")
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db():
+        db = Session()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    db = Session()
+    try:
+        db.add(DBUser(username="local", email="local@mentorion.app", hashed_password="local", is_active=True, created_at="2026-12-08T00:00:00Z"))
+        note = DBNote(
+            user_id=1, source_doc_id="doc.clustering", file_path="wiki/AI/clustering/index.md", question_ids=[],
+            title="Clustering", content="Clustering groups unlabeled points.", category="AI / ML", type="new",
+            pattern="C", created_at="2026-11-26T00:00:00Z", first_date="2026-11-26",
+        )
+        db.add(note)
+        db.commit()
+        note_id = note.id
+    finally:
+        db.close()
+    return TestClient(app), note_id
+
+
+def test_prompt_and_parse_endpoints(tmp_path, monkeypatch):
+    client, note_id = _client_with_note(tmp_path, monkeypatch)
+    try:
+        res = client.post("/api/quiz/prompt", json={"note_id": note_id, "title": "Clustering", "content": "Clustering groups points.", "count": 4, "question_types": ["mcq", "fill_in_blank"], "language": "en"})
+        assert res.status_code == 200
+        assert "strictly in English" in res.json()["prompt"]
+        assert client.post("/api/quiz/prompt", json={"title": "x", "content": "  "}).status_code == 400
+
+        # Preview: validates but does not save
+        res = client.post("/api/quiz/parse", json={"note_id": note_id, "text": _reply(GOOD)})
+        assert res.status_code == 200
+        assert len(res.json()["questions"]) == 4 and res.json()["added"] == 0
+        assert client.get(f"/api/notes/{note_id}/questions").json()["questions"] == []
+
+        # Invalid reply: 422 with per-question issues, nothing saved
+        res = client.post("/api/quiz/parse", json={"note_id": note_id, "text": _reply([GOOD[0], {"type": "mcq", "prompt": "x", "options": ["a", "b"], "answer": "c"}]), "save": True})
+        assert res.status_code == 422
+        assert res.json()["detail"]["issues"][0] == {"index": 2, "field": "answer", "message": "MCQ answer must match one of the provided options"}
+        assert client.get(f"/api/notes/{note_id}/questions").json()["questions"] == []
+
+        # Save: appends to the note's bank; a second save dedups
+        res = client.post("/api/quiz/parse", json={"note_id": note_id, "text": _reply(GOOD), "save": True})
+        assert res.status_code == 200
+        assert res.json()["added"] == 4 and res.json()["skipped"] == 0
+        assert len(client.get(f"/api/notes/{note_id}/questions").json()["questions"]) == 4
+        res = client.post("/api/quiz/parse", json={"note_id": note_id, "text": _reply(GOOD), "save": True})
+        assert res.json()["added"] == 0 and res.json()["skipped"] == 4
+
+        assert client.post("/api/quiz/parse", json={"text": _reply(GOOD), "save": True}).status_code == 400
+        assert client.post("/api/quiz/parse", json={"note_id": 999, "text": _reply(GOOD), "save": True}).status_code == 404
+    finally:
+        app.dependency_overrides.clear()

@@ -15,6 +15,10 @@ from ...schemas.quiz import (
     QuestionDifficulty,
     QuizGenerateRequest,
     QuizLoadRequest,
+    QuizParseRequest,
+    QuizParseResponse,
+    QuizPromptRequest,
+    QuizPromptResponse,
     QuizQuestionItem,
     QuizResponse,
 )
@@ -32,7 +36,9 @@ from ...domain.question_bank import (
     update_question_for_note,
 )
 from ...domain.quiz_engine import (
+    build_bridge_prompt,
     generate_questions_via_function_calling,
+    parse_pasted_questions,
     grade_essay_via_function_calling,
     load_inline_schema_questions,
     load_sidecar_questions,
@@ -1769,6 +1775,53 @@ def generate_quiz_questions(
         return QuizResponse(questions=added or all_for_note, sources_used=["llm"])
 
     return QuizResponse(questions=llm_qs, sources_used=["llm"])
+
+
+@router.post("/quiz/prompt", response_model=QuizPromptResponse)
+def build_quiz_prompt(
+    payload: QuizPromptRequest,
+    db: Session = Depends(get_db),
+):
+    """Prompt Bridge: builds a copyable question-generation prompt (same rules as /quiz/generate) for any external LLM."""
+    if not payload.content.strip():
+        raise HTTPException(status_code=400, detail="Note content cannot be empty.")
+    existing_prompts: list[str] = []
+    if payload.note_id is not None:
+        db_note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
+        if db_note:
+            existing_prompts = [q.prompt for q in get_questions_for_note(db, db_note)]
+    return QuizPromptResponse(
+        prompt=build_bridge_prompt(
+            title=payload.title,
+            content=payload.content,
+            count=payload.count,
+            question_types=payload.question_types,
+            existing_prompts=existing_prompts,
+            language=payload.language,
+            difficulty=payload.difficulty,
+        )
+    )
+
+
+@router.post("/quiz/parse", response_model=QuizParseResponse)
+def parse_quiz_reply(
+    payload: QuizParseRequest,
+    db: Session = Depends(get_db),
+):
+    """Prompt Bridge: validates a pasted LLM reply. Any invalid question rejects the whole reply (422 with
+    per-question `issues`). `save=true` appends the questions to the note's centralized question bank."""
+    questions, issues = parse_pasted_questions(payload.text)
+    if issues:
+        raise HTTPException(status_code=422, detail={"message": "Reply validation failed.", "issues": issues})
+    if not payload.save:
+        return QuizParseResponse(questions=questions)
+    if payload.note_id is None:
+        raise HTTPException(status_code=400, detail="note_id is required to save questions.")
+    note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found")
+    added, skipped = append_questions_for_note(db, note, questions)
+    return QuizParseResponse(questions=added, added=len(added), skipped=skipped)
 
 
 @router.post("/quiz/grade-essay", response_model=EssayGradeResponse)

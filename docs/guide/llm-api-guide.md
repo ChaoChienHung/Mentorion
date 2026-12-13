@@ -45,6 +45,7 @@ export GEMINI_MODEL="gemini-2.5-flash"
 
 > **無 API Key 時的降級行為**：
 > 若未設定 `GEMINI_API_KEY`，Mentorion 仍可完整執行筆記庫閱讀、SM-2 排程、集中題庫查詢與手動複習；在閱讀器左側 Hover 工具列點擊 **Copy Prompt（複製出題 Prompt）**，即可將結構化 Prompt 複製到任何外部 AI 工具使用。
+> 要把外部 AI 出的題目**存進題庫**，用題庫（或「新增題目」）的 **AI 出題**：「用 LLM API 產生」在沒有 Key 時鎖住；「產生 Prompt（貼到任何 LLM）」不需要 Key，回答貼回後由 `POST /api/quiz/parse` 驗證、預覽、確認後存入（見 [api.md](../api.md) 的 Prompt Bridge）。
 
 ---
 
@@ -55,6 +56,8 @@ Frontend (QuizPanel / App.tsx)
    │
    ├── POST /api/quiz/load           (載入既有題庫或透過 LLM 生成新題目)
    ├── POST /api/quiz/grade-essay    (將簡答／申論題作答送交 LLM 評分)
+   ├── POST /api/quiz/prompt         (Prompt Bridge：產生可貼到任何 LLM 的出題 Prompt，不呼叫 LLM)
+   ├── POST /api/quiz/parse          (Prompt Bridge：解析貼回的 JSON 回答，預覽或存入題庫)
    └── POST /api/tasks/from-note     (新增任務時檢查題庫並視需要出題)
           │
           ▼
