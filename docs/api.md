@@ -30,7 +30,7 @@ Response body（example）：
 ```
 
 Errors：
-- 429：`{"detail": "Too many requests"}`
+- 429：`{"detail": "Too many requests"}`，附 `Retry-After`（秒）。全域限制：每個 client IP 60 次／60 秒，適用所有 `/api` 路由。
 
 ### POST /notes/parse
 

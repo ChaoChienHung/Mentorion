@@ -1,5 +1,6 @@
 from ...domain.agent import NoteAgent
 from fastapi import Request, HTTPException, Depends
+from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordBearer
 from jose import jwt, JWTError
 from sqlalchemy.orm import Session
@@ -21,9 +22,15 @@ note_service = NoteService(agent)
 limiter = SlidingWindowRateLimiter(limit=60, window_sec=60)
 
 async def rate_limit(request: Request, call_next):
-    client_ip = request.client.host
+    # HTTP middleware runs outside FastAPI's exception handlers: raising HTTPException here
+    # surfaces as a 500, so return the 429 response directly.
+    client_ip = request.client.host if request.client else "unknown"
     if not limiter.is_allowed(client_ip):
-        raise HTTPException(status_code=429, detail="Too many requests")
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Too many requests"},
+            headers={"Retry-After": str(limiter.window)},
+        )
     return await call_next(request)
 
 # ------------------------------
