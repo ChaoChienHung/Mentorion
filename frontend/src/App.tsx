@@ -725,7 +725,7 @@ export default function App() {
       .sort((a, b) => Number(a.is_completed) - Number(b.is_completed) || a.id - b.id);
   }, [tasks, selectedDateStr]);
 
-  // Aggregate points completed vs scheduled for today (for deficit tracker)
+  // Aggregate points completed vs scheduled for today (New & Practice progress bar)
   const todayPoints = useMemo(() => {
     const todayStr = toLocalDateStr();
     const todayTasksList = tasks.filter(t => t.scheduled_date === todayStr);
@@ -969,9 +969,21 @@ export default function App() {
                 </div>
 
                 <div className="pt-2.5 space-y-1.5 border-t border-zinc-800/80 font-mono text-xs text-zinc-400">
-                  <div className="flex justify-between">
+                  <div className="flex justify-between items-center gap-2">
                     <span>{t.deficit}</span>
-                    <span className="text-zinc-200">{stats.deficitPoints} pts</span>
+                    {dailyMode && dailyMode.phase !== "off" ? (
+                      <span className={dailyMode.debt > 0 ? "text-white font-semibold" : "text-zinc-200"}>
+                        {dailyMode.debt}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setDailyModeOpen(true)}
+                        className="font-sans text-[11px] text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
+                      >
+                        {t.dailyModeOffHint}
+                      </button>
+                    )}
                   </div>
                   <div className="flex justify-between">
                     <span>{t.overdue}</span>
@@ -1089,10 +1101,22 @@ export default function App() {
                         <span className="text-xs text-zinc-500 font-medium block">
                           {t.metricDeficit}
                         </span>
-                        <p className="text-4xl font-semibold font-mono text-zinc-950">
-                          {stats?.deficitPoints || 0} pts
-                        </p>
-                        <span className="text-xs text-zinc-400 block">{t.metricDeficitSub}</span>
+                        {dailyMode && dailyMode.phase !== "off" ? (
+                          <>
+                            <p className="text-4xl font-semibold font-mono text-zinc-950">
+                              {dailyMode.debt}
+                            </p>
+                            <span className="text-xs text-zinc-400 block">{t.metricDeficitSub}</span>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setDailyModeOpen(true)}
+                            className="block pt-2 text-sm font-semibold text-zinc-950 underline underline-offset-4 cursor-pointer text-left"
+                          >
+                            {t.dailyModeOffHint}
+                          </button>
+                        )}
                       </div>
                     </div>
 

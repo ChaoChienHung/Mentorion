@@ -103,7 +103,7 @@
 
 ### 4.4 雙軌目標、完成系列統計與多領域（Genre）篩選
 
-- **雙軌每日目標**：左側目標卡片拆分為兩軌——「新學與練習」（`New 1.0 + Practice 0.5`，每日目標 `5.0` 與 `deficitPoints`）與「今日到期複習」（`todayDueRevisionsCompleted / todayDueRevisionsTotal`）。
+- **雙軌每日目標**：左側目標卡片拆分為兩軌——「新學與練習」（`New 1.0 + Practice 0.5`，每日目標 `5.0`）與「今日到期複習」（`todayDueRevisionsCompleted / todayDueRevisionsTotal`）。卡片下方的「累積欠債」來自每日學習模式（§4.5），只算 new task；`/api/stats` 的 `deficitPoints`（點數赤字）仍保留在 API，但 UI 不再顯示。
 - **已完成系列（`completedSeries`）**：結合 `DBReviewLog` 的畢業紀錄與目前 `interval_days >= 365` 狀態累計，即使後續重開新一輪排程亦保留過往完成系列數。
 - **領域後綴（Genre Suffix）多選篩選**：從 `note.category` 路徑最後一段抽取領域名稱（例如 `Artificial Intelligence / Computer Vision` → `Computer Vision`），透過 `GET /api/stats?genres=...` 支援在統計頁多選切換單一或多個領域，並可於統計頁按「領域分佈」展開完整各領域對照表。
 
@@ -116,4 +116,4 @@
 - **一天的界線**：後端本機時區，午夜切（與 `/api/stats` 相同）。
 - **欠債**：每天各算各的。從 `start_date` 到昨天（模式已結束則到 `end_date`），每天缺額 `max(0, daily_target − 當天完成數)` 加總就是欠債；某天多做不抵其他天，今天多做也不抵過去。要補某一天，就在「新增任務」把 new task 排到那一天（開始日期可選過去），或在任務卡片把未完成 task 的「本次排程」改到那一天，再完成它。今天還在進行，不算欠債。
 - **階段**：`off`（關閉，不計算）、`upcoming`（今天早於 `start_date`）、`active`、`ended`（今天晚於 `end_date`，只顯示剩下的欠債）。
-- **UI**：側欄「每日學習模式」卡片（今日進度、累積欠債、設定按鈕）；主畫面頂端提醒（今天還差幾個、欠債日期，點日期會帶著該日期開啟「新增任務」）；設定視窗（開關、開始／結束日期、每日數量）。與既有 `deficitPoints`（新學 1.0 + 練習 0.5 點數）是兩套獨立指標。
+- **UI**：側欄每日目標卡片的「累積欠債」與總覽的「累積欠債」指標卡都顯示本模式的欠債（模式關閉時改成「開啟每日學習模式 →」提示）；側欄「每日學習模式」卡片（今日進度、設定按鈕）；主畫面頂端提醒（今天還差幾個、欠債日期，點日期會帶著該日期開啟「新增任務」）；設定視窗（開關、開始／結束日期、每日數量）。舊的 `deficitPoints`（新學 1.0 + 練習 0.5 點數）不再顯示，API 欄位保留。

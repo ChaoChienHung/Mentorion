@@ -13,7 +13,6 @@ const COPY = {
     upcoming: (d: string) => `將於 ${d} 開始`,
     ended: (d: string) => `已於 ${d} 結束`,
     today: "今日 New Task",
-    debt: "累積欠債",
     remainingToday: (n: number) => `今天還差 ${n} 個 new task`,
     todayDone: "今天的 new task 已完成",
     debtSummary: (n: number) => `累積欠債 ${n} 個`,
@@ -37,7 +36,6 @@ const COPY = {
     upcoming: (d: string) => `Starts ${d}`,
     ended: (d: string) => `Ended ${d}`,
     today: "New tasks today",
-    debt: "Debt",
     remainingToday: (n: number) => `${n} new task${n === 1 ? "" : "s"} left today`,
     todayDone: "Today's new tasks are done",
     debtSummary: (n: number) => `${n} owed from past days`,
@@ -99,7 +97,7 @@ export function DailyModeSidebarCard({ status, lang, onOpenSettings }: SidebarCa
           onClick={onOpenSettings}
           className="w-full text-left text-xs text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
         >
-          {t.off} · {t.enable} →
+          {t.off}
         </button>
       )}
       {phase === "upcoming" && status && (
@@ -123,12 +121,6 @@ export function DailyModeSidebarCard({ status, lang, onOpenSettings }: SidebarCa
         </div>
       )}
 
-      {(phase === "active" || phase === "ended") && status && (
-        <div className="flex justify-between font-mono text-xs text-zinc-400">
-          <span>{t.debt}</span>
-          <span className={status.debt > 0 ? "text-white font-semibold" : "text-zinc-200"}>{status.debt}</span>
-        </div>
-      )}
     </div>
   );
 }
