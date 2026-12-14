@@ -49,6 +49,8 @@ class BaseQuizQuestion(BaseModel):
     id: Optional[str] = None
     owner_note_id: Optional[int] = None
     source_doc_id: Optional[str] = None
+    former_note_title: Optional[str] = None
+    former_source_doc_id: Optional[str] = None
     bloom_level: Optional[BloomLevel] = None
     difficulty: Optional[QuestionDifficulty] = None
     prompt: str = Field(..., min_length=1)
@@ -228,4 +230,13 @@ class QuizParseResponse(BaseModel):
     questions: List[QuizQuestionItem]
     added: int = 0
     skipped: int = 0
+
+
+class UnlinkedReassignRequest(BaseModel):
+    question_ids: List[str] = Field(..., min_length=1)
+    target_note_id: int
+
+
+class UnlinkedDeleteRequest(BaseModel):
+    question_ids: List[str] = Field(..., min_length=1)
 

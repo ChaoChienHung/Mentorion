@@ -3,7 +3,7 @@
 ## 快照（Snapshot）
 
 - Updated: 2026-12-14. Branch: `main`.
-- Stopping point: 將任務完成紀錄解耦為獨立不可變帳本表 `study_completions`（啟動與查詢時自動冪等回填既有的已完成 `tasks`）；`POST /api/tasks/clear-completed` 改為同步帳本後硬刪除已完成 `tasks` 列，刪除筆記或刪除任務亦保留歷史統計與每日學習模式計數，**唯有 `POST /api/tasks/{id}/uncomplete` 會撤銷完成紀錄並重播 SM-2**。前兩項每日學習模式與 AI 出題 Prompt Bridge（`c9ea37f7`）見 `REVIEW.md`。
+- Stopping point: (1) 完成任務紀錄解耦為獨立不可變帳本表 `study_completions`（`dad47a77`，已 push）；(2) 新增「未連結題目隔離區（Unlinked Questions Pool）」：`DELETE /api/notes/{id}`、`/api/library/notes/{note_id}` 與 `POST /api/notes/{note_id}/questions/{question_id}/unlink` 主動將題目轉入未連結區（保留 `former_note_title` / `former_source_doc_id` 與 `question_mastery`），並提供 `GET /api/questions/unlinked`、`POST /api/questions/unlinked/reassign`、`POST /api/questions/unlinked/delete` 及前端 `UnlinkedQuestionsModal.tsx`（含自我修復懸空孤兒題），已驗證並提交。前兩項每日學習模式與 AI 出題 Prompt Bridge（`c9ea37f7`）見 `REVIEW.md`。
 - Working tree: 用 `git status --short` 確認。
 
 ## 進行中工作（In-progress work）

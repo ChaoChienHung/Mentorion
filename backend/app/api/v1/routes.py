@@ -21,6 +21,8 @@ from ...schemas.quiz import (
     QuizPromptResponse,
     QuizQuestionItem,
     QuizResponse,
+    UnlinkedDeleteRequest,
+    UnlinkedReassignRequest,
 )
 from ...domain.schema_source import (
     DocumentSchemaMapping,
@@ -32,7 +34,12 @@ from ...domain.schema_source import (
 from ...domain.question_bank import (
     append_questions_for_note,
     delete_question_for_note,
+    delete_unlinked_questions,
     get_questions_for_note,
+    list_unlinked_questions,
+    reassign_unlinked_questions,
+    unlink_questions_for_note,
+    unlink_single_question_from_note,
     update_question_for_note,
 )
 from ...domain.quiz_engine import (
@@ -425,10 +432,15 @@ def delete_note_endpoint(id: int, db: Session = Depends(get_db), current_user: D
 
     _sync_study_completions_for_user(db, current_user.id)
     _detach_completions_for_note(db, db_note.id)
+    unlinked_questions = unlink_questions_for_note(db, db_note)
     db.query(DBTask).filter(DBTask.note_id == db_note.id).delete(synchronize_session=False)
     db.delete(db_note)
     db.commit()
-    return {"success": True, "message": "Note and associated tasks deleted."}
+    return {
+        "success": True,
+        "message": "Note and associated tasks deleted.",
+        "unlinked_questions": unlinked_questions,
+    }
 
 # ---------------------
 # Get Tasks with Filters
@@ -2150,16 +2162,17 @@ def update_library_note_path(
 
 @router.delete("/library/notes/{note_id}")
 def delete_library_note(note_id: int, db: Session = Depends(get_db)):
-    """Deletes a stale note (and all linked Revision/Practice tasks) from Mentorion SQLite while preserving study completions."""
+    """Deletes a stale note (and all linked Revision/Practice tasks) from Mentorion SQLite while preserving study completions and unlinking its questions."""
     note = db.query(DBNote).filter(DBNote.id == note_id).first()
     if not note:
         raise HTTPException(status_code=404, detail="Note not found")
     _sync_study_completions_for_user(db, note.user_id)
     _detach_completions_for_note(db, note.id)
+    unlinked_questions = unlink_questions_for_note(db, note)
     db.query(DBTask).filter(DBTask.note_id == note.id).delete(synchronize_session=False)
     db.delete(note)
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "unlinked_questions": unlinked_questions}
 
 
 @router.delete("/tasks/{task_id}")
@@ -2381,6 +2394,99 @@ def delete_note_question(
         "ok": True,
         "deleted_id": question_id,
         "total_for_note": len(note.question_ids or []),
+    }
+
+
+@router.post("/notes/{note_id}/questions/{question_id}/unlink")
+def unlink_note_question(
+    note_id: int,
+    question_id: str,
+    db: Session = Depends(get_db),
+):
+    """Detaches a question from `note_id` into the unlinked pool without deleting it or its mastery."""
+    note = db.query(DBNote).filter(DBNote.id == note_id).first()
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found")
+
+    if not unlink_single_question_from_note(db, note, question_id):
+        raise HTTPException(status_code=404, detail="Question not found for this note")
+
+    return {
+        "ok": True,
+        "unlinked_id": question_id,
+        "total_for_note": len(note.question_ids or []),
+    }
+
+
+@router.get("/questions/unlinked")
+def list_unlinked_questions_endpoint(
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Lists all unlinked questions (owner_note_id is None), self-healing dangling orphans."""
+    items = list_unlinked_questions(db)
+    qids = [q.id for q in items if q.id]
+    mastery_by_qid: dict[str, int] = {}
+    if qids:
+        rows = (
+            db.query(DBQuestionMastery.question_id, DBQuestionMastery.mastery_score)
+            .filter(
+                DBQuestionMastery.user_id == current_user.id,
+                DBQuestionMastery.question_id.in_(qids),
+            )
+            .all()
+        )
+        for qid, score in rows:
+            mastery_by_qid[qid] = int(score or 0)
+
+    serialized = []
+    for q in items:
+        d = q.model_dump()
+        if q.id and q.id in mastery_by_qid:
+            d["mastery_score"] = mastery_by_qid[q.id]
+        serialized.append(d)
+
+    return {
+        "count": len(serialized),
+        "questions": serialized,
+    }
+
+
+@router.post("/questions/unlinked/reassign")
+def reassign_unlinked_questions_endpoint(
+    payload: UnlinkedReassignRequest,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Assigns selected unlinked questions to an existing target note and migrates mastery/attempt note_id."""
+    target_note = (
+        db.query(DBNote)
+        .filter(DBNote.id == payload.target_note_id, DBNote.user_id == current_user.id)
+        .first()
+    )
+    if not target_note:
+        raise HTTPException(status_code=404, detail="Target note not found")
+
+    reassigned, skipped = reassign_unlinked_questions(db, target_note, payload.question_ids)
+    return {
+        "ok": True,
+        "reassigned_count": len(reassigned),
+        "skipped_count": skipped,
+        "target_note_id": target_note.id,
+        "total_for_note": len(target_note.question_ids or []),
+    }
+
+
+@router.post("/questions/unlinked/delete")
+def delete_unlinked_questions_endpoint(
+    payload: UnlinkedDeleteRequest,
+    db: Session = Depends(get_db),
+):
+    """Permanently deletes selected unlinked questions from questions.json and clears mastery state."""
+    deleted = delete_unlinked_questions(db, payload.question_ids)
+    return {
+        "ok": True,
+        "deleted_count": deleted,
     }
 
 

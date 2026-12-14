@@ -112,8 +112,9 @@ Request body（概念）：
 - `PATCH /api/tasks/{task_id}/date`：`TaskDateUpdate { scheduled_date }`（`backend/app/schemas/task.py`）把一筆**未完成**的 task 移到任何一天，過去或未來都可以（例如補每日學習模式的欠債）；非 `practice` 時同步 `note.next_review_date`，筆記還沒有任何完成紀錄的 `new` task 也同步 `note.first_date`。已完成的回 `409`（先取消完成），找不到回 `404`，日期格式錯回 `422`。建立 task 時的 `first_date`（`POST /api/notes`、`POST /api/tasks/from-note`）本來就接受過去日期。
 - `POST /api/tasks/{id}/uncomplete`：取消完成、撤銷 `study_completions` 對應完成紀錄（唯一會扣回統計與每日學習模式完成數的操作），並刪除衍生排程與對應 `ReviewLog`，依 `study_completions` 剩餘完成歷史重播回滾 `note` 排程計數器與 `next_review_date`。
 - `POST /api/tasks/clear-completed`：先確保已完成任務已同步寫入 `study_completions`，再直接硬刪除 `is_completed == 1` 的 `tasks` 列；統計數據與每日學習模式歷史紀錄完整保留。
-- `DELETE /api/notes/{id}`、`DELETE /api/library/notes/{note_id}` 與 `DELETE /api/tasks/{task_id}`：移除筆記或行事曆 `tasks` 列，同時將對應 `study_completions` 的 `task_id` / `note_id` 設為 `null` 以保留所有歷史完成統計。
-- `GET / PUT / DELETE /api/notes/{note_id}/questions`：管理單篇筆記在集中題庫 `questions.json` 的題目並與 `note.question_ids` 雙向同步；刪除題目時同步清理對應 `question_mastery`（保留作答統計）。
+- `DELETE /api/notes/{id}`、`DELETE /api/library/notes/{note_id}` 與 `DELETE /api/tasks/{task_id}`：移除筆記或行事曆 `tasks` 列，同時將對應 `study_completions` 的 `task_id` / `note_id` 設為 `null` 以保留所有歷史完成統計；刪除筆記時亦自動將其名下題目移入未連結題目區（`owner_note_id = null`，保留 `former_note_title` / `former_source_doc_id` 與熟練度），回傳含 `unlinked_questions` 數量。
+- `GET / PUT / DELETE /api/notes/{note_id}/questions`、`POST /api/notes/{note_id}/questions/{question_id}/unlink`：管理單篇筆記在集中題庫 `questions.json` 的題目並與 `note.question_ids` 雙向同步；刪除題目時同步清理對應 `question_mastery`（保留作答統計），`unlink` 則僅移入未連結區並保留熟練度。
+- `GET /api/questions/unlinked`、`POST /api/questions/unlinked/reassign`、`POST /api/questions/unlinked/delete`：列出未連結題目（含自動修復歷史懸空 `owner_note_id` 孤兒題與 `mastery_score`）、批次重新分配至目標筆記（同步遷移 `question_mastery` 與 `question_attempts` 的 `note_id`），或永久刪除過時未連結題目。
 - `POST /api/tasks/practice-log`：於閱讀頁或「綜合強化練習」完成測驗後，依使用者確認記錄一筆當日已完成 `practice` 任務（0.5 pt；`note_id` 可為 `null` 以寫入跨筆記綜合練習），不動既有 `revision` 排程。
 - `POST /api/quiz/pool`：依選定多篇 `note_ids` 回傳跨筆記題目池、各題所屬筆記目前有效 Revision Pattern 與 `question_mastery` 狀態。
 - `POST /api/questions/attempt` 與 `POST /api/questions/attempts/batch`：於提交測驗時批次寫入單題作答（含 `difficulty_stars` 與 `is_correct`），採用單軌純對錯啟發式更新 `question_mastery`（對 `+1`、錯 `-1`，範圍 `0–5`，不維護第二套單題排程）。

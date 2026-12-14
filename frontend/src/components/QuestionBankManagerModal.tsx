@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Check, Loader2, Pencil, Plus, Search, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowLeft, Check, Loader2, Pencil, Plus, Search, Sparkles, Trash2, Unlink, X } from "lucide-react";
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 import { ManualQuestionComposer } from "./ManualQuestionComposer";
@@ -40,6 +40,7 @@ export function QuestionBankManagerModal({
   const [typeFilter, setTypeFilter] = useState<string>("all");
   const [deletingQuestion, setDeletingQuestion] = useState<QuizQuestion | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [unlinkingId, setUnlinkingId] = useState<string | null>(null);
   const [llmAvailable, setLlmAvailable] = useState(false);
 
   useEffect(() => {
@@ -135,6 +136,28 @@ export function QuestionBankManagerModal({
       setDeletingQuestion(null);
     } finally {
       setDeleteBusy(false);
+    }
+  };
+
+  const handleUnlinkQuestion = async (q: QuizQuestion) => {
+    if (!q.id || unlinkingId) return;
+    setUnlinkingId(q.id);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(
+        `/api/notes/${note.id}/questions/${encodeURIComponent(q.id)}/unlink`,
+        { method: "POST" },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || `Failed to unlink question (${res.status})`);
+      }
+      setQuestions((prev) => prev.filter((item) => item.id !== q.id));
+      onChanged();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setUnlinkingId(null);
     }
   };
 
@@ -363,6 +386,16 @@ export function QuestionBankManagerModal({
                             >
                               <Pencil size={11} />
                               <span>{zh ? "編輯" : "Edit"}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!q.id || unlinkingId === q.id}
+                              onClick={() => void handleUnlinkQuestion(q)}
+                              title={zh ? "解除連結並移至未連結題目區" : "Move to Unlinked Questions"}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:border-zinc-900 text-zinc-700 text-[11px] font-medium disabled:opacity-40 cursor-pointer transition-colors"
+                            >
+                              <Unlink size={11} />
+                              <span>{zh ? "解除連結" : "Unlink"}</span>
                             </button>
                             <button
                               type="button"

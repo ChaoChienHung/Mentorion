@@ -10,7 +10,11 @@ from pydantic import TypeAdapter
 from sqlalchemy.orm import Session
 
 from ..core.config import settings
-from ..db.models import Note as DBNote
+from ..db.models import (
+    Note as DBNote,
+    QuestionAttempt as DBQuestionAttempt,
+    QuestionMastery as DBQuestionMastery,
+)
 from ..schemas.quiz import QuizQuestionItem
 
 DEFAULT_QUESTION_BANK_PATH = Path(settings.DATABASE) / "questions.json"
@@ -262,6 +266,189 @@ def delete_question_for_note(
     db.add(note)
     db.commit()
     return True
+
+
+def _unlink_item(
+    q: QuizQuestionItem,
+    former_title: Optional[str] = None,
+    former_source_doc_id: Optional[str] = None,
+) -> QuizQuestionItem:
+    return q.model_copy(
+        update={
+            "owner_note_id": None,
+            "source_doc_id": None,
+            "former_note_title": former_title or q.former_note_title,
+            "former_source_doc_id": former_source_doc_id or q.former_source_doc_id or q.source_doc_id,
+        }
+    )
+
+
+def unlink_questions_for_note(
+    db: Session,
+    note: DBNote,
+    bank_path: Optional[Path] = None,
+) -> int:
+    """Move all questions owned by `note` into the unlinked pool with provenance preserved."""
+    all_questions = load_question_bank(bank_path)
+    stored_ids = set(note.question_ids or [])
+    unlinked_count = 0
+    next_questions: List[QuizQuestionItem] = []
+
+    for q in all_questions:
+        if _is_owned_by_note(q, note) or (q.id and q.id in stored_ids):
+            next_questions.append(_unlink_item(q, note.title, note.source_doc_id))
+            unlinked_count += 1
+        else:
+            next_questions.append(q)
+
+    if unlinked_count > 0:
+        save_question_bank(next_questions, bank_path)
+    note.question_ids = []
+    db.add(note)
+    db.query(DBQuestionMastery).filter(DBQuestionMastery.note_id == note.id).update(
+        {DBQuestionMastery.note_id: None}, synchronize_session=False
+    )
+    db.query(DBQuestionAttempt).filter(DBQuestionAttempt.note_id == note.id).update(
+        {DBQuestionAttempt.note_id: None}, synchronize_session=False
+    )
+    return unlinked_count
+
+
+def unlink_single_question_from_note(
+    db: Session,
+    note: DBNote,
+    question_id: str,
+    bank_path: Optional[Path] = None,
+) -> bool:
+    """Move one question owned by `note` into the unlinked pool and detach note mastery binding."""
+    all_questions = load_question_bank(bank_path)
+    unlinked = False
+    next_questions: List[QuizQuestionItem] = []
+
+    for q in all_questions:
+        if not unlinked and q.id == question_id and _is_owned_by_note(q, note):
+            next_questions.append(_unlink_item(q, note.title, note.source_doc_id))
+            unlinked = True
+        else:
+            next_questions.append(q)
+
+    if not unlinked:
+        return False
+
+    save_question_bank(next_questions, bank_path)
+    note.question_ids = [qid for qid in (note.question_ids or []) if qid != question_id]
+    db.add(note)
+    db.query(DBQuestionMastery).filter(
+        DBQuestionMastery.note_id == note.id,
+        DBQuestionMastery.question_id == question_id,
+    ).update({DBQuestionMastery.note_id: None}, synchronize_session=False)
+    db.commit()
+    return True
+
+
+def list_unlinked_questions(
+    db: Session,
+    bank_path: Optional[Path] = None,
+) -> List[QuizQuestionItem]:
+    """Return all unlinked questions, self-healing any dangling owner_note_id references."""
+    all_questions = load_question_bank(bank_path)
+    live_note_ids = {row[0] for row in db.query(DBNote.id).all()}
+
+    changed = False
+    healed_all: List[QuizQuestionItem] = []
+    unlinked_items: List[QuizQuestionItem] = []
+
+    for q in all_questions:
+        if q.owner_note_id is not None and q.owner_note_id not in live_note_ids:
+            q = _unlink_item(q)
+            changed = True
+        healed_all.append(q)
+        if q.owner_note_id is None:
+            unlinked_items.append(q)
+
+    if changed:
+        save_question_bank(healed_all, bank_path)
+    return unlinked_items
+
+
+def reassign_unlinked_questions(
+    db: Session,
+    target_note: DBNote,
+    question_ids: Sequence[str],
+    bank_path: Optional[Path] = None,
+) -> Tuple[List[QuizQuestionItem], int]:
+    """Bind unlinked (or dangling-orphan) questions to `target_note` and migrate mastery/attempt note_id."""
+    all_questions = load_question_bank(bank_path)
+    live_note_ids = {row[0] for row in db.query(DBNote.id).all()}
+    target_set = {qid for qid in question_ids if qid}
+    current_ids = list(target_note.question_ids or [])
+
+    reassigned: List[QuizQuestionItem] = []
+    next_questions: List[QuizQuestionItem] = []
+
+    for q in all_questions:
+        is_unlinked = q.owner_note_id is None or q.owner_note_id not in live_note_ids
+        if q.id and q.id in target_set and is_unlinked:
+            rebound = q.model_copy(
+                update={
+                    "owner_note_id": target_note.id,
+                    "source_doc_id": target_note.source_doc_id,
+                    "former_note_title": None,
+                    "former_source_doc_id": None,
+                }
+            )
+            next_questions.append(rebound)
+            reassigned.append(rebound)
+            if q.id not in current_ids:
+                current_ids.append(q.id)
+        else:
+            next_questions.append(q)
+
+    skipped = len(target_set) - len(reassigned)
+    if reassigned:
+        reassigned_ids = [q.id for q in reassigned if q.id]
+        save_question_bank(next_questions, bank_path)
+        target_note.question_ids = current_ids
+        db.add(target_note)
+        db.query(DBQuestionMastery).filter(
+            DBQuestionMastery.question_id.in_(reassigned_ids)
+        ).update({DBQuestionMastery.note_id: target_note.id}, synchronize_session=False)
+        db.query(DBQuestionAttempt).filter(
+            DBQuestionAttempt.question_id.in_(reassigned_ids)
+        ).update({DBQuestionAttempt.note_id: target_note.id}, synchronize_session=False)
+        db.commit()
+
+    return reassigned, max(0, skipped)
+
+
+def delete_unlinked_questions(
+    db: Session,
+    question_ids: Sequence[str],
+    bank_path: Optional[Path] = None,
+) -> int:
+    """Permanently delete unlinked (or dangling-orphan) questions and clear their mastery state."""
+    all_questions = load_question_bank(bank_path)
+    live_note_ids = {row[0] for row in db.query(DBNote.id).all()}
+    target_set = {qid for qid in question_ids if qid}
+
+    deleted_ids: List[str] = []
+    next_questions: List[QuizQuestionItem] = []
+
+    for q in all_questions:
+        is_unlinked = q.owner_note_id is None or q.owner_note_id not in live_note_ids
+        if q.id and q.id in target_set and is_unlinked:
+            deleted_ids.append(q.id)
+            continue
+        next_questions.append(q)
+
+    if deleted_ids:
+        save_question_bank(next_questions, bank_path)
+        db.query(DBQuestionMastery).filter(
+            DBQuestionMastery.question_id.in_(deleted_ids)
+        ).delete(synchronize_session=False)
+        db.commit()
+
+    return len(deleted_ids)
 
 
 def verify_bidirectional_consistency(

@@ -97,6 +97,9 @@ export interface QuizQuestion {
   owner_note_category?: string;
   owner_note_pattern?: "A" | "B" | "C";
   owner_has_revision?: boolean;
+  former_note_title?: string | null;
+  former_source_doc_id?: string | null;
+  mastery_score?: number;
 }
 
 export interface QuestionMasteryItem {

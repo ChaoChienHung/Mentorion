@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   BookOpen,
@@ -13,10 +13,12 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
+  Unlink,
 } from "lucide-react";
 import type { Note, Task } from "../types";
 import { QuizPanel } from "./QuizPanel";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
+import { UnlinkedQuestionsModal } from "./UnlinkedQuestionsModal";
 import { ConfirmDialog } from "./FeedbackOverlay";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
 import { toLocalDateStr } from "../utils/date";
@@ -50,6 +52,23 @@ export function EditorialReaderView({
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [quizOpen, setQuizOpen] = useState(false);
   const [questionManagerOpen, setQuestionManagerOpen] = useState(false);
+  const [unlinkedModalOpen, setUnlinkedModalOpen] = useState(false);
+  const [unlinkedCount, setUnlinkedCount] = useState(0);
+
+  const refreshUnlinkedCount = useCallback(async () => {
+    try {
+      const res = await fetch("/api/questions/unlinked");
+      if (!res.ok) return;
+      const data = await res.json();
+      setUnlinkedCount(Number(data.count || 0));
+    } catch {
+      // Ignore network hiccup on badge refresh
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshUnlinkedCount();
+  }, [refreshUnlinkedCount, notes.length]);
 
   useEffect(() => {
     if (!quizOpen) return;
@@ -191,6 +210,7 @@ export function EditorialReaderView({
         setPendingDeleteNote(null);
         setSelectedId(null);
         setDrawerOpen(false);
+        void refreshUnlinkedCount();
         onNoteCreated();
       }
     } finally {
@@ -312,14 +332,33 @@ export function EditorialReaderView({
                 : `${notes.length} notes indexed. Select any note for full-width distraction-free reading.`}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setCreatingNote(true)}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-sm font-medium cursor-pointer"
-          >
-            <Plus size={16} />
-            <span>{lang === "zh-Hant" ? "新增筆記" : "New Note"}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setUnlinkedModalOpen(true)}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium cursor-pointer transition-colors ${
+                unlinkedCount > 0
+                  ? "border-zinc-900 bg-white text-zinc-950 hover:bg-zinc-50"
+                  : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-900 hover:text-zinc-950"
+              }`}
+            >
+              <Unlink size={15} />
+              <span>{lang === "zh-Hant" ? "未連結題目" : "Unlinked Qs"}</span>
+              {unlinkedCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-zinc-950 text-white text-[11px] font-mono leading-none">
+                  {unlinkedCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreatingNote(true)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-sm font-medium cursor-pointer"
+            >
+              <Plus size={16} />
+              <span>{lang === "zh-Hant" ? "新增筆記" : "New Note"}</span>
+            </button>
+          </div>
         </div>
 
         {/* Search filter + Simple Sort Toggle */}
@@ -409,6 +448,18 @@ export function EditorialReaderView({
               );
             })}
           </div>
+        )}
+
+        {unlinkedModalOpen && (
+          <UnlinkedQuestionsModal
+            notes={notes}
+            lang={lang}
+            onChanged={() => {
+              void refreshUnlinkedCount();
+              onNoteCreated();
+            }}
+            onClose={() => setUnlinkedModalOpen(false)}
+          />
         )}
       </div>
     );
@@ -820,9 +871,22 @@ export function EditorialReaderView({
           note={activeNote}
           lang={lang}
           onChanged={() => {
+            void refreshUnlinkedCount();
             onNoteCreated();
           }}
           onClose={() => setQuestionManagerOpen(false)}
+        />
+      )}
+
+      {unlinkedModalOpen && (
+        <UnlinkedQuestionsModal
+          notes={notes}
+          lang={lang}
+          onChanged={() => {
+            void refreshUnlinkedCount();
+            onNoteCreated();
+          }}
+          onClose={() => setUnlinkedModalOpen(false)}
         />
       )}
 
@@ -832,8 +896,8 @@ export function EditorialReaderView({
         message={
           pendingDeleteNote
             ? lang === "zh-Hant"
-              ? `確定要從筆記庫移除「${pendingDeleteNote.title}」及其相關複習排程嗎？（外部原始檔案不會被刪除）`
-              : `Remove "${pendingDeleteNote.title}" and its scheduled tasks from Library? (External Markdown files are never deleted.)`
+              ? `確定要從筆記庫移除「${pendingDeleteNote.title}」及其待辦排程嗎？既有題目會自動保留並轉入「未連結題目」供日後重新分配（外部原始檔案不會被刪除）。`
+              : `Remove "${pendingDeleteNote.title}" and its pending tasks from Library? Its existing questions will safely move to "Unlinked Qs" for later reassignment (external Markdown files are never deleted).`
             : ""
         }
         confirmLabel={lang === "zh-Hant" ? "確認移除" : "Remove"}
