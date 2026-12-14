@@ -17,28 +17,20 @@
 
 ## Agent-friendly
 
-- [ ] **P1** Graph-Aware 跨概念進階出題（低耦合可選介面）
-  - **Context:** 以**可選 Context 欄位**（不寫死綁定 Nexus）擴充出題契約。
-  - **Scope:** `QuizGenerateRequest` 支援選填 `related_concepts: List[{label, relation, summary}]`；`backend/app/schemas/quiz.py`、`quiz_engine.py`、[docs/api.md](docs/api.md)。
-  - **Acceptance:** 當外部知識庫（如 Nexus 或 Obsidian wikilinks）有提供關聯概念時，自動生成跨概念比較／差異辨析題；未提供時無痛降級。
 - [ ] **P1** Image to Note（拍照轉筆記）
   - **Context:** 支援拍照 / 圖片上傳後轉成筆記（輸出沿用既有 `Note` schema）。
   - **Scope:** 規劃 `POST /notes/from-image`（串接多模態 LLM API）；前端提供上傳預覽、轉換結果確認、失敗重試。
   - **Acceptance:** 上傳圖片可得到符合 `Note` schema 的筆記，失敗可重試；測試 Mock 多模態 LLM。
-- [ ] **P2** 統一後端 Error Handling
-  - **Scope:** 統一 `ErrorResponse` 格式與常見錯誤碼。
-  - **Acceptance:** 各端點錯誤回傳一致格式，並同步更新 [docs/api.md](docs/api.md)。
-- [ ] **P2** Frontend `npm audit` 漏洞檢視與依賴清理
-  - **Acceptance:** `npm audit` 結果已檢視並處理；`npm run lint && npm run build` 通過。
-- [ ] **P2** Review Journal 清理策略
-  - **Scope:** 提供 archive / hide completed（見 [docs/design/review-journal-design.md](docs/design/review-journal-design.md)「Archive / Clear」）。
-  - **Acceptance:** 月曆視圖可隱藏已完成項目，不做真刪除。
+- [ ] **P2** Frontend `firebase` 13 升級（`npm audit` 剩下的 4 個 high）
+  - **Context:** 2026-12-14 已跑 `npm audit fix`（23 → 4）；剩下的都在 firebase 12 的相依（`@firebase/firestore`、`@grpc/grpc-js`），要 major 升級。
+  - **Acceptance:** 升到 firebase 13 後 Google 登入仍可用；`npm audit` 無 high；`npm run lint && npm run build` 通過。
 - [ ] **P3** 進階複習統計可視化
   - **Scope:** 遺忘曲線、SM-2 間隔分布、弱項分類熱圖。
   - **Acceptance:** 統計資料由後端聚合，前端只負責呈現。
-- [ ] **P3** 匯出相容格式
-  - **Scope:** Anki `.apkg` / CSV / Markdown 考卷。
-  - **Acceptance:** 題庫可匯出為上述格式並能被對應工具讀取。
+- [ ] **P3** 匯出 Anki `.apkg`
+  - **Context:** CSV 與 Markdown 考卷已完成（見 `REVIEW.md` 2026-12-14）；`.apkg` 需要新依賴（如 genanki），開工前確認。
+  - **Scope:** Anki `.apkg`。
+  - **Acceptance:** 題庫可匯出為 `.apkg` 並能被 Anki 讀取。
 
 ## Author-driven
 
@@ -62,3 +54,4 @@
   - Store the revision record for further spaced repetition revision
   - Add difficulty as the revision level increase
   - Add questions reviewer and answer checker
+- 外出時用手機連本機（Tailscale，之後研究）：熱點同網段的 `dev:lan` 只在電腦旁邊可用。Tailscale 以 WireGuard 建私人點對點網路（tailnet），每台裝置得到固定 `100.x.y.z` IP 與 MagicDNS 名稱，協調伺服器只交換金鑰、資料不經過它，打不通時才經 DERP 中繼（仍加密）。手機與電腦登入同一帳號後，手機用 5G 也能連回家裡的電腦，且外人連不到（不同於 ngrok 公開網址；本 App 沒有登入牆，不應公開到網路）。待確認：Vite `server.allowedHosts` 要加 MagicDNS 名稱；`tailscale serve` 可提供 `https://<機器>.<tailnet>.ts.net` 憑證，讓加入主畫面的 PWA 能用離線快取與推播。

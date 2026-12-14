@@ -6,6 +6,7 @@ from pydantic import BaseModel, BeforeValidator, Field, model_validator
 QuestionSource = Literal["sidecar", "inline_schema", "llm", "bank", "manual"]
 QuestionType = Literal[
     "mcq",
+    "multi_select",
     "short_answer",
     "true_false",
     "open",
@@ -75,6 +76,49 @@ class MCQQuestion(BaseQuizQuestion):
         return self
 
 
+def _resolve_option(value: str, options: List[str]) -> Optional[str]:
+    if value in options:
+        return value
+    if value.isdigit():
+        idx = int(value)
+        if 0 <= idx < len(options):
+            return options[idx]
+    return None
+
+
+class MultiSelectQuestion(BaseQuizQuestion):
+    """Multiple-answer choice question: one or more options are correct (e.g. pick every synonym)."""
+
+    type: Literal["multi_select"] = "multi_select"
+    options: List[str] = Field(..., min_length=2)
+    answers: List[str] = Field(..., min_length=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_single_answer_field(cls, data: Any) -> Any:
+        # LLM replies sometimes use `answer` (a list or one string) instead of `answers`.
+        if isinstance(data, dict) and "answers" not in data and "answer" in data:
+            data = dict(data)
+            raw = data.pop("answer")
+            data["answers"] = raw if isinstance(raw, list) else [raw]
+        return data
+
+    @model_validator(mode="after")
+    def validate_answers_in_options(self) -> "MultiSelectQuestion":
+        if len(set(self.options)) != len(self.options):
+            raise ValueError("multi_select options must be unique")
+        resolved: List[str] = []
+        for raw in self.answers:
+            match = _resolve_option(str(raw), self.options)
+            if match is None:
+                raise ValueError("multi_select answers must each match one of the provided options")
+            if match not in resolved:
+                resolved.append(match)
+        # Keep answers in option order so equality checks and display are stable.
+        self.answers = [o for o in self.options if o in resolved]
+        return self
+
+
 class ShortAnswerQuestion(BaseQuizQuestion):
     type: Literal["short_answer"] = "short_answer"
     answer: str = Field(..., min_length=1)
@@ -111,6 +155,7 @@ class FillInBlankQuestion(BaseQuizQuestion):
 QuizQuestionItem = Annotated[
     Union[
         MCQQuestion,
+        MultiSelectQuestion,
         ShortAnswerQuestion,
         TrueFalseQuestion,
         OpenQuestion,
@@ -199,6 +244,7 @@ class QuizPromptRequest(BaseModel):
     content: str
     count: int = Field(default=5, ge=1, le=20)
     question_types: List[QuestionType] = Field(default_factory=lambda: ["mcq"], min_length=1)
+    related_concepts: List[RelatedConceptContext] = Field(default_factory=list)
     # Language the questions are written in.
     language: Optional[str] = None
     # Language of the prompt's own instructions (defaults to `language`, else English). JSON shape is the same.

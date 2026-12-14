@@ -3,6 +3,7 @@ import { Check, CheckCircle2, Loader2, Lock, Send, SlidersHorizontal, Sparkles, 
 import type { Note, QuestionMasteryItem, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 import { toLocalDateStr } from "../utils/date";
+import { isMultiSelectCorrect } from "../utils/quizSelection";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 
@@ -39,6 +40,7 @@ export interface QuizSessionSummary {
 
 const QUIZ_TYPE_LABELS: Record<string, { zh: string; en: string }> = {
   mcq: { zh: "選擇題", en: "MCQ" },
+  multi_select: { zh: "多選題", en: "Multi-select" },
   true_false: { zh: "是非題", en: "True / False" },
   fill_in_blank: { zh: "填空題", en: "Fill in Blank" },
   short_answer: { zh: "簡答題", en: "Short Answer" },
@@ -128,6 +130,7 @@ export function QuizPanel({
   const [revealed, setRevealed] = useState<Record<number, boolean>>({});
   const [essayDrafts, setEssayDrafts] = useState<Record<number, string>>({});
   const [fibDrafts, setFibDrafts] = useState<Record<number, string[]>>({});
+  const [multiDrafts, setMultiDrafts] = useState<Record<number, string[]>>({});
   const [composerOpen, setComposerOpen] = useState(false);
   const [essayGrades, setEssayGrades] = useState<Record<number, EssayGrade>>({});
   const [gradingIdx, setGradingIdx] = useState<number | null>(null);
@@ -179,6 +182,7 @@ export function QuizPanel({
 
   const resetSessionInteractions = () => {
     setSelectedAnswers({});
+    setMultiDrafts({});
     setRevealed({});
     setEssayDrafts({});
     setFibDrafts({});
@@ -761,6 +765,79 @@ export function QuizPanel({
                   </div>
                 )}
 
+                {q.type === "multi_select" && q.options && (
+                  <div className="space-y-2">
+                    <p className="text-[11px] font-mono text-zinc-400">
+                      {zh ? "可複選：選出所有正確答案" : "Select all that apply"}
+                    </p>
+                    {q.options.map((opt) => {
+                      const picked = (multiDrafts[idx] || []).includes(opt);
+                      const isCorrect = (q.answers || []).includes(opt);
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          role="checkbox"
+                          aria-checked={picked}
+                          disabled={isRevealed}
+                          onClick={() => {
+                            if (isRevealed) return;
+                            setMultiDrafts((prev) => {
+                              const cur = prev[idx] || [];
+                              return {
+                                ...prev,
+                                [idx]: cur.includes(opt) ? cur.filter((o) => o !== opt) : [...cur, opt],
+                              };
+                            });
+                          }}
+                          className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-left text-[14px] transition-colors ${
+                            isRevealed ? "cursor-default" : "cursor-pointer"
+                          } ${
+                            isRevealed && isCorrect
+                              ? "bg-zinc-950 border-zinc-950 text-white font-medium"
+                              : isRevealed && picked && !isCorrect
+                                ? "bg-zinc-200 border-zinc-400 text-zinc-700 line-through"
+                                : isRevealed
+                                  ? "bg-white border-zinc-200 text-zinc-500"
+                                  : picked
+                                    ? "bg-zinc-100 border-zinc-900 text-zinc-950"
+                                    : "bg-white border-zinc-200 hover:border-zinc-400 text-zinc-800"
+                          }`}
+                        >
+                          <span className="flex items-center gap-3">
+                            <span
+                              className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                picked ? "border-current" : "border-zinc-300"
+                              }`}
+                            >
+                              {picked && <Check size={12} />}
+                            </span>
+                            {opt}
+                          </span>
+                          {isRevealed && isCorrect && !picked && (
+                            <span className="text-[11px] font-mono">{zh ? "漏選" : "missed"}</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                    {!isRevealed && (
+                      <button
+                        type="button"
+                        disabled={(multiDrafts[idx] || []).length === 0}
+                        onClick={() => {
+                          const picked = multiDrafts[idx] || [];
+                          setSelectedAnswers((prev) => ({ ...prev, [idx]: picked.join(" / ") }));
+                          setRevealed((prev) => ({ ...prev, [idx]: true }));
+                          void recordAttempt(idx, q, { is_correct: isMultiSelectCorrect(picked, q.answers) });
+                        }}
+                        className="px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+                      >
+                        {zh ? "檢查答案" : "Check"}
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {q.type === "fill_in_blank" && q.blanks && q.blanks.length > 0 && (
                   <div className="space-y-3">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1085,6 +1162,7 @@ export function QuizPanel({
                     })()}
 
                     {((q.type === "mcq" && chosen && chosen !== String(q.answer)) ||
+                      (q.type === "multi_select" && chosen && !isMultiSelectCorrect(multiDrafts[idx] || [], q.answers)) ||
                       (q.type === "true_false" && chosen && chosen !== String(q.answer)) ||
                       (grade && grade.score <= 2)) && (
                       <div className="pt-1">

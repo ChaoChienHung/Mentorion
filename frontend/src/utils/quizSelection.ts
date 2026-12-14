@@ -108,7 +108,7 @@ export interface SelectQuestionsParams {
 }
 
 export function shuffleQuestionOptions(q: QuizQuestion): QuizQuestion {
-  if (q.type === "mcq" && Array.isArray(q.options) && q.options.length > 1) {
+  if ((q.type === "mcq" || q.type === "multi_select") && Array.isArray(q.options) && q.options.length > 1) {
     return { ...q, options: fisherYatesShuffle(q.options) };
   }
   return q;
@@ -152,4 +152,13 @@ export function selectQuestionsForSession({
   }
   const finalOrder = orderMode === "shuffle" ? fisherYatesShuffle(picked) : picked;
   return finalOrder.map(shuffleQuestionOptions);
+}
+
+/** A multi_select answer is correct only when the picked set equals the correct set exactly. */
+export function isMultiSelectCorrect(picked: readonly string[], answers: readonly string[] | undefined): boolean {
+  const expected = new Set(answers ?? []);
+  const got = new Set(picked);
+  if (expected.size === 0 || got.size !== expected.size) return false;
+  for (const a of expected) if (!got.has(a)) return false;
+  return true;
 }

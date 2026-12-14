@@ -19,6 +19,8 @@ npm ci
 npm run dev
 ```
 
+手機測試（同一網路，如手機熱點）：改跑 `npm run dev:lan`，用 Vite 印出的 `Network:` 網址開啟；後端仍只聽本機，見 [README](../../README.md)。
+
 ## 2. 任務管理
 
 - 新工作寫入 `TODO.md`；完成且待作者驗收時移到 `REVIEW.md`，驗收後移除，並把值得保留的結論寫入 `docs/`（例如 [design/design-journal.md](../design/design-journal.md)），避免 TODO 長期堆積噪音。

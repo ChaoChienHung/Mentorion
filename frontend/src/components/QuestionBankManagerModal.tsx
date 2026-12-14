@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Check, Loader2, Pencil, Plus, Search, Sparkles, Trash2, Unlink, X } from "lucide-react";
+import { ArrowLeft, Check, Download, Loader2, Pencil, Plus, Search, Sparkles, Trash2, Unlink, X } from "lucide-react";
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 import { ManualQuestionComposer } from "./ManualQuestionComposer";
@@ -16,6 +16,7 @@ interface QuestionBankManagerModalProps {
 const TYPE_LABELS: Record<string, { zh: string; en: string }> = {
   all: { zh: "全部", en: "All" },
   mcq: { zh: "選擇題", en: "MCQ" },
+  multi_select: { zh: "多選題", en: "Multi-select" },
   fill_in_blank: { zh: "填空題", en: "Fill in Blank" },
   true_false: { zh: "是非題", en: "True / False" },
   short_answer: { zh: "簡答題", en: "Short Answer" },
@@ -208,6 +209,29 @@ export function QuestionBankManagerModal({
           <div className="flex items-center gap-2">
             {view === "list" ? (
               <>
+                {questions.length > 0 && (
+                  <div className="inline-flex items-center rounded-xl border border-zinc-200 bg-white overflow-hidden text-xs font-medium">
+                    <span className="pl-3 pr-1.5 text-zinc-400" aria-hidden>
+                      <Download size={13} />
+                    </span>
+                    <a
+                      href={`/api/notes/${note.id}/questions/export?format=csv`}
+                      download
+                      className="px-2 py-2 text-zinc-800 hover:bg-zinc-100"
+                      title={zh ? "匯出 CSV（可匯入試算表或 Anki）" : "Export CSV (spreadsheet / Anki import)"}
+                    >
+                      CSV
+                    </a>
+                    <a
+                      href={`/api/notes/${note.id}/questions/export?format=md`}
+                      download
+                      className="px-2 py-2 pr-3 text-zinc-800 hover:bg-zinc-100 border-l border-zinc-200"
+                      title={zh ? "匯出 Markdown 考卷（附解答）" : "Export Markdown exam (with answers)"}
+                    >
+                      {zh ? "考卷" : "Exam"}
+                    </a>
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => setView("ai")}
@@ -413,10 +437,18 @@ export function QuestionBankManagerModal({
                           {q.prompt}
                         </p>
 
-                        {q.type === "mcq" && q.options && (
+                        {(q.type === "mcq" || q.type === "multi_select") && q.options && (
                           <div className="space-y-1.5">
+                            {q.type === "multi_select" && (
+                              <p className="text-[11px] font-mono text-zinc-400">
+                                {zh ? `多選題 · ${q.answers?.length ?? 0} 個正確答案` : `Multi-select · ${q.answers?.length ?? 0} correct`}
+                              </p>
+                            )}
                             {q.options.map((opt, optIdx) => {
-                              const isCorrect = opt === String(q.answer ?? "");
+                              const isCorrect =
+                                q.type === "multi_select"
+                                  ? (q.answers || []).includes(opt)
+                                  : opt === String(q.answer ?? "");
                               const letter = String.fromCharCode(65 + optIdx);
                               return (
                                 <div

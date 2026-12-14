@@ -2,6 +2,19 @@
 
 Base prefix：`/api/v1`
 
+## 錯誤格式（統一）
+
+所有非 2xx 回應都是 `ErrorResponse`（`backend/app/schemas/error.py`，由 `backend/app/core/errors.py` 的全域 handler 產生）：
+
+```json
+{ "detail": "Note not found", "code": "not_found" }
+```
+
+- `detail`：一律是給人看的字串（前端直接顯示 `data.detail` 即可）。
+- `code`：穩定的機器可讀代碼，依 HTTP 狀態：`bad_request` 400、`unauthorized` 401、`forbidden` 403、`not_found` 404、`conflict` 409、`validation_error` 422、`rate_limited` 429、`internal_error` 500、`service_unavailable` 503 等。
+- 請求驗證失敗（422）另附 `errors: [{ field, message }]`；Prompt Bridge 解析失敗另附 `issues: [{ index, field, message }]`。
+- 未預期的例外一律回 `500 {"detail": "Internal server error", "code": "internal_error"}`，內部訊息只寫進後端 log，不外洩。
+
 ## Notes
 
 ### POST /notes/scrape
@@ -30,7 +43,7 @@ Response body（example）：
 ```
 
 Errors：
-- 429：`{"detail": "Too many requests"}`，附 `Retry-After`（秒）。全域限制：每個 client IP 60 次／60 秒，適用所有 `/api` 路由。
+- 429：`{"detail": "Too many requests", "code": "rate_limited"}`，附 `Retry-After`（秒）。全域限制：每個 client IP 60 次／60 秒，適用所有 `/api` 路由。
 
 ### POST /notes/parse
 
@@ -97,8 +110,22 @@ Request body（概念）：
 
 ### Prompt Bridge（無 API Key 也能 AI 出題）
 
-- `POST /api/quiz/prompt`：`QuizPromptRequest`（`note_id?`、`title`、`content`、`count` 1–20、`question_types`、`language?`、`prompt_language?`、`difficulty?`）→ `{ "prompt": str }`。`language` 是題目語言；`prompt_language`（`en`／`zh-Hant`，省略時跟 `language`，沒有對應版本則用英文）只決定 Prompt 說明文字的語言，要求回傳的 JSON 範例與欄位名稱在兩種語言下完全相同。出題規則與 `/api/quiz/generate` 共用（`quiz_engine._question_rules`，中英兩版文字在 `_RULES_TEXT`；Function Calling 固定用英文版），並帶入該筆記既有題目避免重複，但要求模型直接回覆 `{"questions": [...]}` JSON，而非呼叫 Function。內容空白回 `400`。
-- `POST /api/quiz/parse`：`QuizParseRequest`（`note_id?`、`text`、`save`）。`text` 是外部 LLM 的整段回答，可包在 ```` ```json ```` 區塊或前後有說明文字；接受 `{"questions": [...]}` 或直接的題目陣列；填空題除 `___` + `blanks` 外也接受 `{{答案}}` 標記。每題以 `QuizQuestionItem` 驗證（`source` 為 `llm`）。任何一題錯就整批拒絕：`422`，`detail = { message, issues: [{ index, field, message }] }`（`index` 為 1 起算題號，`null` 表示整段回答）。`save=false` 只回傳預覽 `QuizParseResponse { questions }`；`save=true` 需 `note_id`（缺少 `400`、找不到 `404`），經 `append_questions_for_note` 去重後存入集中題庫，回傳 `{ questions: 新增的題目, added, skipped }`。
+- `POST /api/quiz/prompt`：`QuizPromptRequest`（`note_id?`、`title`、`content`、`count` 1–20、`question_types`、`language?`、`prompt_language?`、`difficulty?`、`related_concepts?`）→ `{ "prompt": str }`。`language` 是題目語言；`prompt_language`（`en`／`zh-Hant`，省略時跟 `language`，沒有對應版本則用英文）只決定 Prompt 說明文字的語言，要求回傳的 JSON 範例與欄位名稱在兩種語言下完全相同。出題規則與 `/api/quiz/generate` 共用（`quiz_engine._question_rules`，中英兩版文字在 `_RULES_TEXT`；Function Calling 固定用英文版），並帶入該筆記既有題目避免重複，但要求模型直接回覆 `{"questions": [...]}` JSON，而非呼叫 Function。內容空白回 `400`。
+- `POST /api/quiz/parse`：`QuizParseRequest`（`note_id?`、`text`、`save`）。`text` 是外部 LLM 的整段回答，可包在 ```` ```json ```` 區塊或前後有說明文字；接受 `{"questions": [...]}` 或直接的題目陣列；填空題除 `___` + `blanks` 外也接受 `{{答案}}` 標記。每題以 `QuizQuestionItem` 驗證（`source` 為 `llm`）。任何一題錯就整批拒絕：`422`，`{ detail: message, code: "validation_error", issues: [{ index, field, message }] }`（`index` 為 1 起算題號，`null` 表示整段回答）。`save=false` 只回傳預覽 `QuizParseResponse { questions }`；`save=true` 需 `note_id`（缺少 `400`、找不到 `404`），經 `append_questions_for_note` 去重後存入集中題庫，回傳 `{ questions: 新增的題目, added, skipped }`。
+
+### 題型：多選題 `multi_select`
+
+`QuizQuestionItem` 支援 `mcq`、`multi_select`、`true_false`、`fill_in_blank`、`short_answer`、`open`、`short_essay`、`essay`。`multi_select` 用於「可能不只一個正確答案」的情境（例：選出所有同義詞）：
+
+```json
+{ "type": "multi_select", "prompt": "Which words mean \"big\"?", "options": ["large", "tiny", "huge", "narrow"], "answers": ["large", "huge"] }
+```
+
+- `options` 至少 2 個且不可重複；`answers` 至少 1 個，每個都必須是選項之一（也接受選項序號 `"0"`、`"1"`…）。驗證後去重並依選項順序排列。
+- LLM 回 `answer`（字串或陣列）時自動轉成 `answers`。
+- 判分：前端以集合相等判對錯（全選中且沒有多選）；漏選會標示「漏選」。
+- 手動新增題目（`POST /questions/manual` 等）同樣以 `answers` 傳入。
+- `multi_select` 只有在 `question_types` 包含它時才會出現在出題規則與範例中。
 
 ## 每日學習模式（Daily Study Mode）
 
@@ -114,6 +141,7 @@ Request body（概念）：
 - `POST /api/tasks/clear-completed`：先確保已完成任務已同步寫入 `study_completions`，再直接硬刪除 `is_completed == 1` 的 `tasks` 列；統計數據與每日學習模式歷史紀錄完整保留。
 - `DELETE /api/notes/{id}`、`DELETE /api/library/notes/{note_id}` 與 `DELETE /api/tasks/{task_id}`：移除筆記或行事曆 `tasks` 列，同時將對應 `study_completions` 的 `task_id` / `note_id` 設為 `null` 以保留所有歷史完成統計；刪除筆記時亦自動將其名下題目移入未連結題目區（`owner_note_id = null`，保留 `former_note_title` / `former_source_doc_id` 與熟練度），回傳含 `unlinked_questions` 數量。
 - `GET / PUT / DELETE /api/notes/{note_id}/questions`、`POST /api/notes/{note_id}/questions/{question_id}/unlink`：管理單篇筆記在集中題庫 `questions.json` 的題目並與 `note.question_ids` 雙向同步；刪除題目時同步清理對應 `question_mastery`（保留作答統計），`unlink` 則僅移入未連結區並保留熟練度。
+- `GET /api/notes/{note_id}/questions/export?format=csv|md&answers=true|false`：匯出單篇筆記的題目。`csv` 欄位 `id,type,difficulty,front,back,options,explanation`（`front` 含帶字母的選項，可直接匯入試算表或 Anki 的「匯入文字檔」）；`md` 是考卷（多選題用 `[ ]`、單選與是非用 `( )`），`answers=false` 不附解答。不支援 `.apkg`（需新依賴）。其他 `format` 回 `422`，筆記不存在 `404`。
 - `GET /api/questions/unlinked`、`POST /api/questions/unlinked/reassign`、`POST /api/questions/unlinked/delete`：列出未連結題目（含自動修復歷史懸空 `owner_note_id` 孤兒題與 `mastery_score`）、批次重新分配至目標筆記（同步遷移 `question_mastery` 與 `question_attempts` 的 `note_id`），或永久刪除過時未連結題目。
 - `POST /api/tasks/practice-log`：於閱讀頁或「綜合強化練習」完成測驗後，依使用者確認記錄一筆當日已完成 `practice` 任務（0.5 pt；`note_id` 可為 `null` 以寫入跨筆記綜合練習），不動既有 `revision` 排程。
 - `POST /api/quiz/pool`：依選定多篇 `note_ids` 回傳跨筆記題目池、各題所屬筆記目前有效 Revision Pattern 與 `question_mastery` 狀態。

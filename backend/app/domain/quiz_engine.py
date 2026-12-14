@@ -28,7 +28,7 @@ QUIZ_FUNCTION_DECLARATION = types.FunctionDeclaration(
     name="submit_quiz_questions",
     description=(
         "Submit structured active-recall quiz questions strictly matching the "
-        "Mentorion Question Schema (mcq, short_answer, true_false, or open)."
+        "Mentorion Question Schema (mcq, multi_select, short_answer, true_false, open, essay or fill_in_blank)."
     ),
     parameters={
         "type": "OBJECT",
@@ -41,7 +41,7 @@ QUIZ_FUNCTION_DECLARATION = types.FunctionDeclaration(
                     "properties": {
                         "type": {
                             "type": "STRING",
-                            "enum": ["mcq", "short_answer", "true_false", "open", "short_essay", "essay", "fill_in_blank"],
+                            "enum": ["mcq", "multi_select", "short_answer", "true_false", "open", "short_essay", "essay", "fill_in_blank"],
                             "description": "Question type discriminator.",
                         },
                         "difficulty": {
@@ -55,7 +55,7 @@ QUIZ_FUNCTION_DECLARATION = types.FunctionDeclaration(
                         "options": {
                             "type": "ARRAY",
                             "items": {"type": "STRING"},
-                            "description": "Required for mcq: 2 to 6 answer choices.",
+                            "description": "Required for mcq and multi_select: 2 to 6 answer choices.",
                         },
                         "blanks": {
                             "type": "ARRAY",
@@ -69,6 +69,11 @@ QUIZ_FUNCTION_DECLARATION = types.FunctionDeclaration(
                                 "For short_answer: concise reference answer. "
                                 "For true_false: 'true' or 'false'."
                             ),
+                        },
+                        "answers": {
+                            "type": "ARRAY",
+                            "items": {"type": "STRING"},
+                            "description": "Required for multi_select: every correct option, each copied verbatim from options (one or more).",
                         },
                         "rubric": {
                             "type": "ARRAY",
@@ -168,6 +173,7 @@ _RULES_TEXT: Dict[str, Dict[str, str]] = {
         "intro": "You are an expert spaced-repetition tutor. Generate {count} high-signal active-recall questions from the study note below.\n",
         "types": "Allowed question types: [{types}].\n",
         "mcq": "- For `mcq`, choose an appropriate number of options (2-5) and ensure `answer` matches one option verbatim.\n",
+        "multi": "- For `multi_select`, give 3-6 options and list EVERY correct option verbatim in `answers` (one or more; e.g. all synonyms of a word). Say in the prompt that more than one may be correct.\n",
         "blank": "- For `fill_in_blank`, use `___` for each blank in `prompt` and provide the exact ordered answers in `blanks`.\n",
         "essay": "- For `short_essay` or `essay`, provide clear `reference_points` and `rubric` criteria.\n",
         "levels": "- Assign each question an integer difficulty from 1 to 5 (1=basic recall, 2=elementary, 3=application, 4=analysis, 5=hard synthesis).\n",
@@ -184,6 +190,7 @@ _RULES_TEXT: Dict[str, Dict[str, str]] = {
         "intro": "你是一位專精間隔重複學習的導師。請根據下方的學習筆記，出 {count} 題高品質的主動回想題目。\n",
         "types": "允許的題型：[{types}]。\n",
         "mcq": "- `mcq`（選擇題）：選項數量 2–5 個，`answer` 必須與其中一個選項一字不差。\n",
+        "multi": "- `multi_select`（多選題）：選項 3–6 個，`answers` 列出所有正確選項（一個或多個，例如某詞的所有同義詞），每個都要與選項一字不差；題目中要註明可能不只一個正確答案。\n",
         "blank": "- `fill_in_blank`（填空題）：在 `prompt` 中每個空格用 `___` 表示，並在 `blanks` 依序列出每格的正確答案。\n",
         "essay": "- `short_essay` 或 `essay`（申論題）：提供清楚的 `reference_points`（參考要點）與 `rubric`（評分標準）。\n",
         "levels": "- 每題標上 1–5 的整數難度（1=基本記憶、2=基礎、3=應用、4=分析、5=高難度綜合）。\n",
@@ -220,12 +227,33 @@ def _question_rules(
         t["intro"].format(count=count)
         + t["types"].format(types=", ".join(question_types))
         + t["mcq"]
+        + (t["multi"] if "multi_select" in question_types else "")
         + t["blank"]
         + t["essay"]
         + t["levels"]
         + (t["target"].format(difficulty=difficulty) if difficulty else "")
         + t["explain"]
         + t.get(f"lang:{language}", "")
+    )
+
+
+def _related_concepts_block(related_concepts: Sequence[Any]) -> str:
+    """Optional graph context (from Nexus, Obsidian wikilinks, ...). Empty input -> empty string."""
+    lines = []
+    for c in list(related_concepts)[:10]:
+        get = c.get if isinstance(c, dict) else (lambda k, d="", _c=c: getattr(_c, k, d))
+        lbl = str(get("label", "") or "").strip()
+        rel = str(get("relation", "relates_to") or "").strip() or "relates_to"
+        summary = str(get("summary", "") or "").strip()
+        if lbl:
+            lines.append(f"- {lbl} ({rel}){': ' + summary[:240] if summary else ''}")
+    if not lines:
+        return ""
+    return (
+        "\nRelated Neighbor Concepts (graph context — craft at least 1 cross-concept comparison, "
+        "contrast, or dependency question connecting the core note with these neighbor concepts):\n"
+        + "\n".join(lines)
+        + "\n"
     )
 
 
@@ -264,22 +292,7 @@ def generate_questions_via_function_calling(
             f"{extra_resources_context.strip()[:6000]}\n"
         )
 
-    concepts_block = ""
-    if related_concepts:
-        c_lines = []
-        for c in related_concepts[:10]:
-            lbl = str(c.get("label", "")).strip()
-            rel = str(c.get("relation", "relates_to")).strip() or "relates_to"
-            summary = str(c.get("summary", "")).strip()
-            if lbl:
-                c_lines.append(f"- {lbl} ({rel}){': ' + summary[:240] if summary else ''}")
-        if c_lines:
-            concepts_block = (
-                "\nRelated Neighbor Concepts (graph context — craft at least 1 cross-concept comparison, "
-                "contrast, or dependency question connecting the core note with these neighbor concepts):\n"
-                + "\n".join(c_lines)
-                + "\n"
-            )
+    concepts_block = _related_concepts_block(related_concepts)
 
     prompt = (
         _question_rules(count, question_types, language, difficulty)
@@ -458,6 +471,7 @@ def grade_essay_via_function_calling(
 
 _BRIDGE_EXAMPLES: Dict[str, Dict[str, Any]] = {
     "mcq": {"type": "mcq", "difficulty": 3, "prompt": "...", "options": ["...", "...", "...", "..."], "answer": "(one option, verbatim)", "explanation": "..."},
+    "multi_select": {"type": "multi_select", "difficulty": 3, "prompt": "... (select all that apply)", "options": ["...", "...", "...", "..."], "answers": ["(every correct option, verbatim)"], "explanation": "..."},
     "fill_in_blank": {"type": "fill_in_blank", "difficulty": 2, "prompt": "... ___ ...", "blanks": ["(answer for each ___, in order)"], "explanation": "..."},
     "true_false": {"type": "true_false", "difficulty": 2, "prompt": "...", "answer": True, "explanation": "..."},
     "short_answer": {"type": "short_answer", "difficulty": 3, "prompt": "...", "answer": "...", "rubric": ["..."], "explanation": "..."},
@@ -476,6 +490,7 @@ def build_bridge_prompt(
     language: Optional[str] = None,
     difficulty: Optional[QuestionDifficulty] = None,
     rules_lang: Optional[str] = None,
+    related_concepts: Sequence[Any] = (),
 ) -> str:
     """Same rules as LLM function calling, but asks for a plain JSON reply the user pastes back.
 
@@ -493,6 +508,7 @@ def build_bridge_prompt(
         + json.dumps(example, ensure_ascii=False, indent=2)
         + "\n```\n"
         + _dedup_block(existing_prompts, rules_lang)
+        + _related_concepts_block(related_concepts)
         + f"\n{t['title']}: {title}\n\n"
         + f"{t['content']}:\n{content[:12000]}"
     )

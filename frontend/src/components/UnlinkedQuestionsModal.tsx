@@ -13,6 +13,7 @@ interface UnlinkedQuestionsModalProps {
 
 const TYPE_LABELS: Record<string, { zh: string; en: string }> = {
   mcq: { zh: "選擇題", en: "MCQ" },
+  multi_select: { zh: "多選題", en: "Multi-select" },
   fill_in_blank: { zh: "填空題", en: "Fill in Blank" },
   true_false: { zh: "是非題", en: "True / False" },
   short_answer: { zh: "簡答題", en: "Short Answer" },

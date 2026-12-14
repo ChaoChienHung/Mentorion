@@ -5,6 +5,7 @@ import { MENTORION_LANGUAGES, type MentorionLang } from "../i18n";
 
 type AiQuestionType =
   | "mcq"
+  | "multi_select"
   | "fill_in_blank"
   | "true_false"
   | "short_answer"
@@ -29,6 +30,7 @@ interface AiQuestionPanelProps {
 
 const TYPES: { id: AiQuestionType; zh: string; en: string }[] = [
   { id: "mcq", zh: "選擇題", en: "MCQ" },
+  { id: "multi_select", zh: "多選題", en: "Multi-select" },
   { id: "fill_in_blank", zh: "填空題", en: "Fill in the Blanks" },
   { id: "true_false", zh: "是非題", en: "True / False" },
   { id: "short_answer", zh: "簡答題", en: "Short Answer" },
@@ -43,10 +45,11 @@ const inputClass =
 const selectClass =
   "px-3 py-1.5 rounded-xl border border-zinc-200 bg-white text-sm font-normal text-zinc-900 focus:border-zinc-900 focus:outline-none cursor-pointer";
 
-/** FastAPI `detail` may be a string or `{ message, issues }` (from /api/quiz/parse). */
+/** Unified error body: `{ detail, code, issues? }` (issues come from /api/quiz/parse). */
 function readDetail(data: unknown, fallback: string): { message: string; issues: ParseIssue[] } {
-  const detail = (data as { detail?: unknown })?.detail;
-  if (typeof detail === "string") return { message: detail, issues: [] };
+  const body = data as { detail?: unknown; issues?: ParseIssue[] };
+  const detail = body?.detail;
+  if (typeof detail === "string") return { message: detail, issues: Array.isArray(body.issues) ? body.issues : [] };
   if (detail && typeof detail === "object" && "issues" in detail) {
     const d = detail as { message?: string; issues?: ParseIssue[] };
     return { message: d.message || fallback, issues: d.issues || [] };

@@ -14,6 +14,7 @@ import {
 
 const TYPE_ORDER: QuizQuestion["type"][] = [
   "mcq",
+  "multi_select",
   "true_false",
   "fill_in_blank",
   "short_answer",
@@ -24,6 +25,7 @@ const TYPE_ORDER: QuizQuestion["type"][] = [
 
 const TYPE_LABELS: Record<string, { zh: string; en: string }> = {
   mcq: { zh: "選擇題", en: "MCQ" },
+  multi_select: { zh: "多選題", en: "Multi-select" },
   true_false: { zh: "是非題", en: "True / False" },
   fill_in_blank: { zh: "填空題", en: "Fill in Blanks" },
   short_answer: { zh: "簡答題", en: "Short Answer" },
@@ -62,7 +64,7 @@ export function QuizSetupPanel({
 
   const [enabledTypes, setEnabledTypes] = useState<QuizQuestion["type"][]>(() => {
     const defaults = availableTypes.filter((t) =>
-      ["mcq", "true_false", "fill_in_blank"].includes(t),
+      ["mcq", "multi_select", "true_false", "fill_in_blank"].includes(t),
     );
     return defaults.length > 0 ? defaults : availableTypes;
   });
@@ -73,7 +75,7 @@ export function QuizSetupPanel({
       const stillValid = curr.filter((t) => availableTypes.includes(t));
       if (stillValid.length > 0) return stillValid;
       const defaults = availableTypes.filter((t) =>
-        ["mcq", "true_false", "fill_in_blank"].includes(t),
+        ["mcq", "multi_select", "true_false", "fill_in_blank"].includes(t),
       );
       return defaults.length > 0 ? defaults : availableTypes;
     });

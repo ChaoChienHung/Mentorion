@@ -28,7 +28,7 @@ async def rate_limit(request: Request, call_next):
     if not limiter.is_allowed(client_ip):
         return JSONResponse(
             status_code=429,
-            content={"detail": "Too many requests"},
+            content={"detail": "Too many requests", "code": "rate_limited"},
             headers={"Retry-After": str(limiter.window)},
         )
     return await call_next(request)

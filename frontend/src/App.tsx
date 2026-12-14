@@ -120,6 +120,25 @@ export default function App() {
 
   // Calendar view parameters
   const [currentCalendarDate, setCurrentCalendarDate] = useState<Date>(new Date());
+  // Review Journal: hide completed tasks in the calendar (display only, never deletes; persisted locally)
+  const [hideCompleted, setHideCompleted] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("mentorion.calendar.hideCompleted") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleHideCompleted = () => {
+    setHideCompleted((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("mentorion.calendar.hideCompleted", next ? "1" : "0");
+      } catch {
+        /* storage unavailable: keep in-memory only */
+      }
+      return next;
+    });
+  };
   const [selectedDateStr, setSelectedDateStr] = useState<string>(
     toLocalDateStr()
   );
@@ -721,9 +740,9 @@ export default function App() {
   // Map events to selected date (uncompleted ALWAYS above completed)
   const selectedDateTasks = useMemo(() => {
     return tasks
-      .filter((t) => t.scheduled_date === selectedDateStr)
+      .filter((t) => t.scheduled_date === selectedDateStr && !(hideCompleted && t.is_completed))
       .sort((a, b) => Number(a.is_completed) - Number(b.is_completed) || a.id - b.id);
-  }, [tasks, selectedDateStr]);
+  }, [tasks, selectedDateStr, hideCompleted]);
 
   // Aggregate points completed vs scheduled for today (New & Practice progress bar)
   const todayPoints = useMemo(() => {
@@ -1343,7 +1362,9 @@ export default function App() {
                         });
 
                         const goalMet = dayPointsVal >= 5.0;
-                        const hasTasks = dateTasks.length > 0;
+                        // Points above use every task; the cell list honours "hide completed"
+                        const visibleDayTasks = hideCompleted ? dateTasks.filter((t) => !t.is_completed) : dateTasks;
+                        const hasTasks = visibleDayTasks.length > 0;
 
                         return (
                           <button
@@ -1374,7 +1395,7 @@ export default function App() {
 
                             {/* Cell task brief summary indicators */}
                             <div className="mt-1.5 w-full min-w-0 space-y-1 text-xs font-medium">
-                              {dateTasks.slice(0, 2).map((t, tid) => (
+                              {visibleDayTasks.slice(0, 2).map((t, tid) => (
                                 <div 
                                   key={tid} 
                                   className={`w-full min-w-0 px-1.5 py-0.5 rounded truncate border ${
@@ -1386,9 +1407,9 @@ export default function App() {
                                   {t.note_title}
                                 </div>
                               ))}
-                              {dateTasks.length > 2 && (
+                              {visibleDayTasks.length > 2 && (
                                 <div className="text-[11px] text-zinc-400 text-center font-medium">
-                                  + {dateTasks.length - 2}
+                                  + {visibleDayTasks.length - 2}
                                 </div>
                               )}
                             </div>
@@ -1401,8 +1422,8 @@ export default function App() {
                   {/* Right Column: Daily Schedule Details & Complete checklist */}
                   <div className="space-y-6">
                     <div className="bg-white rounded-2xl border border-zinc-200 p-7 space-y-5">
-                      <div className="flex justify-between items-center border-b border-zinc-200 pb-4">
-                        <div>
+                      <div className="flex flex-wrap justify-between items-center gap-3 border-b border-zinc-200 pb-4">
+                        <div className="min-w-[9rem]">
                           <h4 className="font-bold text-zinc-950 text-base">
                             {selectedDateStr} 排程任務
                           </h4>
@@ -1411,12 +1432,29 @@ export default function App() {
                           </span>
                         </div>
                         
+                        <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={toggleHideCompleted}
+                          aria-pressed={hideCompleted}
+                          title={lang === "zh-Hant" ? "只隱藏顯示，不刪除任何資料" : "Display only; nothing is deleted"}
+                          className={`px-2.5 py-1 border text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                            hideCompleted
+                              ? "bg-zinc-950 text-white border-zinc-950"
+                              : "bg-white hover:bg-zinc-100 text-zinc-500 hover:text-zinc-900 border-zinc-200"
+                          }`}
+                        >
+                          {hideCompleted
+                            ? lang === "zh-Hant" ? "顯示已完成" : "Show completed"
+                            : lang === "zh-Hant" ? "隱藏已完成" : "Hide completed"}
+                        </button>
                         <button
                           onClick={handleClearCompleted}
                           className="px-2.5 py-1 bg-white hover:bg-zinc-100 text-zinc-500 hover:text-zinc-900 border border-zinc-200 text-[11px] font-medium rounded-md transition-colors cursor-pointer shrink-0"
                         >
                           清除已完成
                         </button>
+                        </div>
                       </div>
 
                       {/* Daily schedule items list */}

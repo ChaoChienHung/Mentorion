@@ -153,7 +153,7 @@ def test_prompt_and_parse_endpoints(tmp_path, monkeypatch):
         # Invalid reply: 422 with per-question issues, nothing saved
         res = client.post("/api/quiz/parse", json={"note_id": note_id, "text": _reply([GOOD[0], {"type": "mcq", "prompt": "x", "options": ["a", "b"], "answer": "c"}]), "save": True})
         assert res.status_code == 422
-        assert res.json()["detail"]["issues"][0] == {"index": 2, "field": "answer", "message": "MCQ answer must match one of the provided options"}
+        assert res.json()["issues"][0] == {"index": 2, "field": "answer", "message": "MCQ answer must match one of the provided options"}
         assert client.get(f"/api/notes/{note_id}/questions").json()["questions"] == []
 
         # Save: appends to the note's bank; a second save dedups

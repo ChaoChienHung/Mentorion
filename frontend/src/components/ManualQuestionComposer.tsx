@@ -6,6 +6,7 @@ import type { MentorionLang } from "../i18n";
 
 type ComposerQuestionType =
   | "mcq"
+  | "multi_select"
   | "fill_in_blank"
   | "true_false"
   | "short_answer"
@@ -25,6 +26,7 @@ interface ManualQuestionComposerProps {
 
 const QUESTION_TYPES: { id: ComposerQuestionType; zh: string; en: string }[] = [
   { id: "mcq", zh: "選擇題", en: "MCQ" },
+  { id: "multi_select", zh: "多選題", en: "Multi-select" },
   { id: "fill_in_blank", zh: "填空題", en: "Fill in the Blanks" },
   { id: "true_false", zh: "是非題", en: "True / False" },
   { id: "short_answer", zh: "簡答題", en: "Short Answer" },
@@ -49,6 +51,7 @@ function reconstructFibText(prompt: string, blanks?: string[]): string {
 function normalizeComposerType(type?: QuizQuestion["type"]): ComposerQuestionType {
   if (
     type === "mcq" ||
+    type === "multi_select" ||
     type === "fill_in_blank" ||
     type === "true_false" ||
     type === "short_answer" ||
@@ -92,13 +95,21 @@ export function ManualQuestionComposer({
 
   // MCQ state (2 to 6 dynamic options + selected correct index)
   const [mcqOptions, setMcqOptions] = useState<string[]>(() => {
-    if (editingQuestion?.type === "mcq" && editingQuestion.options?.length) {
+    if ((editingQuestion?.type === "mcq" || editingQuestion?.type === "multi_select") && editingQuestion.options?.length) {
       const opts = [...editingQuestion.options];
       while (opts.length < 2) opts.push("");
       return opts.slice(0, 6);
     }
     return ["", "", "", ""];
   });
+  // multi_select: indexes of every correct option
+  const [multiCorrect, setMultiCorrect] = useState<number[]>(() =>
+    editingQuestion?.type === "multi_select" && editingQuestion.options?.length
+      ? (editingQuestion.answers || [])
+          .map((a) => editingQuestion.options!.indexOf(a))
+          .filter((i) => i >= 0)
+      : [],
+  );
   const [mcqCorrectIdx, setMcqCorrectIdx] = useState<number>(() => {
     if (editingQuestion?.type === "mcq" && editingQuestion.options?.length) {
       const idx = editingQuestion.options.indexOf(String(editingQuestion.answer ?? ""));
@@ -151,6 +162,7 @@ export function ManualQuestionComposer({
       setExplanation("");
       setMcqOptions(["", "", "", ""]);
       setMcqCorrectIdx(0);
+      setMultiCorrect([]);
       setFibRawText("");
       setTfAnswer(true);
       setShortAnswer("");
@@ -161,15 +173,21 @@ export function ManualQuestionComposer({
     setDifficulty(normalizeDifficultyValue(editingQuestion.difficulty));
     setPrompt(editingQuestion.type !== "fill_in_blank" ? editingQuestion.prompt || "" : "");
     setExplanation(editingQuestion.explanation || "");
-    if (editingQuestion.type === "mcq" && editingQuestion.options?.length) {
+    if ((editingQuestion.type === "mcq" || editingQuestion.type === "multi_select") && editingQuestion.options?.length) {
       const opts = [...editingQuestion.options];
       while (opts.length < 2) opts.push("");
       setMcqOptions(opts.slice(0, 6));
       const idx = editingQuestion.options.indexOf(String(editingQuestion.answer ?? ""));
       setMcqCorrectIdx(idx >= 0 ? idx : 0);
+      setMultiCorrect(
+        editingQuestion.type === "multi_select"
+          ? (editingQuestion.answers || []).map((a) => editingQuestion.options!.indexOf(a)).filter((i) => i >= 0)
+          : [],
+      );
     } else {
       setMcqOptions(["", "", "", ""]);
       setMcqCorrectIdx(0);
+      setMultiCorrect([]);
     }
     setFibRawText(
       editingQuestion.type === "fill_in_blank"
@@ -268,6 +286,7 @@ export function ManualQuestionComposer({
     setMcqOptions((prev) => prev.filter((_, i) => i !== idx));
     if (mcqCorrectIdx === idx) setMcqCorrectIdx(0);
     else if (mcqCorrectIdx > idx) setMcqCorrectIdx((c) => c - 1);
+    setMultiCorrect((prev) => prev.filter((i) => i !== idx).map((i) => (i > idx ? i - 1 : i)));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -314,6 +333,21 @@ export function ManualQuestionComposer({
       }
       payload.options = cleaned;
       payload.answer = chosenAns;
+    } else if (qType === "multi_select") {
+      const cleaned = mcqOptions.map((o) => o.trim()).filter(Boolean);
+      const correct = multiCorrect
+        .map((i) => (mcqOptions[i] || "").trim())
+        .filter((o) => o && cleaned.includes(o));
+      if (cleaned.length < 2 || new Set(cleaned).size !== cleaned.length) {
+        setError(zh ? "多選題至少需要 2 個不重複的非空選項。" : "Multi-select needs at least 2 distinct non-empty options.");
+        return;
+      }
+      if (correct.length === 0) {
+        setError(zh ? "請至少勾選一個正確答案。" : "Mark at least one correct option.");
+        return;
+      }
+      payload.options = cleaned;
+      payload.answers = correct;
     } else if (qType === "true_false") {
       payload.answer = tfAnswer;
     } else if (qType === "short_answer") {
@@ -365,6 +399,7 @@ export function ManualQuestionComposer({
         setExplanation("");
         setMcqOptions(["", "", "", ""]);
         setMcqCorrectIdx(0);
+        setMultiCorrect([]);
         onCreated();
         if (onSaved && data.question) {
           onSaved(data.question as QuizQuestion);
@@ -572,11 +607,17 @@ export function ManualQuestionComposer({
       )}
 
       {/* Dynamic MCQ Options */}
-      {qType === "mcq" && (
+      {(qType === "mcq" || qType === "multi_select") && (
         <div className="space-y-2.5">
           <div className="flex items-center justify-between">
             <label className="text-xs font-semibold tracking-wide text-zinc-500">
-              {zh ? "選項（點擊圓點設為正解）" : "Options (mark correct)"}
+              {qType === "multi_select"
+                ? zh
+                  ? "選項（勾選所有正解，可複選）"
+                  : "Options (check every correct one)"
+                : zh
+                  ? "選項（點擊圓點設為正解）"
+                  : "Options (mark correct)"}
             </label>
             {mcqOptions.length < 6 && (
               <button
@@ -594,9 +635,16 @@ export function ManualQuestionComposer({
               <div key={idx} className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setMcqCorrectIdx(idx)}
-                  className={`w-6 h-6 rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
-                    mcqCorrectIdx === idx
+                  onClick={() =>
+                    qType === "multi_select"
+                      ? setMultiCorrect((prev) =>
+                          prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx].sort((a, b) => a - b),
+                        )
+                      : setMcqCorrectIdx(idx)
+                  }
+                  aria-pressed={qType === "multi_select" ? multiCorrect.includes(idx) : mcqCorrectIdx === idx}
+                  className={`w-6 h-6 ${qType === "multi_select" ? "rounded-md" : "rounded-full"} border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                    (qType === "multi_select" ? multiCorrect.includes(idx) : mcqCorrectIdx === idx)
                       ? "bg-zinc-950 border-zinc-950 text-white"
                       : "bg-white border-zinc-300 text-transparent hover:border-zinc-600"
                   }`}

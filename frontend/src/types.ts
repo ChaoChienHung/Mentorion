@@ -76,6 +76,7 @@ export interface QuizQuestion {
   id?: string;
   type:
     | "mcq"
+    | "multi_select"
     | "short_answer"
     | "true_false"
     | "open"
@@ -87,6 +88,8 @@ export interface QuizQuestion {
   prompt: string;
   options?: string[];
   answer?: string | boolean;
+  /** multi_select: every correct option (one or more), in option order. */
+  answers?: string[];
   blanks?: string[];
   rubric?: string[];
   reference_points?: string[];

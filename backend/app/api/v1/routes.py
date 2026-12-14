@@ -1958,6 +1958,7 @@ def build_quiz_prompt(
             language=payload.language,
             difficulty=payload.difficulty,
             rules_lang=payload.prompt_language,
+            related_concepts=payload.related_concepts,
         )
     )
 
@@ -2256,6 +2257,7 @@ class QuestionPayloadBase(BaseModel):
     prompt: str
     options: Optional[List[str]] = None
     answer: Optional[Any] = None
+    answers: Optional[List[str]] = None
     blanks: Optional[List[str]] = None
     rubric: Optional[List[str]] = None
     reference_points: Optional[List[str]] = None
@@ -2278,6 +2280,8 @@ def _build_raw_question_item(payload: QuestionPayloadBase, source: QuestionSourc
         raw_item["options"] = [o.strip() for o in payload.options if o.strip()]
     if payload.answer is not None:
         raw_item["answer"] = payload.answer
+    if payload.answers is not None:
+        raw_item["answers"] = [a.strip() for a in payload.answers if a.strip()]
     if payload.blanks is not None:
         raw_item["blanks"] = [b.strip() for b in payload.blanks if b.strip()]
     if payload.rubric is not None:
@@ -2337,6 +2341,36 @@ def list_note_questions(
         "note_id": note.id,
         "questions": [q.model_dump() for q in questions],
     }
+
+
+@router.get("/notes/{note_id}/questions/export")
+def export_note_questions(
+    note_id: int,
+    format: str = Query("csv", pattern="^(csv|md)$"),
+    answers: bool = True,
+    db: Session = Depends(get_db),
+):
+    """Exports a note's questions as CSV (spreadsheet / Anki import) or a Markdown exam."""
+    from fastapi.responses import Response
+    from urllib.parse import quote
+
+    from ...domain.question_export import to_csv, to_markdown
+
+    note = db.query(DBNote).filter(DBNote.id == note_id).first()
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found")
+    questions = get_questions_for_note(db, note)
+    title = note.title or f"note-{note.id}"
+    if format == "csv":
+        body, media, ext = to_csv(questions), "text/csv; charset=utf-8", "csv"
+    else:
+        body, media, ext = to_markdown(questions, title, with_answers=answers), "text/markdown; charset=utf-8", "md"
+    filename = quote(f"{title}-questions.{ext}")
+    return Response(
+        content=body,
+        media_type=media,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+    )
 
 
 @router.put("/notes/{note_id}/questions/{question_id}")

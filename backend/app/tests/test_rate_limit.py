@@ -15,7 +15,7 @@ def test_over_limit_returns_429_not_500(monkeypatch):
     assert client.get("/health").status_code == 200
     res = client.get("/health")
     assert res.status_code == 429
-    assert res.json() == {"detail": "Too many requests"}
+    assert res.json() == {"detail": "Too many requests", "code": "rate_limited"}
     assert res.headers["Retry-After"] == "60"
 
 

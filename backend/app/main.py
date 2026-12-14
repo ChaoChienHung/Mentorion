@@ -7,6 +7,7 @@ from fastapi import FastAPI
 # Routers
 # -------
 from .api.v1.dependencies import rate_limit
+from .core.errors import register_error_handlers
 from .api.v1.routes import _sync_study_completions_for_user, router as v1_router
 
 # --------
@@ -16,6 +17,7 @@ from .db.base import Base
 from .db.session import SessionLocal, engine
 
 app = FastAPI(title="Mentorion API")
+register_error_handlers(app)
 
 def _backfill_study_completions():
     """Idempotently copy any pre-existing completed tasks into `study_completions`."""
