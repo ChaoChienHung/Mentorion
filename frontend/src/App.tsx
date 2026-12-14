@@ -663,7 +663,7 @@ export default function App() {
     });
   };
 
-  // Clear completed tasks from view list (hides completed but retains in statistics)
+  // Clear completed tasks from calendar DB (completions are preserved in study_completions ledger)
   const handleClearCompleted = async () => {
     try {
       const res = await authFetch("/api/tasks/clear-completed", {
@@ -672,8 +672,8 @@ export default function App() {
       if (res.ok) {
         showToast(
           lang === "zh-Hant"
-            ? "已清空當前視圖中的所有已完成任務，統計數據已保留。"
-            : "Cleared completed tasks from view. Statistics are preserved.",
+            ? "已清除所有已完成任務；統計數據與每日學習紀錄已永久保留。"
+            : "Cleared completed tasks. Statistics and Daily Study Mode history are permanently preserved.",
         );
         await fetchData();
       }

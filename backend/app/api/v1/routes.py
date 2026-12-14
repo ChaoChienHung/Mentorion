@@ -57,6 +57,7 @@ from ...db.models import (
     QuestionAttempt as DBQuestionAttempt,
     QuestionMastery as DBQuestionMastery,
     DailyStudySettings as DBDailyStudySettings,
+    StudyCompletion as DBStudyCompletion,
 )
 from ...schemas.task import TaskDateUpdate, TaskDateUpdateResponse
 from ...schemas.daily_mode import DEFAULT_DAILY_TARGET, DailyModeSettings, DailyModeStatus
@@ -97,6 +98,81 @@ router = APIRouter()
 
 SM2_GRADUATION_INTERVAL_DAYS = 365
 INTERLEAVED_SYSTEM_DOC_ID = "__interleaved_recall__"
+
+
+def _compute_task_duration_minutes(task: DBTask) -> int:
+    if task.time_start and task.time_end:
+        try:
+            sh, sm = map(int, task.time_start.split(":"))
+            eh, em = map(int, task.time_end.split(":"))
+            diff = (eh * 60 + em) - (sh * 60 + sm)
+            if diff > 0:
+                return diff
+        except Exception:
+            pass
+    if task.type == "new":
+        return 45
+    if task.type == "revision":
+        return 20
+    if task.type == "practice":
+        return 30
+    return 0
+
+
+def _record_study_completion(db: Session, user_id: int, task: DBTask, note: DBNote) -> DBStudyCompletion:
+    """Idempotently record a completed task in the immutable study_completions ledger."""
+    if task.id is not None:
+        existing = db.query(DBStudyCompletion).filter(DBStudyCompletion.task_id == task.id).first()
+        if existing:
+            return existing
+    entry = DBStudyCompletion(
+        user_id=user_id,
+        task_id=task.id,
+        note_id=note.id,
+        task_type=task.type,
+        scheduled_date=task.scheduled_date,
+        completed_at=task.completed_at,
+        category=note.category or "Other",
+        duration_minutes=_compute_task_duration_minutes(task),
+        user_rating=task.user_rating,
+        revision_number=int(task.revision_number or 0),
+    )
+    db.add(entry)
+    return entry
+
+
+def _sync_study_completions_for_user(db: Session, user_id: Optional[int] = None) -> None:
+    """Backfill any completed tasks missing from study_completions (e.g. legacy rows or seeded DB)."""
+    recorded_task_ids = db.query(DBStudyCompletion.task_id).filter(DBStudyCompletion.task_id.isnot(None))
+    q = (
+        db.query(DBTask, DBNote)
+        .join(DBNote, DBTask.note_id == DBNote.id)
+        .filter(DBTask.is_completed == 1, ~DBTask.id.in_(recorded_task_ids))
+    )
+    if user_id is not None:
+        q = q.filter(DBNote.user_id == user_id)
+    missing = q.order_by(DBTask.id.asc()).all()
+    if not missing:
+        return
+    for task, note in missing:
+        _record_study_completion(db, note.user_id, task, note)
+    db.commit()
+
+
+def _detach_completions_for_task_ids(db: Session, task_ids: list[int]) -> None:
+    if not task_ids:
+        return
+    db.query(DBStudyCompletion).filter(DBStudyCompletion.task_id.in_(task_ids)).update(
+        {DBStudyCompletion.task_id: None}, synchronize_session=False
+    )
+
+
+def _detach_completions_for_note(db: Session, note_id: int) -> None:
+    task_ids = [row[0] for row in db.query(DBTask.id).filter(DBTask.note_id == note_id).all()]
+    _detach_completions_for_task_ids(db, task_ids)
+    db.query(DBStudyCompletion).filter(DBStudyCompletion.note_id == note_id).update(
+        {DBStudyCompletion.note_id: None}, synchronize_session=False
+    )
 
 def add_days(date_str: str, days: int) -> str:
     dt = datetime.strptime(date_str, "%Y-%m-%d")
@@ -234,11 +310,12 @@ def format_note(note: Note) -> dict:
 # --------------------------
 @router.get("/notes")
 def get_notes(db: Session = Depends(get_db), current_user: DBUser = Depends(get_current_user_optional)):
+    _sync_study_completions_for_user(db, current_user.id)
     sql = """
         SELECT n.id, n.title, n.content, n.category, n.type, n.pattern,
                n.created_at, n.first_date, n.ease_factor, n.interval_days, n.repetitions,
                n.last_reviewed_at, n.next_review_date, n.file_path, n.source_doc_id, n.question_ids,
-               (SELECT COUNT(*) FROM tasks t WHERE t.note_id = n.id AND t.is_completed = 1) as completed_tasks,
+               (SELECT COUNT(*) FROM study_completions sc WHERE sc.note_id = n.id) as completed_tasks,
                (SELECT COUNT(*) FROM tasks t WHERE t.note_id = n.id AND t.is_completed = 0) as pending_tasks
         FROM notes n
         WHERE n.user_id = :user_id
@@ -346,6 +423,8 @@ def delete_note_endpoint(id: int, db: Session = Depends(get_db), current_user: D
     if not db_note:
         raise HTTPException(status_code=404, detail="Note not found.")
 
+    _sync_study_completions_for_user(db, current_user.id)
+    _detach_completions_for_note(db, db_note.id)
     db.query(DBTask).filter(DBTask.note_id == db_note.id).delete(synchronize_session=False)
     db.delete(db_note)
     db.commit()
@@ -363,6 +442,7 @@ def get_tasks(
     db: Session = Depends(get_db),
     current_user: DBUser = Depends(get_current_user_optional)
 ):
+    _sync_study_completions_for_user(db, current_user.id)
     query = """
         SELECT t.id, t.note_id, t.type, t.scheduled_date, t.revision_number,
                t.time_start, t.time_end, t.is_completed, t.completed_at, t.is_archived,
@@ -370,8 +450,8 @@ def get_tasks(
                n.title as note_title, n.content as note_content, n.category as note_category, 
                n.type as note_type, n.pattern as note_pattern, n.first_date as note_first_date,
                n.ease_factor, n.repetitions, n.interval_days,
-               (SELECT COUNT(*) FROM tasks t2 WHERE t2.note_id = t.note_id AND t2.is_completed = 1) as series_completed_count,
-               (SELECT MAX(t2.completed_at) FROM tasks t2 WHERE t2.note_id = t.note_id AND t2.is_completed = 1 AND t2.id != t.id) as prev_completed_at
+               (SELECT COUNT(*) FROM study_completions sc WHERE sc.note_id = t.note_id) as series_completed_count,
+               (SELECT MAX(sc.completed_at) FROM study_completions sc WHERE sc.note_id = t.note_id AND (sc.task_id IS NULL OR sc.task_id != t.id)) as prev_completed_at
         FROM tasks t
         JOIN notes n ON t.note_id = n.id
         WHERE n.user_id = :user_id
@@ -470,6 +550,8 @@ def complete_task_endpoint(id: int, payload: dict, db: Session = Depends(get_db)
         task.user_rating = int(rating)
     if gcal_event_id is not None:
         task.gcal_event_id = gcal_event_id
+
+    _record_study_completion(db, current_user.id, task, note)
 
     # If this exact task was already completed once, do not double-count or spawn duplicate next tasks
     if already_completed:
@@ -618,13 +700,16 @@ def uncomplete_task_endpoint(id: int, db: Session = Depends(get_db), current_use
     if task.is_completed == 0:
         return {"success": True}
 
+    _sync_study_completions_for_user(db, current_user.id)
+
     note = db.query(DBNote).filter(DBNote.id == task.note_id).first()
     prev_completed_at = task.completed_at
 
-    # 1. Uncomplete task
+    # 1. Uncomplete task and revoke its immutable completion entry (the ONLY path that deducts stats)
     task.is_completed = 0
     task.completed_at = None
     task.user_rating = None
+    db.query(DBStudyCompletion).filter(DBStudyCompletion.task_id == task.id).delete(synchronize_session=False)
 
     # 2. Delete generated subsequent task & roll back note scheduling state deterministically
     if note and task.type != "practice":
@@ -642,14 +727,13 @@ def uncomplete_task_endpoint(id: int, db: Session = Depends(get_db), current_use
             ).delete(synchronize_session=False)
 
         remaining_completed = (
-            db.query(DBTask)
+            db.query(DBStudyCompletion)
             .filter(
-                DBTask.note_id == note.id,
-                DBTask.id != task.id,
-                DBTask.is_completed == 1,
-                DBTask.type != "practice",
+                DBStudyCompletion.note_id == note.id,
+                or_(DBStudyCompletion.task_id.is_(None), DBStudyCompletion.task_id != task.id),
+                DBStudyCompletion.task_type != "practice",
             )
-            .order_by(DBTask.revision_number.asc(), DBTask.id.asc())
+            .order_by(DBStudyCompletion.id.asc())
             .all()
         )
         if task.type == "new":
@@ -657,12 +741,13 @@ def uncomplete_task_endpoint(id: int, db: Session = Depends(get_db), current_use
         else:
             start_idx = 0
             for i, ct in enumerate(remaining_completed):
-                if ct.type == "new":
+                if ct.task_type == "new":
                     start_idx = i
             cycle_tasks = [
                 ct
                 for ct in remaining_completed[start_idx:]
-                if ct.id < task.id or ct.revision_number < task.revision_number
+                if ct.revision_number < task.revision_number
+                or (ct.task_id is not None and ct.task_id < task.id)
             ]
 
         ef = 2.5
@@ -688,12 +773,20 @@ def uncomplete_task_endpoint(id: int, db: Session = Depends(get_db), current_use
 # ---------------------
 @router.post("/tasks/clear-completed")
 def clear_completed_endpoint(db: Session = Depends(get_db), current_user: DBUser = Depends(get_current_user_optional)):
-    db.query(DBTask).filter(
-        DBTask.is_completed == 1,
-        DBTask.note_id.in_(db.query(DBNote.id).filter(DBNote.user_id == current_user.id))
-    ).update({DBTask.is_archived: 1}, synchronize_session=False)
-    db.commit()
-    return {"success": True}
+    """Hard-delete completed tasks from `tasks` after ensuring their completion records exist in `study_completions`."""
+    _sync_study_completions_for_user(db, current_user.id)
+    completed_ids = [
+        row[0]
+        for row in db.query(DBTask.id)
+        .join(DBNote, DBTask.note_id == DBNote.id)
+        .filter(DBTask.is_completed == 1, DBNote.user_id == current_user.id)
+        .all()
+    ]
+    if completed_ids:
+        _detach_completions_for_task_ids(db, completed_ids)
+        db.query(DBTask).filter(DBTask.id.in_(completed_ids)).delete(synchronize_session=False)
+        db.commit()
+    return {"success": True, "deleted_count": len(completed_ids)}
 
 # ---------------------------
 # Set a Single Task's Date
@@ -712,6 +805,7 @@ def update_task_date(
     if task.is_completed:
         raise HTTPException(status_code=409, detail="已完成的任務不能改日期；請先取消完成。")
 
+    _sync_study_completions_for_user(db, current_user.id)
     new_date = payload.scheduled_date.isoformat()
     task.scheduled_date = new_date
     if task.type != "practice":
@@ -719,8 +813,8 @@ def update_task_date(
         if note:
             note.next_review_date = new_date
             has_completed = (
-                db.query(DBTask)
-                .filter(DBTask.note_id == note.id, DBTask.is_completed == 1, DBTask.type != "practice")
+                db.query(DBStudyCompletion)
+                .filter(DBStudyCompletion.note_id == note.id, DBStudyCompletion.task_type != "practice")
                 .count()
                 > 0
             )
@@ -744,7 +838,8 @@ def shift_trajectory_endpoint(payload: dict, db: Session = Depends(get_db), curr
     note = db.query(DBNote).filter(DBNote.id == note_id, DBNote.user_id == current_user.id).first()
     if not note:
         raise HTTPException(status_code=404, detail="Note not found.")
-        
+
+    _sync_study_completions_for_user(db, current_user.id)
     shift_val = int(shift_days)
     uncompleted_tasks = db.query(DBTask).filter(
         DBTask.note_id == note_id,
@@ -755,9 +850,8 @@ def shift_trajectory_endpoint(payload: dict, db: Session = Depends(get_db), curr
         t.scheduled_date = add_days(t.scheduled_date, shift_val)
         
     # Update note first_date if no tasks are completed yet
-    completed_count = db.query(DBTask).filter(
-        DBTask.note_id == note_id,
-        DBTask.is_completed == 1
+    completed_count = db.query(DBStudyCompletion).filter(
+        DBStudyCompletion.note_id == note_id,
     ).count()
     
     if completed_count == 0:
@@ -823,31 +917,13 @@ def _extract_genre_suffix(category: Optional[str]) -> str:
     return parts[-1] if parts else "Other"
 
 
-def _compute_task_duration_minutes(task: DBTask) -> int:
-    if task.time_start and task.time_end:
-        try:
-            sh, sm = map(int, task.time_start.split(":"))
-            eh, em = map(int, task.time_end.split(":"))
-            diff = (eh * 60 + em) - (sh * 60 + sm)
-            if diff > 0:
-                return diff
-        except Exception:
-            pass
-    if task.type == "new":
-        return 45
-    if task.type == "revision":
-        return 20
-    if task.type == "practice":
-        return 30
-    return 0
-
-
 @router.get("/stats")
 def get_stats(
     genres: Optional[List[str]] = Query(default=None),
     db: Session = Depends(get_db),
     current_user: DBUser = Depends(get_current_user_optional),
 ):
+    _sync_study_completions_for_user(db, current_user.id)
     selected_genres: set[str] = set()
     if genres:
         for raw_entry in genres:
@@ -904,12 +980,24 @@ def get_stats(
     completed_series = sum(completed_series_by_note.values())
     total_notes = len(filtered_notes)
 
+    all_completions = (
+        db.query(DBStudyCompletion)
+        .filter(DBStudyCompletion.user_id == current_user.id)
+        .all()
+    )
     if selected_genres:
+        completion_rows = [
+            c for c in all_completions if _extract_genre_suffix(c.category) in selected_genres
+        ]
         if filtered_note_ids:
-            task_rows = (
+            pending_task_rows = (
                 db.query(DBTask, DBNote.category)
                 .join(DBNote)
-                .filter(DBNote.user_id == current_user.id, DBTask.note_id.in_(filtered_note_ids))
+                .filter(
+                    DBNote.user_id == current_user.id,
+                    DBTask.is_completed == 0,
+                    DBTask.note_id.in_(filtered_note_ids),
+                )
                 .all()
             )
             attempt_rows = (
@@ -921,13 +1009,14 @@ def get_stats(
                 .all()
             )
         else:
-            task_rows = []
+            pending_task_rows = []
             attempt_rows = []
     else:
-        task_rows = (
+        completion_rows = all_completions
+        pending_task_rows = (
             db.query(DBTask, DBNote.category)
             .join(DBNote)
-            .filter(DBNote.user_id == current_user.id)
+            .filter(DBNote.user_id == current_user.id, DBTask.is_completed == 0)
             .all()
         )
         attempt_rows = (
@@ -956,60 +1045,75 @@ def get_stats(
     completed_practice_by_note: dict[int, int] = {}
     overdue_by_note: dict[int, int] = {}
 
-    for t, cat in task_rows:
+    for c in completion_rows:
+        cat_key = c.category or "Other"
+        cat_entry = category_agg.setdefault(
+            cat_key, {"completed": 0, "uncompleted": 0, "total": 0, "timeSpentMinutes": 0}
+        )
+        cat_entry["total"] += 1
+        cat_entry["completed"] += 1
+        cat_entry["timeSpentMinutes"] += int(c.duration_minutes or 0)
+
+        if c.note_id is not None:
+            completed_tasks_by_note[c.note_id] = completed_tasks_by_note.get(c.note_id, 0) + 1
+        if c.task_type == "new":
+            completed_new += 1
+            if c.note_id is not None:
+                completed_new_by_note[c.note_id] = completed_new_by_note.get(c.note_id, 0) + 1
+        elif c.task_type == "revision":
+            completed_revision += 1
+            comp_day = str(c.completed_at or "")[:10]
+            if comp_day == today_str or (not comp_day and c.scheduled_date == today_str):
+                today_due_rev_completed += 1
+        elif c.task_type == "practice":
+            completed_practice += 1
+            if c.note_id is not None:
+                completed_practice_by_note[c.note_id] = (
+                    completed_practice_by_note.get(c.note_id, 0) + 1
+                )
+
+        act_date = str(c.completed_at or "")[:10] or c.scheduled_date
+        if len(act_date) == 10 and heatmap_start_str <= act_date <= today_str:
+            hm_entry = activity_by_date.setdefault(
+                act_date, {"tasks": 0, "questions": 0, "points": 0.0, "total": 0}
+            )
+            pts = 1.0 if c.task_type in ("new", "revision") else (0.5 if c.task_type == "practice" else 0.0)
+            hm_entry["tasks"] += 1
+            hm_entry["points"] = round(hm_entry["points"] + pts, 1)
+            hm_entry["total"] += 1
+
+        sched_pt = 1.0 if c.task_type == "new" else (0.5 if c.task_type == "practice" else 0.0)
+        dp = daily_points_agg.setdefault(
+            c.scheduled_date, {"scheduled_points": 0.0, "completed_points": 0.0}
+        )
+        dp["scheduled_points"] += sched_pt
+        dp["completed_points"] += sched_pt
+        if c.scheduled_date <= today_str:
+            daily_completed_pts_to_today[c.scheduled_date] = (
+                daily_completed_pts_to_today.get(c.scheduled_date, 0.0) + sched_pt
+            )
+
+    for t, cat in pending_task_rows:
         cat_key = cat or "Other"
         cat_entry = category_agg.setdefault(
             cat_key, {"completed": 0, "uncompleted": 0, "total": 0, "timeSpentMinutes": 0}
         )
         cat_entry["total"] += 1
-
-        if t.is_completed == 1:
-            cat_entry["completed"] += 1
-            cat_entry["timeSpentMinutes"] += _compute_task_duration_minutes(t)
-            completed_tasks_by_note[t.note_id] = completed_tasks_by_note.get(t.note_id, 0) + 1
-            if t.type == "new":
-                completed_new += 1
-                completed_new_by_note[t.note_id] = completed_new_by_note.get(t.note_id, 0) + 1
-            elif t.type == "revision":
-                completed_revision += 1
-                comp_day = str(t.completed_at or "")[:10]
-                if comp_day == today_str or (not comp_day and t.scheduled_date == today_str):
-                    today_due_rev_completed += 1
-            elif t.type == "practice":
-                completed_practice += 1
-                completed_practice_by_note[t.note_id] = (
-                    completed_practice_by_note.get(t.note_id, 0) + 1
-                )
-
-            act_date = str(t.completed_at or "")[:10] or t.scheduled_date
-            if len(act_date) == 10 and heatmap_start_str <= act_date <= today_str:
-                hm_entry = activity_by_date.setdefault(
-                    act_date, {"tasks": 0, "questions": 0, "points": 0.0, "total": 0}
-                )
-                pts = 1.0 if t.type in ("new", "revision") else (0.5 if t.type == "practice" else 0.0)
-                hm_entry["tasks"] += 1
-                hm_entry["points"] = round(hm_entry["points"] + pts, 1)
-                hm_entry["total"] += 1
-        else:
-            cat_entry["uncompleted"] += 1
-            if t.type == "revision":
-                if t.scheduled_date < today_str:
-                    overdue_count += 1
-                    overdue_by_note[t.note_id] = overdue_by_note.get(t.note_id, 0) + 1
-                if t.is_archived == 0 and t.scheduled_date <= today_str:
-                    today_due_rev_pending += 1
+        cat_entry["uncompleted"] += 1
+        if t.type == "revision":
+            if t.scheduled_date < today_str:
+                overdue_count += 1
+                overdue_by_note[t.note_id] = overdue_by_note.get(t.note_id, 0) + 1
+            if t.is_archived == 0 and t.scheduled_date <= today_str:
+                today_due_rev_pending += 1
 
         sched_pt = 1.0 if t.type == "new" else (0.5 if t.type == "practice" else 0.0)
-        comp_pt = sched_pt if t.is_completed == 1 else 0.0
         dp = daily_points_agg.setdefault(
             t.scheduled_date, {"scheduled_points": 0.0, "completed_points": 0.0}
         )
         dp["scheduled_points"] += sched_pt
-        dp["completed_points"] += comp_pt
         if t.scheduled_date <= today_str:
-            daily_completed_pts_to_today[t.scheduled_date] = (
-                daily_completed_pts_to_today.get(t.scheduled_date, 0.0) + comp_pt
-            )
+            daily_completed_pts_to_today.setdefault(t.scheduled_date, 0.0)
 
     categories_with_time = [
         {"category": cat, **vals} for cat, vals in category_agg.items()
@@ -1535,6 +1639,8 @@ def log_completed_practice_task(
         is_archived=0,
     )
     db.add(practice_task)
+    db.flush()
+    _record_study_completion(db, current_user.id, practice_task, note)
     db.add(
         DBJournalEvent(
             user_id=current_user.id,
@@ -1593,6 +1699,7 @@ def mark_source_doc_reviewed(
         pending_task.is_completed = 1
         pending_task.completed_at = now_iso
         pending_task.user_rating = payload.grade
+        _record_study_completion(db, user_id, pending_task, note)
 
     # Advance SM-2 counters conservatively
     note.repetitions = (note.repetitions or 0) + 1
@@ -2043,10 +2150,12 @@ def update_library_note_path(
 
 @router.delete("/library/notes/{note_id}")
 def delete_library_note(note_id: int, db: Session = Depends(get_db)):
-    """Deletes a stale note (and all linked Revision/Practice tasks) from Mentorion SQLite."""
+    """Deletes a stale note (and all linked Revision/Practice tasks) from Mentorion SQLite while preserving study completions."""
     note = db.query(DBNote).filter(DBNote.id == note_id).first()
     if not note:
         raise HTTPException(status_code=404, detail="Note not found")
+    _sync_study_completions_for_user(db, note.user_id)
+    _detach_completions_for_note(db, note.id)
     db.query(DBTask).filter(DBTask.note_id == note.id).delete(synchronize_session=False)
     db.delete(note)
     db.commit()
@@ -2060,45 +2169,43 @@ def delete_single_task(
     db: Session = Depends(get_db),
 ):
     """
-    Deletes scheduled review task(s) without EVER deleting the parent Note in Library:
+    Deletes scheduled review task(s) from the calendar without deleting the parent Note or historical completion stats:
     - scope='single': deletes only this specific task
-    - scope='future': deletes this task and all subsequent uncompleted, unarchived tasks of this note (keeps completed history)
-    - scope='all': deletes all unarchived tasks of this note series (pending + un-cleared completed tasks on the calendar,
-      deducting those un-cleared tasks from stats, while preserving already-cleared/archived historical records and the Library note)
+    - scope='future': deletes this task and all subsequent uncompleted, unarchived tasks of this note
+    - scope='all': deletes all unarchived tasks of this note series
+    Completed records in `study_completions` are preserved in all scopes (only `/uncomplete` revokes stats).
     """
     task = db.query(DBTask).filter(DBTask.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
     note_id = task.note_id
     target_date = task.scheduled_date
-    deleted_count = 0
+    note = db.query(DBNote).filter(DBNote.id == note_id).first()
+    if note:
+        _sync_study_completions_for_user(db, note.user_id)
 
     if scope == "all":
-        # Only delete non-archived (calendar-visible) tasks; cleared/archived historical completions remain intact in stats
-        deleted_count = (
-            db.query(DBTask)
-            .filter(DBTask.note_id == note_id, DBTask.is_archived == 0)
-            .delete(synchronize_session=False)
-        )
+        target_query = db.query(DBTask).filter(DBTask.note_id == note_id, DBTask.is_archived == 0)
     elif scope == "future":
-        # Delete this task + any uncompleted, unarchived tasks on or after its scheduled_date (preserving past completed history)
-        deleted_count = (
-            db.query(DBTask)
-            .filter(
-                DBTask.note_id == note_id,
-                DBTask.is_archived == 0,
-                (DBTask.id == task_id) | ((DBTask.is_completed == 0) & (DBTask.scheduled_date >= target_date)),
-            )
-            .delete(synchronize_session=False)
+        target_query = db.query(DBTask).filter(
+            DBTask.note_id == note_id,
+            DBTask.is_archived == 0,
+            (DBTask.id == task_id) | ((DBTask.is_completed == 0) & (DBTask.scheduled_date >= target_date)),
         )
     else:
-        db.delete(task)
-        deleted_count = 1
+        target_query = db.query(DBTask).filter(DBTask.id == task_id)
+
+    ids_to_delete = [row[0] for row in target_query.with_entities(DBTask.id).all()]
+    _detach_completions_for_task_ids(db, ids_to_delete)
+    deleted_count = (
+        db.query(DBTask).filter(DBTask.id.in_(ids_to_delete)).delete(synchronize_session=False)
+        if ids_to_delete
+        else 0
+    )
 
     db.commit()
 
     # Recompute parent note's next_review_date from remaining earliest pending task
-    note = db.query(DBNote).filter(DBNote.id == note_id).first()
     if note:
         next_pending = (
             db.query(DBTask)
@@ -2882,6 +2989,7 @@ def record_review_by_source(
     pending_task.is_completed = 1
     pending_task.completed_at = now_iso
     pending_task.user_rating = payload.rating
+    _record_study_completion(db, current_user.id, pending_task, note)
 
     ef = float(note.ease_factor or 2.5)
     reps = int(note.repetitions or 0)
@@ -3225,19 +3333,18 @@ def _load_daily_mode_settings(db: Session, user_id: int, today: date) -> DailyMo
 
 
 def _build_daily_mode_status(db: Session, user_id: int, settings: DailyModeSettings, today: date) -> DailyModeStatus:
+    _sync_study_completions_for_user(db, user_id)
     counts: dict[date, int] = {}
     window = counting_window(settings, today)
     if window:
         start, last = window
         rows = (
-            db.query(DBTask.scheduled_date)
-            .join(DBNote, DBTask.note_id == DBNote.id)
+            db.query(DBStudyCompletion.scheduled_date)
             .filter(
-                DBNote.user_id == user_id,
-                DBTask.type == "new",
-                DBTask.is_completed == 1,
-                DBTask.scheduled_date >= start.isoformat(),
-                DBTask.scheduled_date <= last.isoformat(),
+                DBStudyCompletion.user_id == user_id,
+                DBStudyCompletion.task_type == "new",
+                DBStudyCompletion.scheduled_date >= start.isoformat(),
+                DBStudyCompletion.scheduled_date <= last.isoformat(),
             )
             .all()
         )

@@ -2,8 +2,8 @@
 
 ## 快照（Snapshot）
 
-- Updated: 2026-12-13. Branch: `main`.
-- Stopping point: 新增「每日學習模式」（可開關；每天要完成 N 個 new task，缺額累積成欠債；`GET/PUT /api/daily-mode`、新表 `daily_study_settings`、`DailyModePanel.tsx`），已 commit，等待審查（`REVIEW.md`）。前一項 AI 出題 Prompt Bridge（`c9ea37f7`）也在 `REVIEW.md` 等待審查；之後補上 AI 出題面板的「題目語言」與「Prompt 說明語言」選單（`prompt_language`，中英兩版規則在 `quiz_engine._RULES_TEXT`，JSON 格式不變）。
+- Updated: 2026-12-14. Branch: `main`.
+- Stopping point: 將任務完成紀錄解耦為獨立不可變帳本表 `study_completions`（啟動與查詢時自動冪等回填既有的已完成 `tasks`）；`POST /api/tasks/clear-completed` 改為同步帳本後硬刪除已完成 `tasks` 列，刪除筆記或刪除任務亦保留歷史統計與每日學習模式計數，**唯有 `POST /api/tasks/{id}/uncomplete` 會撤銷完成紀錄並重播 SM-2**。前兩項每日學習模式與 AI 出題 Prompt Bridge（`c9ea37f7`）見 `REVIEW.md`。
 - Working tree: 用 `git status --short` 確認。
 
 ## 進行中工作（In-progress work）

@@ -7,15 +7,23 @@ from fastapi import FastAPI
 # Routers
 # -------
 from .api.v1.dependencies import rate_limit
-from .api.v1.routes import router as v1_router
+from .api.v1.routes import _sync_study_completions_for_user, router as v1_router
 
 # --------
 # Database
 # --------
 from .db.base import Base
-from .db.session import engine
+from .db.session import SessionLocal, engine
 
 app = FastAPI(title="Mentorion API")
+
+def _backfill_study_completions():
+    """Idempotently copy any pre-existing completed tasks into `study_completions`."""
+    db = SessionLocal()
+    try:
+        _sync_study_completions_for_user(db, None)
+    finally:
+        db.close()
 
 def _ensure_sqlite_columns():
     """Lightweight non-destructive migration adding missing columns to existing SQLite tables."""
@@ -60,6 +68,7 @@ def on_startup():
     # Create all tables in the database and migrate missing columns safely
     Base.metadata.create_all(bind=engine)
     _ensure_sqlite_columns()
+    _backfill_study_completions()
     from .core.config import settings
     from .core.runtime_registry import register_backend_runtime
 

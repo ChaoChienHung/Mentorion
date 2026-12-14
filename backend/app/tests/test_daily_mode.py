@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from backend.app.api.v1 import routes
-from backend.app.db.models import Note as DBNote, Task as DBTask, User as DBUser
+from backend.app.db.models import Note as DBNote, StudyCompletion as DBStudyCompletion, Task as DBTask, User as DBUser
 from backend.app.domain.daily_mode import compute_daily_mode_status
 from backend.app.main import app
 from backend.app.schemas.daily_mode import DailyModeSettings
@@ -274,3 +274,109 @@ def test_api_move_task_rejects_completed_missing_and_bad_dates(api):
     assert client.patch(f"/api/tasks/{task_id}/date", json={"scheduled_date": "2026-12-01"}).status_code == 409
     assert client.patch("/api/tasks/9999/date", json={"scheduled_date": "2026-12-01"}).status_code == 404
     assert client.patch(f"/api/tasks/{task_id}/date", json={"scheduled_date": "12/01"}).status_code == 422
+
+
+# ---------- decoupled study_completions ledger & hard-delete clear-completed ----------
+
+def test_clear_completed_hard_deletes_tasks_but_preserves_daily_mode_and_stats(api):
+    client, SessionLocal = api
+    client.put("/api/daily-mode", json={"enabled": True, "start_date": "2026-12-13", "daily_target": 5})
+    assert client.post("/api/notes", json={"title": "Keep Stats", "type": "new", "first_date": "2026-12-13"}).status_code == 201
+    task_id = next(t["id"] for t in client.get("/api/tasks").json() if t["note_title"] == "Keep Stats")
+    assert client.post(f"/api/tasks/{task_id}/complete", json={"rating": 4}).status_code == 200
+
+    clear_res = client.post("/api/tasks/clear-completed")
+    assert clear_res.status_code == 200
+    assert clear_res.json()["deleted_count"] >= 1
+
+    db = SessionLocal()
+    try:
+        assert db.query(DBTask).filter(DBTask.is_completed == 1).count() == 0
+        assert db.query(DBStudyCompletion).filter(DBStudyCompletion.task_type == "new").count() == 1
+    finally:
+        db.close()
+
+    dm = client.get("/api/daily-mode").json()
+    assert dm["today_completed"] == 1
+    assert dm["today_remaining"] == 4
+    stats = client.get("/api/stats").json()
+    assert stats["totalCompletedNew"] == 1
+    notes = client.get("/api/notes").json()
+    assert notes[0]["completed_tasks"] == 1
+
+
+def test_delete_completed_task_preserves_daily_mode_and_stats(api):
+    client, SessionLocal = api
+    client.put("/api/daily-mode", json={"enabled": True, "start_date": "2026-12-13", "daily_target": 5})
+    assert client.post("/api/notes", json={"title": "Delete Task", "type": "new", "first_date": "2026-12-13"}).status_code == 201
+    task_id = next(t["id"] for t in client.get("/api/tasks").json() if t["note_title"] == "Delete Task")
+    assert client.post(f"/api/tasks/{task_id}/complete", json={"rating": 4}).status_code == 200
+
+    del_res = client.delete(f"/api/tasks/{task_id}", params={"scope": "single"})
+    assert del_res.status_code == 200
+
+    assert client.get("/api/daily-mode").json()["today_completed"] == 1
+    assert client.get("/api/stats").json()["totalCompletedNew"] == 1
+
+
+def test_delete_note_preserves_daily_mode_and_stats(api):
+    client, SessionLocal = api
+    client.put("/api/daily-mode", json={"enabled": True, "start_date": "2026-12-13", "daily_target": 5})
+    created = client.post("/api/notes", json={"title": "Delete Note", "type": "new", "first_date": "2026-12-13"}).json()
+    note_id = created["id"]
+    task_id = next(t["id"] for t in client.get("/api/tasks").json() if t["note_id"] == note_id)
+    assert client.post(f"/api/tasks/{task_id}/complete", json={"rating": 4}).status_code == 200
+
+    assert client.delete(f"/api/notes/{note_id}").status_code == 200
+
+    db = SessionLocal()
+    try:
+        assert db.query(DBNote).filter(DBNote.id == note_id).count() == 0
+        assert db.query(DBTask).filter(DBTask.note_id == note_id).count() == 0
+    finally:
+        db.close()
+
+    assert client.get("/api/daily-mode").json()["today_completed"] == 1
+    assert client.get("/api/stats").json()["totalCompletedNew"] == 1
+
+
+def test_uncomplete_task_revokes_completion_in_daily_mode_and_stats(api):
+    client, _ = api
+    client.put("/api/daily-mode", json={"enabled": True, "start_date": "2026-12-13", "daily_target": 5})
+    assert client.post("/api/notes", json={"title": "Undo Me", "type": "new", "first_date": "2026-12-13"}).status_code == 201
+    task_id = next(t["id"] for t in client.get("/api/tasks").json() if t["note_title"] == "Undo Me")
+    assert client.post(f"/api/tasks/{task_id}/complete", json={"rating": 4}).status_code == 200
+    assert client.get("/api/daily-mode").json()["today_completed"] == 1
+
+    assert client.post(f"/api/tasks/{task_id}/uncomplete").status_code == 200
+    assert client.get("/api/daily-mode").json()["today_completed"] == 0
+    assert client.get("/api/stats").json()["totalCompletedNew"] == 0
+
+
+def test_uncomplete_revision_after_clear_completed_still_rolls_back_sm2(api):
+    client, SessionLocal = api
+    created = client.post(
+        "/api/notes",
+        json={"title": "SM2 Rollback", "type": "new", "pattern": "C", "first_date": "2026-12-10"},
+    ).json()
+    note_id = created["id"]
+    t_new = next(t["id"] for t in client.get("/api/tasks").json() if t["note_id"] == note_id)
+    assert client.post(f"/api/tasks/{t_new}/complete", json={"rating": 4}).status_code == 200
+
+    # Clear completed new task -> hard-deleted from tasks, preserved in study_completions
+    assert client.post("/api/tasks/clear-completed").status_code == 200
+
+    # Complete the spawned revision task (rev 1)
+    t_rev = next(t["id"] for t in client.get("/api/tasks").json() if t["note_id"] == note_id and t["is_completed"] == 0)
+    assert client.post(f"/api/tasks/{t_rev}/complete", json={"rating": 4}).status_code == 200
+
+    # Uncomplete rev 1 -> SM-2 must roll back to the post-new-task state (reps=1, interval=1), not 0!
+    assert client.post(f"/api/tasks/{t_rev}/uncomplete").status_code == 200
+    db = SessionLocal()
+    try:
+        note = db.get(DBNote, note_id)
+        assert note.repetitions == 1
+        assert note.interval_days == 1
+        assert note.last_reviewed_at is not None
+    finally:
+        db.close()

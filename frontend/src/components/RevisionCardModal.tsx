@@ -831,8 +831,8 @@ export function RevisionCardModal({
                   </div>
                   <div className="text-[11px] text-zinc-300 mt-0.5">
                     {zh
-                      ? "清空行事曆上此系列的所有排程與未封存紀錄。"
-                      : "Clears all unarchived tasks in this series from the calendar."}
+                      ? "清空行事曆上此系列的所有排程（已完成統計仍保留）。"
+                      : "Clears all calendar tasks in this series (completed statistics are preserved)."}
                   </div>
                 </button>
               </div>

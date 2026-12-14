@@ -149,3 +149,21 @@ class DailyStudySettings(Base):
     end_date = Column(String, nullable=True)
     daily_target = Column(Integer, nullable=False, default=5)
     updated_at = Column(String, nullable=False)
+
+
+class StudyCompletion(Base):
+    """Immutable completion ledger decoupled from mutable Task / Note lifecycles."""
+
+    __tablename__ = "study_completions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(Integer, ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True, index=True)
+    note_id = Column(Integer, ForeignKey("notes.id", ondelete="SET NULL"), nullable=True, index=True)
+    task_type = Column(String, nullable=False)
+    scheduled_date = Column(String, nullable=False, index=True)
+    completed_at = Column(String, nullable=True)
+    category = Column(String, nullable=False, default="Other")
+    duration_minutes = Column(Integer, nullable=False, default=0)
+    user_rating = Column(Integer, nullable=True)
+    revision_number = Column(Integer, nullable=False, default=0)

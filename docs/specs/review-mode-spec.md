@@ -44,7 +44,7 @@
 
 - **單一待辦 Revision**：每篇筆記同時最多僅能有一筆未完成、未封存的非 `practice` 任務（重複透過 `/api/tasks/from-note` 建立將回傳 `409 Conflict`）。
 - **獨立 Practice**：同一筆記可擁有多筆 `practice` 任務（單次 `0.5 pt`），完成 `practice` 絕不衍生下一筆 `revision`。
-- **Note 綁定生命週期**：啟用 SQLite `PRAGMA foreign_keys=ON`，刪除筆記（`DELETE /api/notes/{id}` 或 `DELETE /api/library/notes/{note_id}`）會連帶清除關聯 `tasks`；手動執行 `POST /api/schema-sync/import` 同步資料來源時，若偵測到該目錄下先前匯入的外部檔案已被刪除，會同步終止該筆記未完成的 `Revision` 任務並清空 `next_review_date`（保留已完成統計）。
+- **Note 綁定生命週期與不可變完成帳本（`study_completions`）**：啟用 SQLite `PRAGMA foreign_keys=ON`，刪除筆記（`DELETE /api/notes/{id}` 或 `DELETE /api/library/notes/{note_id}`）或刪除任務（`DELETE /api/tasks/{id}`）會連帶清除待辦與行事曆 `tasks` 列，但已完成紀錄已獨立保存於 `study_completions` 帳本（`task_id`、`note_id` 採 `ondelete="SET NULL"`）；「清除已完成（`POST /api/tasks/clear-completed`）」亦直接硬刪除已完成的 `tasks` 列，**統計數據、熱力圖與每日學習模式欠債一律維持不變**。只有明確執行「取消完成（`POST /api/tasks/{id}/uncomplete`）」才會撤銷對應的 `study_completions` 紀錄並扣回統計。手動執行 `POST /api/schema-sync/import` 同步資料來源時，若偵測到該目錄下先前匯入的外部檔案已被刪除，會同步終止該筆記未完成的 `Revision` 任務並清空 `next_review_date`（保留已完成統計）。
 - **畢業後重開新輪次**：已達 `>= 365` 天畢業的筆記可透過 `POST /api/tasks/from-note` 重新建立新一輪排程（自動將 `repetitions / interval_days / ease_factor` 歸零從階段 `0` 開始），同時保留過往 `DBReviewLog` 畢業紀錄使 `completedSeries` 統計不回跌。
 - **閱讀頁側欄整合**：閱讀頁側欄區分「優先複習任務（跨筆記所有待辦 Revision）」與「此筆記相關任務與練習（點擊直開 `RevisionCardModal`）」，並於筆記標題列與側欄拉柄標註待辦 Revision。
 
@@ -111,7 +111,7 @@
 
 提醒用的模式（可開關），不改任何排程，也不改 task 或筆記的欄位。設定存在 SQLite `daily_study_settings`；API 見 [../api.md](../api.md)。
 
-- **算什麼**：只算 `type == "new"` 且 `is_completed == 1` 的 task，歸到它的 `scheduled_date` 那天（含已封存的已完成 task）。`revision`、`practice` 一律不算。
+- **算什麼**：從不可變完成帳本 `study_completions` 計算，只算 `task_type == "new"` 的紀錄，歸到它的 `scheduled_date` 那天。`revision`、`practice` 一律不算。清除已完成、刪除已完成任務或刪除筆記都不會扣除歷史完成數；僅明確執行「取消完成（`uncomplete`）」才會撤銷對應完成紀錄。
 - **日期範圍**：`start_date` 到 `end_date`（`null` 表示沒有結束日）。開啟前就完成的 task 照樣算：計算永遠從 task 資料重算，與何時開啟無關。
 - **一天的界線**：後端本機時區，午夜切（與 `/api/stats` 相同）。
 - **欠債**：每天各算各的。從 `start_date` 到昨天（模式已結束則到 `end_date`），每天缺額 `max(0, daily_target − 當天完成數)` 加總就是欠債；某天多做不抵其他天，今天多做也不抵過去。要補某一天，就在「新增任務」把 new task 排到那一天（開始日期可選過去），或在任務卡片把未完成 task 的「本次排程」改到那一天，再完成它。今天還在進行，不算欠債。
