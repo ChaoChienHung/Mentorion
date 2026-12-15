@@ -17,7 +17,12 @@ Checks (each reports `path:line: message`; exit code 1 on any error):
                 "(Template note — remove before saving" marker, `{{slot}}`, or a
                 bracketed `[lowercase placeholder]` that is not a link, checkbox,
                 footnote, or callout.
-3. size         Root `AGENTS.md` <= 12 KiB and `HANDOFF.md` <= 6 KiB (UTF-8 bytes).
+3. size         Root `AGENTS.md` <= 12 KiB and `HANDOFF.md` <= 6 KiB (UTF-8 bytes) by
+                default. A repo whose own rules set other limits declares them in
+                an optional `tools/check_docs.json`, e.g.
+                {"size_limits": {"HANDOFF.md": {"max_tokens": 100000}}}
+                (`max_bytes` or `max_tokens`; tokens are estimated as one per CJK
+                character plus one per four other characters).
 4. todo         In `TODO.md` / `REVIEW.md`, a checked `[x]` item has no unchecked
                 `[ ]` sub-item: a broad direction may hold optional sub-items, and it
                 is only done when they are.
@@ -27,6 +32,7 @@ placeholders are meant for the repo that copies them) are not checked; `node_mod
 """
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -35,7 +41,9 @@ import tempfile
 from pathlib import Path
 from urllib.parse import unquote
 
-SIZE_LIMITS = {"AGENTS.md": 12 * 1024, "HANDOFF.md": 6 * 1024}
+SIZE_LIMITS = {"AGENTS.md": {"max_bytes": 12 * 1024}, "HANDOFF.md": {"max_bytes": 6 * 1024}}
+CONFIG = Path("tools") / "check_docs.json"
+CJK = re.compile(r"[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u3040-\u30ff]")
 ROOT_DOCS = ("AGENTS.md", "HANDOFF.md", "README.md", "TODO.md", "REVIEW.md")
 TODO_FILES = ("TODO.md", "REVIEW.md")
 # Template sources keep their placeholders on purpose.
@@ -150,14 +158,34 @@ def check_todo_nesting(path, text):
     return unique
 
 
+def size_limits(root):
+    limits = dict(SIZE_LIMITS)
+    config = root / CONFIG
+    if config.is_file():
+        limits.update(json.loads(config.read_text(encoding="utf-8")).get("size_limits", {}))
+    return limits
+
+
+def estimate_tokens(text):
+    cjk = len(CJK.findall(text))
+    return cjk + (len(text) - cjk + 3) // 4
+
+
 def check_sizes(root):
     errors = []
-    for name, limit in SIZE_LIMITS.items():
+    for name, limit in size_limits(root).items():
         path = root / name
-        if path.is_file():
-            size = len(path.read_bytes())
-            if size > limit:
-                errors.append((path, 1, f"{size} bytes exceeds the {limit // 1024} KiB limit"))
+        if not path.is_file():
+            continue
+        data = path.read_bytes()
+        if "max_bytes" in limit and len(data) > limit["max_bytes"]:
+            errors.append((path, 1, f"{len(data)} bytes exceeds the "
+                           f"{limit['max_bytes'] / 1024:g} KiB limit"))
+        if "max_tokens" in limit:
+            tokens = estimate_tokens(data.decode("utf-8", errors="replace"))
+            if tokens > limit["max_tokens"]:
+                errors.append((path, 1, f"about {tokens} tokens exceeds the "
+                               f"{limit['max_tokens']}-token limit"))
     return errors
 
 
@@ -196,11 +224,15 @@ def self_test():
             "- [x] Broad direction\n  - [x] done step\n  - [ ] open step\n"
             "- [ ] Open direction\n  - [x] done step\n\n## Next\n- [x] Alone\n",
             encoding="utf-8")
+        (root / "tools").mkdir()
+        (root / "tools" / "check_docs.json").write_text(
+            '{"size_limits": {"HANDOFF.md": {"max_tokens": 10}}}', encoding="utf-8")
         _, errors = run(root)
         got = sorted((p.name, n, msg.split(":")[0]) for p, n, msg in errors)
         want = sorted([
             ("AGENTS.md", 1, "12289 bytes exceeds the 12 KiB limit"),
             ("README.md", 1, "broken link"),
+            ("HANDOFF.md", 1, "about 18 tokens exceeds the 10-token limit"),
             ("HANDOFF.md", 1, "template note left in place"),
             ("HANDOFF.md", 2, "placeholder left in place"),
             ("HANDOFF.md", 2, "template slot left in place"),
