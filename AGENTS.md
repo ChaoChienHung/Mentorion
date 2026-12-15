@@ -2,6 +2,12 @@
 
 Root instructions and **repo-wide non-regression invariants** for **Mentorion** (local-first Python 3.12 FastAPI / SQLite backend + React / Vite / TypeScript frontend for spaced repetition & AI-assisted review). Shared terminology, quickstart, repository map, and the only full documentation-ownership map live in `README.md`; `docs/` classification and feature-to-doc routes live in `docs/README.md`.
 
+## Related
+
+- `README.md`: terminology, repository map, everyday workflow, and the full documentation-ownership map.
+- `docs/`: contracts, procedures, guides, and implementation notes; enter through `docs/README.md`.
+- `skills/`: portable task procedures (none yet); check triggers as described in Documentation & Skills below.
+
 ## Commands
 
 Run the smallest relevant check first; before committing/handoff run the backend and frontend validation gates:
@@ -17,7 +23,7 @@ cd frontend && npx tsc --noEmit                      # Frontend type-check (also
 
 ### Always
 
-- Read `README.md` (quickstart, repository map, and Documentation ownership) and `docs/README.md` (feature navigation) before editing; check `HANDOFF.md` and `git status --short` when resuming work.
+- **Enter through the indexes first (unconditional)**: before any non-trivial task, do both steps in Documentation & Skills (`docs/README.md` routes, `skills/` triggers) and read `README.md` (Terminology, Repository Map, Documentation ownership). When resuming work, read `HANDOFF.md` and check `git status --short`.
 - Read the matching subsystem contract (routed from `docs/README.md`) before editing that area; sync `docs/` + `README.md` whenever API contracts, schemas, env vars, or workflows change, and update `docs/README.md` when adding/renaming docs.
 - Keep `backend/app/schemas/` and FastAPI OpenAPI as the single schema SSOT; add unit tests (with external LLM/network calls mocked) for every new endpoint or schema/provider change.
 - Maintain unidirectional backend layering (`API → Service → Domain / DB`, `Domain` never imports `API`) and keep the React frontend a pure HTTP client without duplicated scheduling or business logic.
@@ -39,13 +45,12 @@ cd frontend && npx tsc --noEmit                      # Frontend type-check (also
 
 ## Documentation & Skills
 
-`docs/` contains:
+This file holds no task-to-document routes: they live in one place so they can grow without growing this file. No agent loads these folders automatically, so before any non-trivial task:
 
-- Specs and architecture (`specs/`), must-follow contracts (`rules/`)
-- Repo-specific step-by-step procedures (`workflows/`) and judgment guides (`guide/`)
-- Design rationale (`design/`), implementation notes (`tech/`), and the portable agent pack (`agents/`: guardrails, provenance, evals, workflows)
+1. **`docs/`**: read `docs/README.md` and open every document it routes the task to. To add a route, edit `docs/README.md`, not this file.
+2. **`skills/`**: this repo has none yet. Once added, list triggers with `grep -H '^description:' skills/*/SKILL.md`; when a description's `Use when ...` matches, read that `SKILL.md` in full and follow it.
 
-Use `docs/README.md` to find the relevant subsystem contract (architecture, backend API & schemas, AI Mentor & LLM providers, review & scheduling UX, agent engineering) before editing. This repo has no `skills/` folder.
+Repo-specific procedures go in `docs/workflows/`; portable, self-contained ones go in `skills/` (placement rules in `docs/README.md`).
 
 ## Repo-wide non-regression invariants
 
