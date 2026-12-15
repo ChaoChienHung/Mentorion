@@ -57,3 +57,9 @@ class EaseFactorUpdateRequest(BaseModel):
 
 class PickPathRequest(BaseModel):
     mode: str = "folder"  # "folder" | "file"
+
+
+class LibraryNoteUpdate(BaseModel):
+    title: Optional[str] = None
+    category: Optional[str] = None
+    content: Optional[str] = None

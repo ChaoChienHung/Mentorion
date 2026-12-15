@@ -7,7 +7,10 @@ import {
   ChevronRight,
   Clock,
   Copy,
+  Loader2,
+  Lock,
   Menu,
+  Pencil,
   Play,
   Plus,
   Search,
@@ -23,7 +26,9 @@ import { UnlinkedQuestionsModal } from "./UnlinkedQuestionsModal";
 import { AiNoteComposerPanel, type StructuredNoteDraft } from "./AiNoteComposerPanel";
 import { ConfirmDialog } from "./FeedbackOverlay";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
+import { getCategorySuffix } from "../utils/category";
 import { toLocalDateStr } from "../utils/date";
+import { readApiError } from "../utils/apiError";
 import { renderMentorionMarkdown } from "../utils/markdown";
 
 interface EditorialReaderViewProps {
@@ -92,6 +97,13 @@ export function EditorialReaderView({
   const [noteSaveError, setNoteSaveError] = useState<string | null>(null);
   const [pendingDeleteNote, setPendingDeleteNote] = useState<Note | null>(null);
   const [deletingNote, setDeletingNote] = useState(false);
+  const [editingNote, setEditingNote] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editCategory, setEditCategory] = useState("General");
+  const [editContent, setEditContent] = useState("");
+  const [editPreview, setEditPreview] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   // Map each note_id to its earliest pending review task date (fallback to note.next_review_date)
   const nextReviewDateByNote = useMemo(() => {
@@ -197,6 +209,60 @@ export function EditorialReaderView({
     () => (activeNote ? renderMentorionMarkdown(activeNote.content || "") : ""),
     [activeNote],
   );
+  const editPreviewHtml = useMemo(
+    () => (editingNote && editPreview ? renderMentorionMarkdown(editContent || "") : ""),
+    [editingNote, editPreview, editContent],
+  );
+
+  const startEditingNote = (note: Note) => {
+    if (!note.is_editable) return;
+    setEditTitle(note.title);
+    setEditCategory(note.category || "General");
+    setEditContent(note.content || "");
+    setEditPreview(false);
+    setEditError(null);
+    setEditingNote(true);
+  };
+
+  const cancelEditingNote = () => {
+    setEditingNote(false);
+    setEditError(null);
+  };
+
+  const handleSaveNoteEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeNote || !activeNote.is_editable || savingEdit) return;
+    const cleanTitle = editTitle.trim();
+    if (!cleanTitle) {
+      setEditError(lang === "zh-Hant" ? "標題不可為空。" : "Title cannot be empty.");
+      return;
+    }
+    setSavingEdit(true);
+    setEditError(null);
+    try {
+      const res = await fetch(`/api/library/notes/${activeNote.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: cleanTitle,
+          category: editCategory.trim() || "General",
+          content: editContent,
+        }),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        const parsed = readApiError(errData, `Failed (${res.status})`);
+        setEditError(parsed.message);
+        return;
+      }
+      setEditingNote(false);
+      onNoteCreated();
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   const handleCopyPrompt = (note: Note) => {
     onCopyQuizPrompt(note);
@@ -530,6 +596,8 @@ export function EditorialReaderView({
                   onClick={() => {
                     setSelectedId(note.id);
                     setQuizOpen(false);
+                    setEditingNote(false);
+                    setEditError(null);
                   }}
                   className="w-full text-left px-6 py-4 hover:bg-zinc-50 transition-colors cursor-pointer flex items-center justify-between gap-4"
                 >
@@ -538,7 +606,7 @@ export function EditorialReaderView({
                       {note.title}
                     </div>
                     <div className="text-xs font-mono text-zinc-400 flex flex-wrap items-center gap-2">
-                      <span>{note.category || "General"}</span>
+                      <span title={note.category || "General"}>{getCategorySuffix(note.category)}</span>
                       <span>·</span>
                       <span>SM-2 · {note.interval_days}d</span>
                       <span>·</span>
@@ -651,6 +719,8 @@ export function EditorialReaderView({
                         } else {
                           setSelectedId(tk.note_id);
                           setQuizOpen(false);
+                          setEditingNote(false);
+                          setEditError(null);
                         }
                         setDrawerOpen(false);
                       }}
@@ -777,6 +847,8 @@ export function EditorialReaderView({
                 if (prevNote) {
                   setSelectedId(prevNote.id);
                   setQuizOpen(false);
+                  setEditingNote(false);
+                  setEditError(null);
                 }
               }}
               className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 disabled:opacity-35 text-xs font-medium text-zinc-800 cursor-pointer"
@@ -791,6 +863,8 @@ export function EditorialReaderView({
                 if (nextNote) {
                   setSelectedId(nextNote.id);
                   setQuizOpen(false);
+                  setEditingNote(false);
+                  setEditError(null);
                 }
               }}
               className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 disabled:opacity-35 text-xs font-medium text-zinc-800 cursor-pointer"
@@ -880,79 +954,227 @@ export function EditorialReaderView({
       </div>
 
       {/* Full-Width Distraction-Free Article Surface */}
-      <article className="max-w-4xl mx-auto rounded-2xl px-8 py-10 md:px-14 md:py-12 bg-white border border-zinc-200">
-        <div className="flex items-center justify-between gap-3 pb-6 mb-8 border-b border-zinc-200">
-          <div>
+      <article className="max-w-4xl mx-auto rounded-2xl px-6 py-8 sm:px-8 sm:py-10 md:px-14 md:py-12 bg-white border border-zinc-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+        <div className="pb-6 mb-8 border-b border-zinc-200/80">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <button
               type="button"
-              onClick={() => setSelectedId(null)}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-900 mb-3 cursor-pointer"
+              onClick={() => {
+                setSelectedId(null);
+                setEditingNote(false);
+                setEditError(null);
+              }}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-900 cursor-pointer"
             >
               <ArrowLeft size={13} />
               <span>{lang === "zh-Hant" ? "返回筆記庫" : "Back to Library"}</span>
             </button>
-            <h1 className="text-3xl md:text-4xl font-bold font-display tracking-tight text-zinc-950">
-              {activeNote.title}
-            </h1>
-            <div className="text-xs font-mono text-zinc-500 flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-3">
-              <span className="px-2 py-0.5 rounded-md bg-zinc-100 border border-zinc-200 text-zinc-700 font-sans font-medium">
-                {activeNote.category || "General"}
-              </span>
-              {activeRevisionForNote && (
+
+            {activeNote.is_editable ? (
+              !editingNote && (
                 <button
                   type="button"
-                  onClick={() => onOpenRevisionTask?.(activeRevisionForNote)}
-                  className="px-2 py-0.5 rounded-md bg-zinc-950 text-white font-sans font-medium cursor-pointer hover:bg-zinc-800 transition-colors"
-                  title={lang === "zh-Hant" ? "點擊開啟本次複習任務視窗" : "Open pending revision task"}
+                  onClick={() => startEditingNote(activeNote)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 hover:border-zinc-400 text-xs font-medium text-zinc-800 transition-colors cursor-pointer"
                 >
-                  {lang === "zh-Hant"
-                    ? `待辦 Revision · ${activeRevisionForNote.scheduled_date}`
-                    : `Pending Revision · ${activeRevisionForNote.scheduled_date}`}
+                  <Pencil size={12} />
+                  <span>{lang === "zh-Hant" ? "編輯筆記" : "Edit Note"}</span>
                 </button>
-              )}
-              <span>
-                {lang === "zh-Hant" ? "上次複習" : "Last Reviewed"}:{" "}
-                <strong className="text-zinc-900">
-                  {activeNote.last_reviewed_at
-                    ? activeNote.last_reviewed_at.slice(0, 10)
-                    : "-"}
-                </strong>
+              )
+            ) : (
+              <span
+                title={
+                  lang === "zh-Hant"
+                    ? "此筆記來自外部唯讀資料庫（如 Nexus）；請於原系統修改後再同步更新"
+                    : "Read-only external vault note; edit in its source vault and re-sync"
+                }
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-100 border border-zinc-200/80 text-[11px] font-medium text-zinc-500"
+              >
+                <Lock size={11} />
+                <span>{lang === "zh-Hant" ? "唯讀（外部來源）" : "Read-only (External)"}</span>
               </span>
-              <span>·</span>
-              <span>
-                {lang === "zh-Hant" ? "下次排程" : "Next"}:{" "}
-                <strong className="text-zinc-900">
-                  {nextReviewDateByNote.get(activeNote.id) ||
-                    (!activeNote.next_review_date && activeNote.interval_days >= 365
-                      ? lang === "zh-Hant"
-                        ? "已畢業"
-                        : "Graduated"
-                      : "-")}
-                </strong>
-              </span>
-              <span>·</span>
-              <span>
-                {lang === "zh-Hant" ? "系列累計完成" : "Completed"}{" "}
-                <strong className="text-zinc-900">
-                  {activeNote.completed_tasks ?? activeNote.repetitions}
-                </strong>
-              </span>
-              <span>·</span>
-              <span>Ease {activeNote.ease_factor.toFixed(2)}</span>
-              <span>·</span>
-              <span>Interval {activeNote.interval_days}d</span>
-            </div>
+            )}
+          </div>
+
+          <h1 className="text-3xl md:text-4xl font-bold font-display tracking-tight text-zinc-950">
+            {activeNote.title}
+          </h1>
+          <div className="text-xs font-mono text-zinc-500 flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-3">
+            <span className="px-2 py-0.5 rounded-md bg-zinc-100 border border-zinc-200 text-zinc-700 font-sans font-medium">
+              {activeNote.category || "General"}
+            </span>
+            {activeRevisionForNote && (
+              <button
+                type="button"
+                onClick={() => onOpenRevisionTask?.(activeRevisionForNote)}
+                className="px-2 py-0.5 rounded-md bg-zinc-950 text-white font-sans font-medium cursor-pointer hover:bg-zinc-800 transition-colors"
+                title={lang === "zh-Hant" ? "點擊開啟本次複習任務視窗" : "Open pending revision task"}
+              >
+                {lang === "zh-Hant"
+                  ? `待辦 Revision · ${activeRevisionForNote.scheduled_date}`
+                  : `Pending Revision · ${activeRevisionForNote.scheduled_date}`}
+              </button>
+            )}
+            <span>
+              {lang === "zh-Hant" ? "上次複習" : "Last Reviewed"}:{" "}
+              <strong className="text-zinc-900">
+                {activeNote.last_reviewed_at
+                  ? activeNote.last_reviewed_at.slice(0, 10)
+                  : "-"}
+              </strong>
+            </span>
+            <span>·</span>
+            <span>
+              {lang === "zh-Hant" ? "下次排程" : "Next"}:{" "}
+              <strong className="text-zinc-900">
+                {nextReviewDateByNote.get(activeNote.id) ||
+                  (!activeNote.next_review_date && activeNote.interval_days >= 365
+                    ? lang === "zh-Hant"
+                      ? "已畢業"
+                      : "Graduated"
+                    : "-")}
+              </strong>
+            </span>
+            <span>·</span>
+            <span>
+              {lang === "zh-Hant" ? "系列累計完成" : "Completed"}{" "}
+              <strong className="text-zinc-900">
+                {activeNote.completed_tasks ?? activeNote.repetitions}
+              </strong>
+            </span>
+            <span>·</span>
+            <span>Ease {activeNote.ease_factor.toFixed(2)}</span>
+            <span>·</span>
+            <span>Interval {activeNote.interval_days}d</span>
           </div>
         </div>
 
-        <div
-          className="editorial-prose max-w-none"
-          dangerouslySetInnerHTML={{
-            __html:
-              renderedHtml ||
-              `<p style="color:var(--ed-text-muted)">此筆記尚無內文。</p>`,
-          }}
-        />
+        {editingNote && activeNote.is_editable ? (
+          <form onSubmit={(e) => void handleSaveNoteEdit(e)} className="space-y-5">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider">
+                  {lang === "zh-Hant" ? "標題" : "Title"}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className="w-full px-4 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider">
+                  {lang === "zh-Hant" ? "分類路徑" : "Category"}
+                </label>
+                <input
+                  type="text"
+                  value={editCategory}
+                  onChange={(e) => setEditCategory(e.target.value)}
+                  className="w-full px-4 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
+                  {lang === "zh-Hant" ? "Markdown 內容" : "Markdown Content"}
+                </label>
+                <div className="inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setEditPreview(false)}
+                    className={`px-3 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                      !editPreview ? "bg-white text-zinc-950 shadow-xs" : "text-zinc-500 hover:text-zinc-900"
+                    }`}
+                  >
+                    {lang === "zh-Hant" ? "撰寫" : "Write"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditPreview(true)}
+                    className={`px-3 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                      editPreview ? "bg-white text-zinc-950 shadow-xs" : "text-zinc-500 hover:text-zinc-900"
+                    }`}
+                  >
+                    {lang === "zh-Hant" ? "預覽" : "Preview"}
+                  </button>
+                </div>
+              </div>
+
+              {!editPreview ? (
+                <textarea
+                  rows={18}
+                  value={editContent}
+                  onChange={(e) => setEditContent(e.target.value)}
+                  className="w-full px-4 py-3 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm font-mono leading-relaxed"
+                />
+              ) : (
+                <div
+                  className="editorial-prose max-w-none min-h-[24rem] rounded-xl border border-zinc-200 bg-zinc-50/40 px-6 py-5"
+                  dangerouslySetInnerHTML={{
+                    __html:
+                      editPreviewHtml ||
+                      `<p style="color:var(--ed-text-muted)">${
+                        lang === "zh-Hant" ? "（尚無內容可預覽）" : "(Nothing to preview)"
+                      }</p>`,
+                  }}
+                />
+              )}
+            </div>
+
+            {editError && (
+              <div className="rounded-xl border border-zinc-900 bg-zinc-50 px-4 py-3 text-xs text-zinc-900">
+                {editError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-100">
+              <span className="text-[11px] font-mono text-zinc-400">
+                {lang === "zh-Hant"
+                  ? "儲存將同步更新本地 .md 與 SQLite，並完整保留 SM-2 排程與題庫。"
+                  : "Updates local .md & SQLite while preserving SM-2 schedule and questions."}
+              </span>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={savingEdit}
+                  onClick={cancelEditingNote}
+                  className="px-4 py-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-xs font-medium text-zinc-700 cursor-pointer"
+                >
+                  {lang === "zh-Hant" ? "取消" : "Cancel"}
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+                >
+                  {savingEdit && <Loader2 size={13} className="animate-spin" />}
+                  <span>
+                    {savingEdit
+                      ? lang === "zh-Hant"
+                        ? "儲存中..."
+                        : "Saving..."
+                      : lang === "zh-Hant"
+                        ? "儲存變更"
+                        : "Save Changes"}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </form>
+        ) : (
+          <div
+            className="editorial-prose max-w-none"
+            dangerouslySetInnerHTML={{
+              __html:
+                renderedHtml ||
+                `<p style="color:var(--ed-text-muted)">此筆記尚無內文。</p>`,
+            }}
+          />
+        )}
 
       </article>
 

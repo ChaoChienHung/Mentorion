@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Check, Loader2, Search, Shuffle } from "lucide-react";
 import type { MentorionLang } from "../i18n";
 import type { Note, QuestionMasteryItem, QuizQuestion, Task } from "../types";
+import { getCategorySuffix } from "../utils/category";
 import { toLocalDateStr } from "../utils/date";
 import { QuizPanel } from "./QuizPanel";
 import { QuizSetupPanel } from "./QuizSetupPanel";
@@ -258,8 +259,8 @@ export function InterleavedPracticeView({
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="text-xs font-semibold truncate">{note.title}</div>
                       <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-mono">
-                        <span className={picked ? "text-zinc-300" : "text-zinc-500"}>
-                          {note.category} · {qCount} {zh ? "題" : "qs"}
+                        <span className={picked ? "text-zinc-300" : "text-zinc-500"} title={note.category}>
+                          {getCategorySuffix(note.category)} · {qCount} {zh ? "題" : "qs"}
                         </span>
                         <span
                           className={`px-1.5 py-0.5 rounded ${

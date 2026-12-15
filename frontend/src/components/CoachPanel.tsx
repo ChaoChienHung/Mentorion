@@ -18,6 +18,7 @@ import {
 import type { Note } from "../types";
 import type { MentorionLang } from "../i18n";
 import { CustomSelect } from "./CustomSelect";
+import { getCategorySuffix } from "../utils/category";
 
 interface LLMProviderInfo {
   id: string;
@@ -647,7 +648,7 @@ export function CoachPanel({ notes, lang, onRefreshData }: CoachPanelProps) {
                 options={notes.map((n) => ({
                   value: String(n.id),
                   label: n.title,
-                  description: n.category,
+                  description: getCategorySuffix(n.category),
                 }))}
               />
             ) : (
@@ -1117,7 +1118,7 @@ export function CoachPanel({ notes, lang, onRefreshData }: CoachPanelProps) {
               options={notes.map((n) => ({
                 value: String(n.id),
                 label: n.title,
-                description: n.category,
+                description: getCategorySuffix(n.category),
               }))}
             />
           </div>

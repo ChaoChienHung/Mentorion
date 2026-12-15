@@ -30,8 +30,14 @@ from ....domain.note_synthesizer import (
 )
 from ....domain.question_bank import append_questions_for_note, unlink_questions_for_note
 from ....domain.schema_source import (
+    MENTORION_NATIVE_ID_PREFIX,
     SCHEMAS_DIR,
     DocumentSchemaMapping,
+    FailedSourceDocument,
+    build_mentorion_note_id,
+    is_mentorion_native_note,
+    is_note_editable,
+    is_path_within_dir,
     list_available_schemas,
     load_schema_by_name,
     parse_simple_yaml_frontmatter,
@@ -39,6 +45,7 @@ from ....domain.schema_source import (
 )
 from ....schemas.library import (
     EaseFactorUpdateRequest,
+    LibraryNoteUpdate,
     MarkReviewedRequest,
     PickPathRequest,
     SchemaMappingRequest,
@@ -135,10 +142,47 @@ def import_schema_sync(
     user_id = current_user.id if current_user else 1
     today_str = datetime.now().strftime("%Y-%m-%d")
     now_iso = _utc_now_iso()
+    library_dir = settings.LIBRARY_DIR
     created_count = 0
     updated_count = 0
 
+    matched_source = (
+        db.query(DBSchemaSource)
+        .filter(DBSchemaSource.source_dir == payload.source_dir)
+        .first()
+    )
+    if not matched_source:
+        try:
+            req_resolved = Path(os.path.expanduser(payload.source_dir)).resolve()
+            matched_source = next(
+                (
+                    src
+                    for src in db.query(DBSchemaSource).all()
+                    if Path(os.path.expanduser(src.source_dir)).resolve() == req_resolved
+                ),
+                None,
+            )
+        except OSError:
+            matched_source = None
+    matched_source_id = matched_source.id if matched_source else None
+
     for doc in docs:
+        doc_abs_path = doc.abs_path or doc.rel_path
+        doc_in_library_dir = is_path_within_dir(doc_abs_path, library_dir)
+        doc_id_lower = (doc.source_doc_id or "").strip().lower()
+
+        if not doc_in_library_dir and doc_id_lower.startswith(MENTORION_NATIVE_ID_PREFIX):
+            failed.append(
+                FailedSourceDocument(
+                    path=doc.rel_path,
+                    reason=(
+                        f"Reserved ID prefix '{MENTORION_NATIVE_ID_PREFIX}' is restricted "
+                        f"to Mentorion-native notes (got '{doc.source_doc_id}')."
+                    ),
+                )
+            )
+            continue
+
         existing = (
             db.query(DBNote)
             .filter(
@@ -147,17 +191,36 @@ def import_schema_sync(
             )
             .first()
         )
+        if (
+            existing
+            and not doc_in_library_dir
+            and is_mentorion_native_note(existing.source_doc_id, existing.file_path, library_dir)
+        ):
+            failed.append(
+                FailedSourceDocument(
+                    path=doc.rel_path,
+                    reason=(
+                        f"ID collision with Mentorion-native note '{existing.title}' "
+                        f"(source_doc_id='{doc.source_doc_id}'); skipped to prevent overwrite."
+                    ),
+                )
+            )
+            continue
+
         if existing:
             existing.title = doc.title
             existing.content = doc.body
             existing.category = doc.category
-            existing.file_path = doc.abs_path or doc.rel_path
+            existing.file_path = doc_abs_path
+            if matched_source_id and not doc_in_library_dir and existing.source_id is None:
+                existing.source_id = matched_source_id
             updated_count += 1
         else:
             note = DBNote(
                 user_id=user_id,
+                source_id=matched_source_id if not doc_in_library_dir else None,
                 source_doc_id=doc.source_doc_id,
-                file_path=doc.abs_path or doc.rel_path,
+                file_path=doc_abs_path,
                 question_ids=[],
                 title=doc.title,
                 content=doc.body,
@@ -251,7 +314,7 @@ def create_library_note(
         md_path = lib_dir / f"{slug}.md"
         suffix += 1
 
-    doc_id = f"note.{slug.replace('-', '_')}"
+    doc_id = build_mentorion_note_id(slug)
     fm_lines = [
         "---",
         f"id: {doc_id}",
@@ -295,6 +358,7 @@ def create_library_note(
         "category": note.category,
         "file_path": note.file_path,
         "source_doc_id": note.source_doc_id,
+        "is_editable": True,
         "questions_added": questions_added,
         "questions_skipped": questions_skipped,
     }
@@ -374,7 +438,7 @@ def mark_source_doc_reviewed(
         )
         .first()
     )
-    if not note:
+    if not note or is_mentorion_native_note(note.source_doc_id, note.file_path, settings.LIBRARY_DIR):
         return {"ok": True, "synced": False, "reason": "note_not_registered"}
 
     now_iso = _utc_now_iso()
@@ -529,6 +593,81 @@ def check_path_integrity(db: Session = Depends(get_db)):
     }
 
 
+@router.patch("/library/notes/{note_id}")
+def update_library_note(
+    note_id: int,
+    payload: LibraryNoteUpdate,
+    db: Session = Depends(get_db),
+    current_user: Optional[DBUser] = Depends(get_current_user_optional),
+):
+    """
+    Updates a Mentorion-native note's title, category, and/or content in SQLite
+    and its paired file inside `LIBRARY_DIR`, while keeping external vaults read-only.
+    """
+    user_id = current_user.id if current_user else 1
+    note = (
+        db.query(DBNote)
+        .filter(DBNote.id == note_id, DBNote.user_id == user_id)
+        .first()
+    )
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found")
+    if not is_note_editable(
+        note.source_id,
+        note.source_doc_id,
+        note.file_path,
+        settings.LIBRARY_DIR,
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="External vault notes are read-only in Mentorion. Edit the source file in your external vault and re-sync.",
+        )
+
+    if payload.title is not None:
+        clean_title = payload.title.strip()
+        if not clean_title:
+            raise HTTPException(status_code=400, detail="Note title cannot be empty.")
+        note.title = clean_title
+    if payload.category is not None:
+        note.category = payload.category.strip() or "General"
+    if payload.content is not None:
+        note.content = payload.content
+
+    if note.file_path and is_path_within_dir(note.file_path, settings.LIBRARY_DIR):
+        md_path = Path(os.path.expanduser(note.file_path)).resolve()
+        existing_fm: dict = {}
+        if md_path.is_file():
+            existing_fm, _ = parse_simple_yaml_frontmatter(md_path.read_text(encoding="utf-8"))
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        fm_id = str(existing_fm.get("id") or note.source_doc_id or build_mentorion_note_id(note.title)).strip()
+        fm_created = str(existing_fm.get("created") or note.first_date or today_str).strip()
+        fm_lines = [
+            "---",
+            f"id: {fm_id}",
+            f'title: "{note.title.replace(chr(34), chr(39))}"',
+            f'category: "{note.category.replace(chr(34), chr(39))}"',
+            f"created: {fm_created}",
+            f"updated: {today_str}",
+            "---",
+            "",
+            note.content or "",
+        ]
+        md_path.parent.mkdir(parents=True, exist_ok=True)
+        md_path.write_text("\n".join(fm_lines).rstrip() + "\n", encoding="utf-8")
+
+    db.commit()
+    db.refresh(note)
+    return {
+        "id": note.id,
+        "title": note.title,
+        "category": note.category,
+        "content": note.content,
+        "file_path": note.file_path,
+        "source_doc_id": note.source_doc_id,
+        "is_editable": True,
+    }
+
+
 @router.patch("/library/notes/{note_id}/path")
 def update_library_note_path(
     note_id: int,
@@ -628,7 +767,8 @@ def list_tracked_sources(
             next_review_date=n.next_review_date,
         )
         for n in notes
-        if n.source_doc_id or n.file_path
+        if (n.source_doc_id or n.file_path)
+        and not is_mentorion_native_note(n.source_doc_id, n.file_path, settings.LIBRARY_DIR)
     ]
 
 
@@ -651,11 +791,18 @@ def record_review_by_source(
         .filter(DBNote.source_doc_id == payload.source_doc_id, DBNote.user_id == current_user.id)
         .first()
     )
+    if note and is_mentorion_native_note(note.source_doc_id, note.file_path, settings.LIBRARY_DIR):
+        note = None
     if not note and payload.file_path:
         norm_suffix = payload.file_path.replace("\\", "/").lstrip("/")
         candidates = db.query(DBNote).filter(DBNote.user_id == current_user.id, DBNote.file_path.isnot(None)).all()
         note = next(
-            (n for n in candidates if (n.file_path or "").replace("\\", "/").endswith(norm_suffix)),
+            (
+                n
+                for n in candidates
+                if (n.file_path or "").replace("\\", "/").endswith(norm_suffix)
+                and not is_mentorion_native_note(n.source_doc_id, n.file_path, settings.LIBRARY_DIR)
+            ),
             None,
         )
 

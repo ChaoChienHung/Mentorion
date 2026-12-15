@@ -4,6 +4,7 @@ import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 import { ConfirmDialog } from "./FeedbackOverlay";
 import { CustomSelect } from "./CustomSelect";
+import { getCategorySuffix } from "../utils/category";
 import { getQuestionTypeLabel } from "../utils/questionMeta";
 
 interface UnlinkedQuestionsModalProps {
@@ -288,7 +289,7 @@ export function UnlinkedQuestionsModal({
                 placeholder={zh ? "沒有符合的筆記" : "No matching notes"}
                 options={selectableNotes.map((n) => ({
                   value: String(n.id),
-                  label: `${n.title} (${n.category || "General"})`,
+                  label: `${n.title} (${getCategorySuffix(n.category)})`,
                 }))}
               />
 

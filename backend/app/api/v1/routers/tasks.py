@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
 
+from ....core.config import settings
 from ....db.dependency import get_db
 from ....db.models import (
     DailyStudySettings as DBDailyStudySettings,
@@ -21,6 +22,7 @@ from ....db.models import (
 )
 from ....domain.daily_mode import compute_daily_mode_status, counting_window
 from ....domain.question_bank import unlink_questions_for_note
+from ....domain.schema_source import is_note_editable
 from ....schemas.daily_mode import DEFAULT_DAILY_TARGET, DailyModeSettings, DailyModeStatus
 from ....schemas.library import PracticeLogRequest, ScheduleFromLibraryRequest
 from ....schemas.task import TaskDateUpdate, TaskDateUpdateResponse
@@ -47,7 +49,7 @@ def get_notes(db: Session = Depends(get_db), current_user: DBUser = Depends(get_
     sql = """
         SELECT n.id, n.title, n.content, n.category, n.type, n.pattern,
                n.created_at, n.first_date, n.ease_factor, n.interval_days, n.repetitions,
-               n.last_reviewed_at, n.next_review_date, n.file_path, n.source_doc_id, n.question_ids,
+               n.last_reviewed_at, n.next_review_date, n.file_path, n.source_id, n.source_doc_id, n.question_ids,
                (SELECT COUNT(*) FROM study_completions sc WHERE sc.note_id = n.id) as completed_tasks,
                (SELECT COUNT(*) FROM tasks t WHERE t.note_id = n.id AND t.is_completed = 0) as pending_tasks
         FROM notes n
@@ -74,6 +76,12 @@ def get_notes(db: Session = Depends(get_db), current_user: DBUser = Depends(get_
                 item["question_ids"] = []
         elif not isinstance(raw_qids, list):
             item["question_ids"] = []
+        item["is_editable"] = is_note_editable(
+            item.get("source_id"),
+            item.get("source_doc_id"),
+            item.get("file_path"),
+            settings.LIBRARY_DIR,
+        )
         notes_out.append(item)
     return notes_out
 

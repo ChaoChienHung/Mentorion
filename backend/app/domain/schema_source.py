@@ -3,11 +3,61 @@ from __future__ import annotations
 import json
 import os
 import re
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 SCHEMAS_DIR = Path(__file__).resolve().parents[3] / "schemas"
+MENTORION_NATIVE_ID_PREFIX = "mentorion."
+
+
+def build_mentorion_note_id(slug: str) -> str:
+    """Build a collision-free `source_doc_id` inside Mentorion's reserved namespace."""
+    norm = re.sub(r"[^\w\u4e00-\u9fff]+", "_", slug.strip().lower()).strip("_") or "untitled"
+    return f"{MENTORION_NATIVE_ID_PREFIX}{norm}_{uuid.uuid4().hex[:8]}"
+
+
+def is_path_within_dir(file_path: Optional[str], base_dir: str | Path) -> bool:
+    """Return True when `file_path` resolves cleanly inside `base_dir`."""
+    if not file_path:
+        return False
+    try:
+        resolved_file = Path(os.path.expanduser(file_path)).resolve()
+        resolved_base = Path(os.path.expanduser(str(base_dir))).resolve()
+        return resolved_file.is_relative_to(resolved_base)
+    except (ValueError, OSError):
+        return False
+
+
+def is_mentorion_native_note(
+    source_doc_id: Optional[str],
+    file_path: Optional[str],
+    library_dir: str | Path,
+) -> bool:
+    """Identify Mentorion-native notes (both `mentorion.*` and legacy `note.*` inside `LIBRARY_DIR`)."""
+    doc_id = (source_doc_id or "").strip().lower()
+    if doc_id.startswith(MENTORION_NATIVE_ID_PREFIX):
+        return True
+    return is_path_within_dir(file_path, library_dir)
+
+
+def is_note_editable(
+    source_id: Optional[int],
+    source_doc_id: Optional[str],
+    file_path: Optional[str],
+    library_dir: str | Path,
+) -> bool:
+    """
+    Allow edits strictly for Mentorion-owned notes while keeping external vaults read-only.
+    Notes linked to an external `schema_sources` record or pointing outside `LIBRARY_DIR` are read-only.
+    """
+    if source_id is not None:
+        return False
+    if file_path:
+        return is_path_within_dir(file_path, library_dir)
+    doc_id = (source_doc_id or "").strip().lower()
+    return (not doc_id) or doc_id.startswith(MENTORION_NATIVE_ID_PREFIX)
 
 
 @dataclass

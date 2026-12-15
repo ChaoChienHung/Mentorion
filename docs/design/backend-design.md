@@ -63,3 +63,8 @@ Currently, it returns the full `Note` object, mainly because the `success` flag 
   - **決策**：`user.py` 改用 `ConfigDict(from_attributes=True)`、`main.py` 以 `lifespan` 取代 `@app.on_event("startup")`、`security.py` 與 `dependencies.py` 改用 `datetime.now(timezone.utc)`、`setup.cfg` 明確鎖定 `asyncio_default_fixture_loop_scope = function`，消除版本升級警告。
 - **`dev:lan` 安全邊界取捨**：
   - **決策與權衡**：前端 `npm run dev:lan`（`vite --host`）僅作為單人／受信任區域網路開發測試用途，經 Vite 代理連線至僅監聽 `127.0.0.1` 的 FastAPI 後端；因維持本地免登入牆的單人核心原則，不開放對外公網暴露（跨網路存取建議走 Tailscale 或額外驗證）。
+- **原生筆記 `mentorion.*` 命名空間隔離與外部同步防撞守衛**：
+  - **背景與問題**：過去 Mentorion 自建筆記使用 `note.<slug>` 作為 `source_doc_id`，且 `POST /api/schema-sync/import` 僅以 `(user_id, source_doc_id)` 查找重疊紀錄。若外部 Vault（如 Nexus）剛好出現同名 ID，重新同步會靜默覆蓋 Mentorion 原生筆記在 SQLite 中的內容與路徑。
+  - **決策與取捨**：自建筆記改採保留前綴 `mentorion.<slug>_<8碼隨機 hex>` 隔離命名空間；並在 `schema_source.py` 提供 `is_mentorion_native_note` 同時檢查 `mentorion.*` 與 `file_path` 是否位於 `LIBRARY_DIR`（一併保護既有的舊版 `note.*` 本地筆記）。`import_schema_sync` 遇外部來源冒用 `mentorion.*` 或撞及原生筆記時直接列入 `failed[]` 並略過寫入，外部審核端點（`tracked-sources`、`record-by-source`、`mark-reviewed`）亦完全忽略原生筆記。
+- **自建筆記可編輯 vs. 外部 Vault 絕對唯讀**：
+  - **決策與權衡**：外部 Vault 筆記的 SSOT 在外部系統（如 Nexus），在 Mentorion 一律保持唯讀；而 Mentorion 自建筆記的 SSOT 是本機 `LIBRARY_DIR/*.md` 與 SQLite，由後端 `is_note_editable()` 判定並透過 `GET /api/notes` 輸出 `is_editable`，`PATCH /api/library/notes/{note_id}` 僅允許更新自建筆記並完整保留 SM-2 排程與題庫連結，對外部筆記強制回傳 `403`。
