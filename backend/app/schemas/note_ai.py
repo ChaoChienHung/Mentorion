@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+from typing import List, Literal, Optional
+from pydantic import BaseModel, Field
+
+from .quiz import QuestionDifficulty, QuestionType, QuizQuestionItem
+
+
+class LibraryNoteCreate(BaseModel):
+    title: str
+    content: str = ""
+    category: str = "General"
+    questions: List[QuizQuestionItem] = Field(default_factory=list)
+
+
+class NoteAiPromptRequest(BaseModel):
+    """Prompt Bridge: build a copyable note-structuring prompt for any external LLM."""
+
+    source_material: str = ""
+    title_hint: Optional[str] = None
+    category_hint: Optional[str] = None
+    include_questions: bool = False
+    question_count: int = Field(default=5, ge=1, le=20)
+    question_types: List[QuestionType] = Field(
+        default_factory=lambda: ["mcq", "short_answer"],
+        min_length=1,
+    )
+    difficulty: Optional[QuestionDifficulty] = None
+    language: Optional[str] = "zh-Hant"
+    question_language: Optional[str] = None
+    prompt_language: Optional[Literal["en", "zh-Hant"]] = None
+
+
+class NoteAiPromptResponse(BaseModel):
+    prompt: str
+
+
+class NoteAiGenerateRequest(BaseModel):
+    """Direct LLM API call to structure raw material into a library note (+ optional questions)."""
+
+    source_material: str
+    title_hint: Optional[str] = None
+    category_hint: Optional[str] = None
+    include_questions: bool = False
+    question_count: int = Field(default=5, ge=1, le=10)
+    question_types: List[QuestionType] = Field(
+        default_factory=lambda: ["mcq", "short_answer"],
+        min_length=1,
+    )
+    difficulty: Optional[QuestionDifficulty] = None
+    language: Optional[str] = "zh-Hant"
+    question_language: Optional[str] = None
+
+
+class NoteAiParseRequest(BaseModel):
+    """Prompt Bridge: parse an external LLM's structured note reply (+ optional questions)."""
+
+    text: str
+    fallback_title: Optional[str] = None
+    fallback_category: Optional[str] = None
+
+
+class NoteAiStructuredResult(BaseModel):
+    title: str = Field(..., min_length=1)
+    category: str = "General"
+    content: str = Field(..., min_length=1)
+    questions: List[QuizQuestionItem] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)

@@ -50,3 +50,16 @@ Actual data (uploaded files, notes, AI outputs) should be stored outside `app`, 
 Currently, it returns the full `Note` object, mainly because the `success` flag and `error_messages` are needed. This approach is acceptable.
    - Alternative approach: The QA generation could be separated to return just a `List[QA]` or a `Dict[str, str]`, which would make the design cleaner and more modular.
    - For now, returning the full `Note` object is fine.
+
+## 2026-12 架構決策與取捨（Tradeoffs）
+
+- **單體路由拆分與相容性聚合器**：
+  - **背景與問題**：`backend/app/api/v1/routes.py` 累積至 3,601 行（80 個端點），並夾帶 inline Pydantic 請求模型，違反 Schema SSOT 且大幅增加維護與測試定位成本。
+  - **決策與取捨**：依領域拆分為 `backend/app/api/v1/routers/`（`auth.py`、`scrape.py`、`tasks.py`、`library.py`、`quiz.py`、`coach.py`、`resources.py`）與 `helpers.py`；原 `routes.py` 縮減為 19 行的相容性聚合器，繼續 re-export `router`、`_sync_study_completions_for_user` 與 `note_service` 以降低既有匯入斷裂風險。同步將路由內 inline 請求模型收斂至 `backend/app/schemas/library.py` 與 `backend/app/schemas/quiz.py`，維持 `API → Service → Domain/DB` 單向分層與 OpenAPI SSOT。
+- **AI 結構化整理（LLM API + 4-backtick Prompt Bridge）與因果推導鏈**：
+  - **背景與問題**：使用者希望以專業且免設定 API Key 也能運作的方式整理學習筆記（含 `->` 因果推導鏈與可選題目），且過去以三反引號包裹 Markdown 時，一旦內文包含程式碼區塊便會提前閉合外框，迫使舊版 Prompt 禁止使用標題、粗體與標準程式碼區塊。
+  - **決策與取捨**：實作雙軌流程（`backend/app/schemas/note_ai.py`、`backend/app/domain/note_synthesizer.py`）——有 API Key 時透過 `BaseLLMProvider` 呼叫 `submit_structured_note` tool；無 Key 或慣用瀏覽器端 LLM 時走不呼叫模型的 Prompt Bridge（`POST /api/library/notes/ai-prompt` + `/ai-parse`）。Prompt Bridge 統一改用四反引號（````` ````markdown `````）外框與可選 `<!-- mentorion-questions -->` JSON 區塊，得以完整保留真實 Markdown／LaTeX 語法並向下相容三反引號；題目生成支援獨立 `question_language`，且與出題引擎共用 `quiz_engine._question_rules` 避免規則分叉。
+- **Python 3.12 / Pydantic v2 / FastAPI 棄用 API 清理**：
+  - **決策**：`user.py` 改用 `ConfigDict(from_attributes=True)`、`main.py` 以 `lifespan` 取代 `@app.on_event("startup")`、`security.py` 與 `dependencies.py` 改用 `datetime.now(timezone.utc)`、`setup.cfg` 明確鎖定 `asyncio_default_fixture_loop_scope = function`，消除版本升級警告。
+- **`dev:lan` 安全邊界取捨**：
+  - **決策與權衡**：前端 `npm run dev:lan`（`vite --host`）僅作為單人／受信任區域網路開發測試用途，經 Vite 代理連線至僅監聽 `127.0.0.1` 的 FastAPI 後端；因維持本地免登入牆的單人核心原則，不開放對外公網暴露（跨網路存取建議走 Tailscale 或額外驗證）。

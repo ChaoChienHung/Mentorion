@@ -2,11 +2,10 @@
 
 ## 快照（Snapshot）
 
-- Updated: 2026-12-14. Branch: `main`.
-- Stopping point: (1) 完成任務紀錄解耦為獨立不可變帳本表 `study_completions`（`dad47a77`，已 push）；(2) 新增「未連結題目隔離區（Unlinked Questions Pool）」：`DELETE /api/notes/{id}`、`/api/library/notes/{note_id}` 與 `POST /api/notes/{note_id}/questions/{question_id}/unlink` 主動將題目轉入未連結區（保留 `former_note_title` / `former_source_doc_id` 與 `question_mastery`），並提供 `GET /api/questions/unlinked`、`POST /api/questions/unlinked/reassign`、`POST /api/questions/unlinked/delete` 及前端 `UnlinkedQuestionsModal.tsx`（含自我修復懸空孤兒題），已驗證並提交。前兩項每日學習模式與 AI 出題 Prompt Bridge（`c9ea37f7`）見 `REVIEW.md`。
-- 2026-12-14 追加：新增 `frontend` 的 `npm run dev:lan`（`vite --host`），手機在同一網路（熱點）可用電腦區網 IP 開啟；後端仍只聽 127.0.0.1。已用區網 IP 驗證頁面、`/health`、`/api/llm/status` 經 Vite 轉發為 200，後端直連區網被拒；尚未在實機手機上操作。Tailscale 記在 `TODO.md` 討論區。
-- 2026-12-14 再追加（未提交）：多選題 `multi_select`、統一錯誤格式（`core/errors.py`）、題庫匯出 CSV／Markdown、月曆「隱藏已完成」、`npm audit fix`（剩 firebase 4 個）、刪除未用的 `api/notes.js`；細節、驗證與架構建議見 `REVIEW.md` 第一項。pytest 129、tsc、lint、build 通過；這批 UI 已用暫時資料在瀏覽器桌面與 375px 點過。
-- Working tree: 用 `git status --short` 確認。
+- Updated: 2026-12-15. Branch: `main`.
+- Stopping point: (1) 完成「AI 結構化整理」雙軌流程（`schemas/note_ai.py`、`domain/note_synthesizer.py`、`AiNoteComposerPanel.tsx`：支援 LLM API 直呼與四反引號 ````markdown Prompt Bridge、`->` 因果推導鏈、可選題目與獨立 `question_language`，原出題流程同步支援直接 append 與 Prompt 橋接）；(2) 完成 Soft Studio Minimal 介面元件（自研 portal `CustomDatePicker`、`CustomSelect`、`GenreFilterDropdown`）與 375px 手機版月曆格線修正；(3) 完成前後端重構與技術債清理：`routes.py`（3,601→19 行）拆為 7 個領域路由 + Schemas SSOT + Python/Pydantic/FastAPI 棄用清理；`App.tsx`（2,482→1,191 行）拆出 4 大視圖與 `React.lazy()` + 動態 `firebase` import（主 bundle `1,229.27 kB`→`264.36 kB`）、卸載 `bootstrap`、導入 `typescript-eslint`；(4) 已同步技術決策與取捨至 `docs/tech/refactor-log.md`、`docs/design/` 與 `docs/agents/provenance.md`。
+- 驗證狀態：`./venv/bin/python -m pytest backend/app/tests`（137 passed）、`npx tsc --noEmit`、`npm run lint`（0 errors）、`npm run build` 全部通過；即時瀏覽器互動檢查（桌面／375px）因本機未開啟 Chrome remote debugging（`DevToolsActivePort`）暫未執行。
+- Working tree: 已整理並準備提交本次功能／重構／文件同步變更；作者原有的 `REVIEW.md`、`TODO.md`、`tools/check_docs.py` 未更動、留於本地工作區。
 
 ## 進行中工作（In-progress work）
 

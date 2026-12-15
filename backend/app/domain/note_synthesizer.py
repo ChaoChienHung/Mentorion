@@ -1,0 +1,524 @@
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, Dict, List, Optional, Sequence
+
+from ..core.llm import BaseLLMProvider, ToolSpec, require_active_provider
+from ..schemas.note_ai import NoteAiStructuredResult
+from ..schemas.quiz import QuestionDifficulty, QuestionType, QuizQuestionItem
+from .quiz_engine import (
+    _BRIDGE_EXAMPLES,
+    _question_rules,
+    QUIZ_FUNCTION_DECLARATION,
+    parse_pasted_questions,
+    validate_questions,
+)
+from .schema_source import parse_simple_yaml_frontmatter
+
+_SENTINEL = "<!-- mentorion-questions -->"
+_SENTINEL_RE = re.compile(r"<!--\s*mentorion-questions\s*-->", re.IGNORECASE)
+_JSON_FENCE_RE = re.compile(r"```json\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
+_H1_RE = re.compile(r"^#\s+(.+?)\s*$", re.MULTILINE)
+_TOP_FM_RE = re.compile(r"^---\s*\n(.*?)\n---", re.DOTALL | re.MULTILINE)
+
+
+def _infer_h1_title(markdown_body: str) -> str:
+    match = _H1_RE.search(markdown_body)
+    if not match:
+        return ""
+    heading = match.group(1).strip().rstrip("#").strip()
+    return heading.strip("*_`\"' ")
+
+
+_OUTER_FENCE_OPEN_RE = re.compile(r"^(`{3,})(?:markdown|md)?[ \t]*$", re.IGNORECASE)
+_OUTER_FENCE_4_START_RE = re.compile(r"^(`{4,})(?:markdown|md)?[ \t]*\r?\n", re.MULTILINE | re.IGNORECASE)
+_OUTER_FENCE_4_END_RE = re.compile(r"^(`{4,})[ \t]*$", re.MULTILINE)
+
+
+def _unwrap_outer_markdown_fence(text: str) -> str:
+    stripped = text.strip()
+    lines = stripped.splitlines()
+    if len(lines) >= 3:
+        open_m = _OUTER_FENCE_OPEN_RE.match(lines[0].strip())
+        close_line = lines[-1].strip()
+        if open_m and re.fullmatch(r"`{3,}", close_line) and len(close_line) >= len(open_m.group(1)):
+            return "\n".join(lines[1:-1]).strip()
+
+    # Handle brief conversational chatter outside a single 4+ backtick markdown wrapper.
+    start_m = _OUTER_FENCE_4_START_RE.search(stripped)
+    if start_m:
+        open_len = len(start_m.group(1))
+        rest = stripped[start_m.end() :]
+        end_matches = [
+            m for m in _OUTER_FENCE_4_END_RE.finditer(rest) if len(m.group(1)) >= open_len
+        ]
+        if end_matches:
+            inner = rest[: end_matches[-1].start()].strip()
+            if inner:
+                return inner
+    return stripped
+
+
+def _looks_like_questions_payload(raw_json_str: str) -> bool:
+    try:
+        parsed = json.loads(raw_json_str)
+    except json.JSONDecodeError:
+        return False
+    if isinstance(parsed, dict) and isinstance(parsed.get("questions"), list):
+        return True
+    if isinstance(parsed, list) and any(
+        isinstance(item, dict) and "type" in item and "prompt" in item
+        for item in parsed
+    ):
+        return True
+    return False
+
+
+def _appended_question_rules(
+    count: int,
+    question_types: Sequence[QuestionType],
+    language: Optional[str],
+    difficulty: Optional[QuestionDifficulty],
+    rules_lang: Optional[str] = "en",
+) -> str:
+    """Reuse quiz_engine._question_rules SSOT while adapting the standalone intro line for appended note+quiz prompts."""
+    raw_rules = _question_rules(
+        count=count,
+        question_types=question_types,
+        language=language,
+        difficulty=difficulty,
+        rules_lang=rules_lang,
+    )
+    _, _, rest = raw_rules.partition("\n")
+    intro = (
+        f"請根據你上方剛整理完成的筆記內容，接著出 {count} 題高品質的主動回想題目。\n"
+        if rules_lang == "zh-Hant"
+        else f"Based on the structured study note you just synthesized above, also generate {count} high-signal active-recall questions.\n"
+    )
+    return intro + rest
+
+
+def build_note_bridge_prompt(
+    source_material: str = "",
+    title_hint: Optional[str] = None,
+    category_hint: Optional[str] = None,
+    include_questions: bool = False,
+    question_count: int = 5,
+    question_types: Sequence[QuestionType] = ("mcq", "short_answer"),
+    difficulty: Optional[QuestionDifficulty] = None,
+    language: Optional[str] = "zh-Hant",
+    question_language: Optional[str] = None,
+    rules_lang: Optional[str] = None,
+) -> str:
+    """Build a copyable Prompt Bridge prompt for structuring raw material into a Mentorion Markdown note."""
+    effective_rules_lang = rules_lang if rules_lang in ("zh-Hant", "en") else (
+        language if language in ("zh-Hant", "en") else "en"
+    )
+    zh_rules = effective_rules_lang == "zh-Hant"
+    out_lang = language or "zh-Hant"
+    q_lang = question_language or out_lang
+
+    hints_lines: List[str] = []
+    if title_hint and title_hint.strip():
+        hints_lines.append(
+            f"- 建議標題方向：{title_hint.strip()}"
+            if zh_rules
+            else f"- Suggested title direction: {title_hint.strip()}"
+        )
+    if category_hint and category_hint.strip():
+        hints_lines.append(
+            f"- 建議分類路徑：{category_hint.strip()}"
+            if zh_rules
+            else f"- Suggested category path: {category_hint.strip()}"
+        )
+    hints_block = ("\n".join(hints_lines) + "\n") if hints_lines else ""
+
+    material_clean = source_material.strip()[:24000]
+    has_material = bool(material_clean)
+
+    if zh_rules:
+        lang_rule = (
+            "- 筆記標題、內文與小節一律使用繁體中文（專有名詞可保留英文對照）。\n"
+            if out_lang == "zh-Hant"
+            else "- Write the entire note title, headings, and body strictly in English.\n"
+        )
+        task_scope = (
+            "請從下方「原始資料」消化並重整所有關鍵知識點，整理成便於間隔重複學習的 Mentorion 結構化筆記。\n\n"
+            if has_material
+            else "請從以上對話討論（以及任何已附加或貼上的資料）消化並重整所有關鍵知識點，整理成便於間隔重複學習的 Mentorion 結構化筆記。\n\n"
+        )
+        header = (
+            "你是一位專精「間隔重複學習與知識架構」的筆記架構師。\n"
+            + task_scope
+            + "## 內容整理與推導原則\n"
+            "- **消化重組，不逐字照抄**：不要機械式照搬原文或對話先後順序，請消化後依清晰的邏輯脈絡重新組織（概念定義 → 核心機制／公式 → 比較與適用邊界 → 常見誤區）。\n"
+            "- **零知識點遺漏**：保留所有重要概念、解釋、推導步驟、公式、邊界條件與實作細節，不捏造不存在的資訊。\n"
+            "- **完整保留因果推導鏈（`->`）**：凡涉及因果推導或設計理由（例如 `事實／限制 -> 為何既有假設或方法會失效 -> 成立的核心不變量（invariant）-> 最終採用方法或結論`），務必用簡潔箭頭 `->` 串出完整不中斷的邏輯鏈。\n"
+            "- **完整啟用 Mentorion Markdown**：可自由使用標題階層（`#`、`##`、`###`）、`**粗體**` 標示關鍵詞、巢狀清單、比較表格、原生 LaTeX（行內 `$...$`、獨立公式 `$$...$$`），以及標準三反引號程式碼區塊（`` ```python ``、`` ```cpp `` 等，不需改用 `\"\"\"`）。\n"
+            + lang_rule
+            + hints_block
+            + "\n## 輸出格式規範（必須嚴格遵守，系統會自動解析）\n"
+            "1. 請將**整份輸出**包在單一個**四反引號** ```` ````markdown ```` ... ```` ```` ```` 區塊中（這樣內部的程式碼區塊與 JSON 區塊才不會截斷外框，方便一鍵複製）。\n"
+            "2. 區塊開頭必須是 YAML Frontmatter，接續 Markdown 筆記本體：\n"
+            "````markdown\n"
+            "---\n"
+            'title: "精簡明確的筆記標題"\n'
+            'category: "領域 / 子分類（例如：AI / Deep Learning）"\n'
+            "---\n\n"
+            "# 精簡明確的筆記標題\n\n"
+            "## 核心直覺與推導鏈\n"
+            "...\n"
+            "````\n"
+        )
+    else:
+        lang_rule = (
+            "- Write the note title, headings, and body in Traditional Chinese (繁體中文), keeping standard technical terms in English where helpful.\n"
+            if out_lang == "zh-Hant"
+            else "- Write the entire note title, headings, and body strictly in English.\n"
+        )
+        task_scope = (
+            "Synthesize all key points from the Source Material below into a clean, structured Mentorion Markdown note optimized for active recall.\n\n"
+            if has_material
+            else "Synthesize all key points (general concepts, explanations, formulas, and details) from the above discussion (and any attached or pasted material) into a clean, structured Mentorion Markdown note optimized for active recall.\n\n"
+        )
+        header = (
+            "You are an expert knowledge architect specializing in spaced-repetition study notes.\n"
+            + task_scope
+            + "## Synthesis & Reasoning Guidelines\n"
+            "- **Digest and reorganize**: Do not copy verbatim or rigidly follow the original conversation/source order—digest and reorganize the material into a clear, logical flow.\n"
+            "- **Zero information loss**: Ensure no knowledge points, reasoning steps, formulas, edge cases, or important details are lost, and never fabricate facts.\n"
+            "- **Explicit causal / derivation chains (`->`)**: Whenever the material builds a causal derivation or design rationale (such as `fact/constraint -> why a prior assumption or method breaks -> the core invariant that holds -> the resulting method or conclusion`), explicitly capture that unbroken logic chain using simple arrows (`->`) so the reasoning stays transparent.\n"
+            "- **Full Mentorion Markdown enabled**: Freely use Markdown headers (`#`, `##`, `###`), `**bold**` emphasis, nested lists, comparison tables, native LaTeX (`$...$` inline, `$$...$$` display), and standard triple-backtick fenced code blocks (`` ```python ``, `` ```cpp ``, etc.—do not replace them with `\"\"\"`).\n"
+            + lang_rule
+            + hints_block
+            + "\n## Output Format (strictly follow so Mentorion can parse your reply)\n"
+            "1. Wrap your **entire** reply in ONE **four-backtick** ```` ````markdown ```` ... ```` ```` ```` block (so inner triple-backtick code/JSON blocks stay safely nested and copyable in one click).\n"
+            "2. Start inside that block with YAML frontmatter followed by the Markdown body:\n"
+            "````markdown\n"
+            "---\n"
+            'title: "Concise Note Title"\n'
+            'category: "Domain / Subcategory (e.g. AI / Deep Learning)"\n'
+            "---\n\n"
+            "# Concise Note Title\n\n"
+            "## Core Concepts & Derivation Chain\n"
+            "...\n"
+            "````\n"
+        )
+
+    if include_questions:
+        selected_types = list(question_types) or ["mcq", "short_answer"]
+        example = {"questions": [_BRIDGE_EXAMPLES[q] for q in selected_types]}
+        q_rules = _appended_question_rules(
+            count=question_count,
+            question_types=selected_types,
+            language=q_lang,
+            difficulty=difficulty,
+            rules_lang=effective_rules_lang,
+        )
+        if zh_rules:
+            questions_section = (
+                f"3. 在同一個 ```` ````markdown ```` 區塊的最後（筆記結束後），另起一行加上 `{_SENTINEL}`，並在下方附上一個三反引號 ` ```json ` 區塊：\n\n"
+                + q_rules
+                + f"\n請將題目放在 `{_SENTINEL}` 下方的單一 JSON 物件中（欄位名稱與 `type` 值維持英文）：\n"
+                + "```json\n"
+                + json.dumps(example, ensure_ascii=False, indent=2)
+                + "\n```\n"
+            )
+        else:
+            questions_section = (
+                f"3. Inside the same ```` ````markdown ```` block, at the very end after the note body, add `{_SENTINEL}` on its own line, followed by ONE triple-backtick ` ```json ` block:\n\n"
+                + q_rules
+                + f"\nPlace the questions inside a single JSON object after `{_SENTINEL}` (keep all field names and `type` values in English):\n"
+                + "```json\n"
+                + json.dumps(example, ensure_ascii=False, indent=2)
+                + "\n```\n"
+            )
+    else:
+        questions_section = (
+            "3. 本次只需要筆記本體，請勿在回覆中附加測驗題或 JSON 題目區塊。\n"
+            if zh_rules
+            else "3. Output ONLY the structured Markdown note with YAML frontmatter. Do NOT include quiz questions or JSON question blocks.\n"
+        )
+
+    if not has_material:
+        return header + questions_section
+
+    source_header = "\n## 原始資料\n" if zh_rules else "\n## Source Material\n"
+    return header + questions_section + source_header + material_clean
+
+
+def _parse_json_object_fallback(
+    text: str,
+    fallback_title: Optional[str],
+    fallback_category: Optional[str],
+) -> tuple[Optional[NoteAiStructuredResult], Optional[List[Dict[str, Any]]]]:
+    candidate = text.strip()
+    fence_match = re.fullmatch(r"```json\s*\n(.*?)\n```", candidate, re.DOTALL | re.IGNORECASE)
+    if fence_match:
+        candidate = fence_match.group(1).strip()
+    if not candidate.startswith("{"):
+        return None, None
+    try:
+        raw = json.loads(candidate)
+    except json.JSONDecodeError:
+        return None, None
+    if not isinstance(raw, dict) or not isinstance(raw.get("content"), str):
+        return None, None
+
+    content = raw["content"].strip()
+    title = str(raw.get("title") or "").strip()
+    warnings: List[str] = []
+    if not title:
+        inferred = _infer_h1_title(content)
+        if inferred:
+            title = inferred
+            warnings.append("Title inferred from first heading")
+        elif fallback_title and fallback_title.strip():
+            title = fallback_title.strip()
+    category = str(raw.get("category") or "").strip() or (fallback_category or "").strip() or "General"
+
+    questions: List[QuizQuestionItem] = []
+    raw_questions = raw.get("questions")
+    if raw_questions:
+        questions, q_issues = parse_pasted_questions(
+            json.dumps({"questions": raw_questions}, ensure_ascii=False)
+        )
+        if q_issues:
+            return None, q_issues
+
+    issues: List[Dict[str, Any]] = []
+    if not title:
+        issues.append({"index": None, "field": "title", "message": "Could not find note title."})
+    if not content:
+        issues.append({"index": None, "field": "content", "message": "Note content is empty."})
+    if issues:
+        return None, issues
+
+    return (
+        NoteAiStructuredResult(
+            title=title,
+            category=category,
+            content=content,
+            questions=questions,
+            warnings=warnings,
+        ),
+        [],
+    )
+
+
+def parse_pasted_note(
+    text: str,
+    fallback_title: Optional[str] = None,
+    fallback_category: Optional[str] = None,
+) -> tuple[Optional[NoteAiStructuredResult], List[Dict[str, Any]]]:
+    """Parse an external LLM reply into a structured note + optional validated quiz questions."""
+    if not text or not text.strip():
+        return None, [{"index": None, "field": "", "message": "Reply is empty."}]
+
+    json_result, json_issues = _parse_json_object_fallback(text, fallback_title, fallback_category)
+    if json_issues is not None:
+        return json_result, json_issues
+
+    working = _unwrap_outer_markdown_fence(text)
+    questions: List[QuizQuestionItem] = []
+    note_part = working
+
+    sentinel_match = _SENTINEL_RE.search(working)
+    if sentinel_match:
+        note_part = working[: sentinel_match.start()].rstrip()
+        questions_part = working[sentinel_match.end() :].strip()
+        questions, q_issues = parse_pasted_questions(questions_part)
+        if q_issues:
+            return None, q_issues
+    else:
+        json_matches = list(_JSON_FENCE_RE.finditer(working))
+        if json_matches:
+            last_m = json_matches[-1]
+            trailing = working[last_m.end() :].strip()
+            if len(trailing) < 120 and not re.search(r"^#{1,6}\s", trailing, re.MULTILINE):
+                if _looks_like_questions_payload(last_m.group(1)):
+                    questions, q_issues = parse_pasted_questions(last_m.group(0))
+                    if q_issues:
+                        return None, q_issues
+                    note_part = working[: last_m.start()].rstrip()
+
+    stripped_note = note_part.lstrip()
+    fm: Dict[str, Any] = {}
+    body = stripped_note.strip()
+    if stripped_note.startswith("---"):
+        fm, body = parse_simple_yaml_frontmatter(stripped_note)
+    else:
+        top_slice = stripped_note[:600]
+        top_fm = _TOP_FM_RE.search(top_slice)
+        if top_fm and "title:" in top_fm.group(1):
+            fm, body = parse_simple_yaml_frontmatter(stripped_note[top_fm.start() :])
+
+    warnings: List[str] = []
+    title = str(fm.get("title") or "").strip()
+    if not title:
+        inferred = _infer_h1_title(body)
+        if inferred:
+            title = inferred
+            warnings.append("Title inferred from first heading")
+        elif fallback_title and fallback_title.strip():
+            title = fallback_title.strip()
+
+    category = (
+        str(fm.get("category") or "").strip()
+        or (fallback_category or "").strip()
+        or "General"
+    )
+
+    issues: List[Dict[str, Any]] = []
+    if not title:
+        issues.append(
+            {
+                "index": None,
+                "field": "title",
+                "message": "Could not find note title (expected YAML frontmatter `title:` or `# Heading`).",
+            }
+        )
+    if not body.strip():
+        issues.append({"index": None, "field": "content", "message": "Note content is empty."})
+    if issues:
+        return None, issues
+
+    return (
+        NoteAiStructuredResult(
+            title=title,
+            category=category,
+            content=body.strip(),
+            questions=questions,
+            warnings=warnings,
+        ),
+        [],
+    )
+
+
+def generate_structured_note_via_llm(
+    source_material: str,
+    title_hint: Optional[str] = None,
+    category_hint: Optional[str] = None,
+    include_questions: bool = False,
+    question_count: int = 5,
+    question_types: Sequence[QuestionType] = ("mcq", "short_answer"),
+    difficulty: Optional[QuestionDifficulty] = None,
+    language: Optional[str] = "zh-Hant",
+    question_language: Optional[str] = None,
+    provider: Optional[BaseLLMProvider] = None,
+    model: Optional[str] = None,
+) -> NoteAiStructuredResult:
+    """Invoke the active LLM provider's tool calling to structure raw material into a note (+ optional questions)."""
+    active_provider = provider or require_active_provider()
+    out_lang = language or "zh-Hant"
+    q_lang = question_language or out_lang
+
+    properties: Dict[str, Any] = {
+        "title": {
+            "type": "STRING",
+            "description": "Concise, clear title for the study note.",
+        },
+        "category": {
+            "type": "STRING",
+            "description": "Hierarchical category path such as 'AI / Deep Learning' or 'General'.",
+        },
+        "content": {
+            "type": "STRING",
+            "description": (
+                "Well-structured Markdown note body using headings (#, ##, ###), bullets, tables, "
+                "and native LaTeX ($...$ / $$...$$). Do NOT include YAML frontmatter inside content."
+            ),
+        },
+    }
+    required = ["title", "category", "content"]
+
+    if include_questions:
+        raw_params = QUIZ_FUNCTION_DECLARATION.parameters
+        params_dict = (
+            raw_params
+            if isinstance(raw_params, dict)
+            else raw_params.model_dump(mode="json", exclude_none=True)
+        )
+        properties["questions"] = params_dict["properties"]["questions"]
+        required.append("questions")
+
+    tool_spec = ToolSpec(
+        name="submit_structured_note",
+        description=(
+            "Submit a structured Mentorion Markdown study note"
+            + (" together with active-recall quiz questions." if include_questions else ".")
+        ),
+        parameters={
+            "type": "OBJECT",
+            "properties": properties,
+            "required": required,
+        },
+    )
+
+    hint_lines: List[str] = []
+    if title_hint and title_hint.strip():
+        hint_lines.append(f"- Suggested title direction: {title_hint.strip()}")
+    if category_hint and category_hint.strip():
+        hint_lines.append(f"- Suggested category path: {category_hint.strip()}")
+
+    lang_instruction = (
+        "- Write the note title, category label (keep standard slash-separated path), and content in Traditional Chinese (繁體中文).\n"
+        if out_lang == "zh-Hant"
+        else "- Write the note title, category path, and content strictly in English.\n"
+    )
+
+    prompt_parts = [
+        "You are an expert knowledge architect specializing in spaced-repetition study notes.\n",
+        "Synthesize all key points (general concepts, explanations, formulas, and details) from the source material below into a clean, accurate Mentorion Markdown note and submit it via `submit_structured_note`.\n",
+        "- Digest and reorganize the material into a clear, logical flow rather than copying verbatim or rigidly following the original order.\n",
+        "- Ensure zero knowledge points, reasoning steps, formulas, edge cases, or important details are lost; never fabricate facts.\n",
+        "- Whenever the material builds a causal derivation or design rationale (such as `fact/constraint -> why a prior assumption or method breaks -> core invariant -> resulting method or conclusion`), explicitly capture that unbroken logic chain using simple arrows (`->`).\n",
+        "- Use full Markdown: headings (`#`, `##`, `###`), `**bold**` key terms, nested lists, comparison tables where useful, native LaTeX (`$...$` / `$$...$$`), and standard fenced code blocks.\n",
+        "- Do NOT put YAML frontmatter inside the `content` field.\n",
+        lang_instruction,
+        ("\n".join(hint_lines) + "\n") if hint_lines else "",
+    ]
+    if include_questions:
+        selected_types = list(question_types) or ["mcq", "short_answer"]
+        prompt_parts.append("\nAlso generate active-recall questions following these exact rules:\n")
+        prompt_parts.append(
+            _appended_question_rules(
+                count=question_count,
+                question_types=selected_types,
+                language=q_lang,
+                difficulty=difficulty,
+                rules_lang="en",
+            )
+        )
+
+    prompt_parts.append(f"\nSource Material:\n{source_material.strip()[:24000]}")
+    result = active_provider.call_tool(
+        prompt="".join(prompt_parts),
+        tools=[tool_spec],
+        allowed_tool_names=["submit_structured_note"],
+        temperature=0.3,
+        model=model,
+    )
+    if result.name != "submit_structured_note":
+        raise RuntimeError("LLM did not invoke submit_structured_note function call.")
+
+    args = result.args or {}
+    title = str(args.get("title") or "").strip() or (title_hint or "").strip()
+    category = str(args.get("category") or "").strip() or (category_hint or "").strip() or "General"
+    content = str(args.get("content") or "").strip()
+    if not title or not content:
+        raise RuntimeError("LLM returned an empty title or content.")
+
+    questions: List[QuizQuestionItem] = []
+    if include_questions:
+        raw_qs = args.get("questions") or []
+        questions = validate_questions(raw_qs, "llm")
+
+    return NoteAiStructuredResult(
+        title=title,
+        category=category,
+        content=content,
+        questions=questions,
+        warnings=[],
+    )

@@ -11,3 +11,6 @@
 - **AI 導師（AI Mentor）與 NotebookLM 風格研究**：外部資源探索（Google Search Grounding）、SQLite `note_resources` 收藏、網頁抓取摘要、跨來源進階出題
 - **公開引擎 + 私有資料倉分離**：`MENTORION_VAULT_DIR` 指向獨立私有 `Mentorion-Vault`（`app.db`、`questions.json`、`library/`），設定頁即時顯示 Vault 路徑與 Git 備份狀態
 - **工程品質基礎**：`pytest` 獨立暫存 Vault 測試隔離、GitHub Actions CI（後端 `pytest` + 前端 `tsc` & `vite build`）、移除過期 Streamlit 原型
+- **AI 結構化整理與雙向 Prompt 橋接**：筆記庫新增「AI 結構化整理」（支援直接 LLM API 呼叫或 4-backtick Prompt Bridge 供外部 LLM 生成後回填解析），可整理 `->` 因果邏輯鏈、獨立選擇筆記語言與題目語言並可選是否隨筆記產生／追加題目
+- **Soft Studio Minimal 介面元件庫與 375px 響應式修正**：自研 monochrome portal `CustomDatePicker`、`CustomSelect`、`GenreFilterDropdown`，統一柔和圓角與陰影層次，並重構 375px 手機版行事曆格線避免兩位數日期遭裁切
+- **前後端架構模組化與 Code Splitting**：後端 `routes.py` 拆分為 7 個領域路由 + Pydantic Schema SSOT，前端 `App.tsx` 拆分 4 大視圖並導入 `React.lazy()` 與動態 Firebase 載入（主 JS chunk 縮減約 78.5%）及 TypeScript ESLint 實質檢查

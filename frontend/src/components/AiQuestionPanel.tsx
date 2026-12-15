@@ -2,22 +2,11 @@ import { useState } from "react";
 import { Check, ClipboardCopy, Loader2, Lock, Sparkles, Wand2 } from "lucide-react";
 import type { Note, QuizQuestion } from "../types";
 import { MENTORION_LANGUAGES, type MentorionLang } from "../i18n";
+import { readApiError, type ParseIssue } from "../utils/apiError";
+import { getQuestionTypeLabel, QUESTION_TYPE_META } from "../utils/questionMeta";
+import { CustomSelect } from "./CustomSelect";
 
-type AiQuestionType =
-  | "mcq"
-  | "multi_select"
-  | "fill_in_blank"
-  | "true_false"
-  | "short_answer"
-  | "open"
-  | "short_essay"
-  | "essay";
-
-interface ParseIssue {
-  index: number | null;
-  field: string;
-  message: string;
-}
+type AiQuestionType = QuizQuestion["type"];
 
 interface AiQuestionPanelProps {
   note: Note;
@@ -28,34 +17,8 @@ interface AiQuestionPanelProps {
   onCreated: () => void;
 }
 
-const TYPES: { id: AiQuestionType; zh: string; en: string }[] = [
-  { id: "mcq", zh: "選擇題", en: "MCQ" },
-  { id: "multi_select", zh: "多選題", en: "Multi-select" },
-  { id: "fill_in_blank", zh: "填空題", en: "Fill in the Blanks" },
-  { id: "true_false", zh: "是非題", en: "True / False" },
-  { id: "short_answer", zh: "簡答題", en: "Short Answer" },
-  { id: "open", zh: "開放題", en: "Open" },
-  { id: "short_essay", zh: "短申論", en: "Short Essay" },
-  { id: "essay", zh: "申論題", en: "Essay" },
-];
-
 const inputClass =
-  "w-full px-4 py-3 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm leading-relaxed";
-
-const selectClass =
-  "px-3 py-1.5 rounded-xl border border-zinc-200 bg-white text-sm font-normal text-zinc-900 focus:border-zinc-900 focus:outline-none cursor-pointer";
-
-/** Unified error body: `{ detail, code, issues? }` (issues come from /api/quiz/parse). */
-function readDetail(data: unknown, fallback: string): { message: string; issues: ParseIssue[] } {
-  const body = data as { detail?: unknown; issues?: ParseIssue[] };
-  const detail = body?.detail;
-  if (typeof detail === "string") return { message: detail, issues: Array.isArray(body.issues) ? body.issues : [] };
-  if (detail && typeof detail === "object" && "issues" in detail) {
-    const d = detail as { message?: string; issues?: ParseIssue[] };
-    return { message: d.message || fallback, issues: d.issues || [] };
-  }
-  return { message: fallback, issues: [] };
-}
+  "w-full px-4 py-3 rounded-xl border border-zinc-200/90 bg-zinc-50/70 focus:bg-white focus:border-zinc-400 focus:outline-none text-sm leading-relaxed";
 
 /**
  * 「AI 出題」的兩種方式：
@@ -78,10 +41,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const typeLabel = (id: string) => {
-    const meta = TYPES.find((t) => t.id === id);
-    return meta ? (zh ? meta.zh : meta.en) : id;
-  };
+  const typeLabel = (id: string) => getQuestionTypeLabel(id, lang);
 
   const reset = () => {
     setError(null);
@@ -114,7 +74,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
     setBusy("api");
     try {
       const { ok, data } = await post("/api/quiz/generate", request);
-      if (!ok) throw new Error(readDetail(data, zh ? "AI 生成題目失敗" : "Failed to generate questions").message);
+      if (!ok) throw new Error(readApiError(data, zh ? "AI 生成題目失敗" : "Failed to generate questions").message);
       const n = Array.isArray(data.questions) ? data.questions.length : 0;
       setSuccess(zh ? `已由 AI 生成 ${n} 題並加入題庫` : `Generated ${n} question(s) and saved to the bank`);
       onCreated();
@@ -130,7 +90,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
     setBusy("prompt");
     try {
       const { ok, data } = await post("/api/quiz/prompt", { ...request, prompt_language: promptLang });
-      if (!ok) throw new Error(readDetail(data, zh ? "產生 Prompt 失敗" : "Failed to build prompt").message);
+      if (!ok) throw new Error(readApiError(data, zh ? "產生 Prompt 失敗" : "Failed to build prompt").message);
       setPrompt(data.prompt);
       setPreview(null);
     } catch (err) {
@@ -156,7 +116,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
     try {
       const { ok, data } = await post("/api/quiz/parse", { note_id: note.id, text: reply, save });
       if (!ok) {
-        const detail = readDetail(data, zh ? "解析失敗" : "Parsing failed");
+        const detail = readApiError(data, zh ? "解析失敗" : "Parsing failed");
         setIssues(detail.issues);
         setPreview(null);
         throw new Error(
@@ -187,13 +147,13 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
   };
 
   return (
-    <div className="space-y-4 rounded-2xl border border-zinc-200 bg-zinc-50/60 p-4">
+    <div className="space-y-4 rounded-2xl border border-zinc-200/80 bg-zinc-50/70 shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-5">
       <div className="space-y-2">
         <span className="text-xs font-semibold tracking-wide text-zinc-500 block">
           {zh ? "AI 出題的題型（可多選）" : "Question types (multi-select)"}
         </span>
         <div className="flex flex-wrap gap-2">
-          {TYPES.map((t) => {
+          {QUESTION_TYPE_META.map((t) => {
             const active = types.includes(t.id);
             return (
               <button
@@ -203,8 +163,10 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
                 onClick={() =>
                   setTypes((cur) => (active ? (cur.length > 1 ? cur.filter((x) => x !== t.id) : cur) : [...cur, t.id]))
                 }
-                className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
-                  active ? "bg-zinc-950 text-white border-zinc-950" : "bg-white text-zinc-700 border-zinc-200 hover:border-zinc-500"
+                className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-all cursor-pointer ${
+                  active
+                    ? "bg-zinc-900 text-white border-zinc-900 shadow-xs"
+                    : "bg-white text-zinc-700 border-zinc-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-zinc-300 hover:bg-zinc-50"
                 }`}
               >
                 {zh ? t.zh : t.en}
@@ -223,40 +185,34 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
             max={10}
             value={count}
             onChange={(e) => setCount(Math.max(1, Math.min(10, Number(e.target.value) || 1)))}
-            className="w-20 px-3 py-1.5 rounded-xl border border-zinc-200 bg-white text-sm font-mono text-zinc-900 focus:border-zinc-900 focus:outline-none"
+            className="w-20 px-3 py-1.5 rounded-xl border border-zinc-200/90 bg-white text-sm font-mono text-zinc-900 focus:border-zinc-400 focus:outline-none shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
           />
         </label>
-        <label className="flex items-center gap-3 text-xs font-semibold tracking-wide text-zinc-500">
-          {zh ? "題目語言" : "Question language"}
-          <select
+        <div className="flex items-center gap-2.5 text-xs font-semibold tracking-wide text-zinc-500">
+          <span>{zh ? "題目語言" : "Question language"}</span>
+          <CustomSelect
+            size="sm"
+            className="min-w-[128px]"
+            ariaLabel={zh ? "題目語言" : "Question language"}
             value={questionLang}
-            onChange={(e) => setQuestionLang(e.target.value as MentorionLang)}
-            className={selectClass}
-          >
-            {MENTORION_LANGUAGES.map((l) => (
-              <option key={l.value} value={l.value}>
-                {l.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label
-          className="flex items-center gap-3 text-xs font-semibold tracking-wide text-zinc-500"
+            onChange={(val) => setQuestionLang(val as MentorionLang)}
+            options={MENTORION_LANGUAGES}
+          />
+        </div>
+        <div
+          className="flex items-center gap-2.5 text-xs font-semibold tracking-wide text-zinc-500"
           title={zh ? "只影響 Prompt 裡寫給 LLM 的說明文字，回傳的 JSON 格式不變" : "Only the instructions in the prompt; the JSON format stays the same"}
         >
-          {zh ? "Prompt 說明語言" : "Prompt language"}
-          <select
+          <span>{zh ? "Prompt 說明語言" : "Prompt language"}</span>
+          <CustomSelect
+            size="sm"
+            className="min-w-[128px]"
+            ariaLabel={zh ? "Prompt 說明語言" : "Prompt language"}
             value={promptLang}
-            onChange={(e) => setPromptLang(e.target.value as MentorionLang)}
-            className={selectClass}
-          >
-            {MENTORION_LANGUAGES.map((l) => (
-              <option key={l.value} value={l.value}>
-                {l.label}
-              </option>
-            ))}
-          </select>
-        </label>
+            onChange={(val) => setPromptLang(val as MentorionLang)}
+            options={MENTORION_LANGUAGES}
+          />
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -265,7 +221,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
             type="button"
             disabled={!llmAvailable || busy !== ""}
             onClick={() => void generateWithApi()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer shadow-xs transition-all"
           >
             {busy === "api" ? <Loader2 size={13} className="animate-spin" /> : llmAvailable ? <Sparkles size={13} /> : <Lock size={12} />}
             <span>{zh ? "用 LLM API 產生" : "Generate with LLM API"}</span>
@@ -275,7 +231,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
           type="button"
           disabled={busy !== ""}
           onClick={() => void buildPrompt()}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-300 bg-white hover:border-zinc-900 disabled:opacity-40 text-zinc-900 text-xs font-medium cursor-pointer transition-colors"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-200/90 bg-white hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 text-zinc-900 text-xs font-medium cursor-pointer shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all"
         >
           {busy === "prompt" ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}
           <span>{zh ? "產生 Prompt（貼到任何 LLM）" : "Build prompt for any LLM"}</span>
@@ -300,7 +256,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
               <button
                 type="button"
                 onClick={() => void copyPrompt()}
-                className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:border-zinc-900 text-xs font-medium cursor-pointer"
+                className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200/90 bg-white hover:border-zinc-300 hover:bg-zinc-50 text-xs font-medium cursor-pointer shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
               >
                 <ClipboardCopy size={12} />
                 {zh ? "複製" : "Copy"}
@@ -335,7 +291,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
             type="button"
             disabled={!reply.trim() || busy !== ""}
             onClick={() => void parseReply(false)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer shadow-xs"
           >
             {busy === "parse" && <Loader2 size={13} className="animate-spin" />}
             {zh ? "解析並預覽" : "Parse & preview"}
@@ -392,7 +348,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
             type="button"
             disabled={busy !== ""}
             onClick={() => void parseReply(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer shadow-xs"
           >
             {busy === "save" ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
             {zh ? `存入題庫（${preview.length} 題）` : `Save ${preview.length} to question bank`}

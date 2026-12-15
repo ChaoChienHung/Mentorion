@@ -1,0 +1,1206 @@
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timedelta
+from typing import Any, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import or_, text
+from sqlalchemy.orm import Session
+
+from ....db.dependency import get_db
+from ....db.models import (
+    DailyStudySettings as DBDailyStudySettings,
+    JournalEvent as DBJournalEvent,
+    Note as DBNote,
+    QuestionAttempt as DBQuestionAttempt,
+    ReviewLog as DBReviewLog,
+    StudyCompletion as DBStudyCompletion,
+    Task as DBTask,
+    User as DBUser,
+)
+from ....domain.daily_mode import compute_daily_mode_status, counting_window
+from ....domain.question_bank import unlink_questions_for_note
+from ....schemas.daily_mode import DEFAULT_DAILY_TARGET, DailyModeSettings, DailyModeStatus
+from ....schemas.library import PracticeLogRequest, ScheduleFromLibraryRequest
+from ....schemas.task import TaskDateUpdate, TaskDateUpdateResponse
+from ..dependencies import get_current_user_optional
+from .helpers import (
+    INTERLEAVED_SYSTEM_DOC_ID,
+    SM2_GRADUATION_INTERVAL_DAYS,
+    _advance_note_schedule,
+    _detach_completions_for_note,
+    _detach_completions_for_task_ids,
+    _extract_genre_suffix,
+    _record_study_completion,
+    _sync_study_completions_for_user,
+    _utc_now_iso,
+    add_days,
+)
+
+router = APIRouter()
+
+
+@router.get("/notes")
+def get_notes(db: Session = Depends(get_db), current_user: DBUser = Depends(get_current_user_optional)):
+    _sync_study_completions_for_user(db, current_user.id)
+    sql = """
+        SELECT n.id, n.title, n.content, n.category, n.type, n.pattern,
+               n.created_at, n.first_date, n.ease_factor, n.interval_days, n.repetitions,
+               n.last_reviewed_at, n.next_review_date, n.file_path, n.source_doc_id, n.question_ids,
+               (SELECT COUNT(*) FROM study_completions sc WHERE sc.note_id = n.id) as completed_tasks,
+               (SELECT COUNT(*) FROM tasks t WHERE t.note_id = n.id AND t.is_completed = 0) as pending_tasks
+        FROM notes n
+        WHERE n.user_id = :user_id
+          AND (n.source_doc_id IS NULL OR n.source_doc_id != :interleaved_id)
+        ORDER BY n.created_at DESC
+    """
+    result = (
+        db.execute(
+            text(sql),
+            {"user_id": current_user.id, "interleaved_id": INTERLEAVED_SYSTEM_DOC_ID},
+        )
+        .mappings()
+        .all()
+    )
+    notes_out = []
+    for r in result:
+        item = dict(r)
+        raw_qids = item.get("question_ids")
+        if isinstance(raw_qids, str):
+            try:
+                item["question_ids"] = json.loads(raw_qids)
+            except Exception:
+                item["question_ids"] = []
+        elif not isinstance(raw_qids, list):
+            item["question_ids"] = []
+        notes_out.append(item)
+    return notes_out
+
+
+@router.post("/notes", status_code=201)
+def create_note_endpoint(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    title = payload.get("title")
+    content = payload.get("content", "")
+    category = payload.get("category", "Other")
+    type_val = payload.get("type", "new")
+    pattern = payload.get("pattern", "C")
+    first_date = payload.get("first_date")
+    time_start = payload.get("time_start")
+    time_end = payload.get("time_end")
+
+    if not title:
+        raise HTTPException(status_code=400, detail="Title is required.")
+
+    now_str = datetime.now().isoformat()
+    target_date = first_date if first_date else now_str.split("T")[0]
+
+    db_note = DBNote(
+        user_id=current_user.id,
+        title=title,
+        content=content,
+        category=category,
+        type=type_val,
+        pattern=pattern,
+        created_at=now_str,
+        first_date=target_date,
+        next_review_date=target_date if type_val != "practice" else None,
+        ease_factor=2.5,
+        interval_days=0,
+        repetitions=0,
+    )
+    db.add(db_note)
+    db.commit()
+    db.refresh(db_note)
+
+    primary_task = DBTask(
+        note_id=db_note.id,
+        type=type_val,
+        scheduled_date=target_date,
+        revision_number=0,
+        time_start=time_start,
+        time_end=time_end,
+        is_completed=0,
+        is_archived=0,
+    )
+    db.add(primary_task)
+
+    db_event = DBJournalEvent(
+        user_id=current_user.id,
+        type="note_created",
+        title=f"新增{'筆記' if type_val == 'new' else '練習'}: {title}",
+        remarks=f"建立了主題「{title}」，分類：{category}，模式：{pattern}",
+        event_date=target_date,
+        note_id=db_note.id,
+        created_at=now_str,
+    )
+    db.add(db_event)
+    db.commit()
+
+    return {
+        "id": db_note.id,
+        "title": title,
+        "category": category,
+        "type": type_val,
+        "pattern": pattern,
+        "targetDate": target_date,
+    }
+
+
+@router.delete("/notes/{id}")
+def delete_note_endpoint(
+    id: int,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    db_note = db.query(DBNote).filter(DBNote.id == id, DBNote.user_id == current_user.id).first()
+    if not db_note:
+        raise HTTPException(status_code=404, detail="Note not found.")
+
+    _sync_study_completions_for_user(db, current_user.id)
+    _detach_completions_for_note(db, db_note.id)
+    unlinked_questions = unlink_questions_for_note(db, db_note)
+    db.query(DBTask).filter(DBTask.note_id == db_note.id).delete(synchronize_session=False)
+    db.delete(db_note)
+    db.commit()
+    return {
+        "success": True,
+        "message": "Note and associated tasks deleted.",
+        "unlinked_questions": unlinked_questions,
+    }
+
+
+@router.get("/tasks")
+def get_tasks(
+    date: Optional[str] = None,
+    noteId: Optional[int] = None,
+    overdue: Optional[str] = None,
+    hideArchived: Optional[str] = "1",
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    _sync_study_completions_for_user(db, current_user.id)
+    query = """
+        SELECT t.id, t.note_id, t.type, t.scheduled_date, t.revision_number,
+               t.time_start, t.time_end, t.is_completed, t.completed_at, t.is_archived,
+               t.user_rating, t.gcal_event_id,
+               n.title as note_title, n.content as note_content, n.category as note_category,
+               n.type as note_type, n.pattern as note_pattern, n.first_date as note_first_date,
+               n.ease_factor, n.repetitions, n.interval_days,
+               (SELECT COUNT(*) FROM study_completions sc WHERE sc.note_id = t.note_id) as series_completed_count,
+               (SELECT MAX(sc.completed_at) FROM study_completions sc WHERE sc.note_id = t.note_id AND (sc.task_id IS NULL OR sc.task_id != t.id)) as prev_completed_at
+        FROM tasks t
+        JOIN notes n ON t.note_id = n.id
+        WHERE n.user_id = :user_id
+    """
+    params: dict[str, Any] = {"user_id": current_user.id}
+    if date:
+        query += " AND t.scheduled_date = :date"
+        params["date"] = date
+    if noteId:
+        query += " AND t.note_id = :noteId"
+        params["noteId"] = noteId
+    if overdue == "1":
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        query += " AND t.is_completed = 0 AND t.scheduled_date <= :today"
+        params["today"] = today_str
+    if hideArchived == "1":
+        query += " AND t.is_archived = 0"
+
+    query += " ORDER BY t.scheduled_date ASC, t.time_start ASC, t.id ASC"
+
+    result = db.execute(text(query), params).mappings().all()
+    return [dict(r) for r in result]
+
+
+@router.post("/tasks/{id}/complete")
+def complete_task_endpoint(
+    id: int,
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    rating = payload.get("rating")
+    next_interval_days = payload.get("nextIntervalDays")
+    anchor_option = payload.get("anchorOption", "B")
+    actual_date = payload.get("actualDate", datetime.now().strftime("%Y-%m-%d"))
+    gcal_event_id = payload.get("gcalEventId")
+
+    task = db.query(DBTask).join(DBNote).filter(DBTask.id == id, DBNote.user_id == current_user.id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found.")
+
+    note = db.query(DBNote).filter(DBNote.id == task.note_id).first()
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found.")
+
+    now_str = datetime.now().isoformat()
+    already_completed = bool(task.is_completed)
+
+    task.is_completed = 1
+    if not task.completed_at:
+        task.completed_at = now_str
+    if rating is not None:
+        task.user_rating = int(rating)
+    if gcal_event_id is not None:
+        task.gcal_event_id = gcal_event_id
+
+    _record_study_completion(db, current_user.id, task, note)
+
+    if already_completed:
+        db.commit()
+        return {"ok": True, "already_completed": True}
+
+    MAX_SM2_INTERVAL_DAYS = SM2_GRADUATION_INTERVAL_DAYS
+    graduated = False
+
+    if task.type != "practice":
+        if next_interval_days is not None:
+            interval_days = max(1, min(MAX_SM2_INTERVAL_DAYS, int(next_interval_days)))
+            note.repetitions = int(note.repetitions or 0) + 1
+            note.interval_days = interval_days
+            note.last_reviewed_at = task.completed_at
+            anchor_date = actual_date if anchor_option == "A" else task.scheduled_date
+            next_review_date = add_days(anchor_date, interval_days)
+            note.next_review_date = next_review_date
+
+            existing_pending = (
+                db.query(DBTask)
+                .filter(
+                    DBTask.note_id == note.id,
+                    DBTask.id != task.id,
+                    DBTask.is_completed == 0,
+                    DBTask.is_archived == 0,
+                    DBTask.type != "practice",
+                )
+                .first()
+            )
+            if not existing_pending:
+                db.add(
+                    DBTask(
+                        note_id=note.id,
+                        type="revision",
+                        scheduled_date=next_review_date,
+                        revision_number=task.revision_number + 1,
+                        time_start=task.time_start,
+                        time_end=task.time_end,
+                        is_completed=0,
+                        is_archived=0,
+                    )
+                )
+            db.add(
+                DBReviewLog(
+                    note_id=note.id,
+                    time=now_str,
+                    grade=int(rating) if rating is not None else 4,
+                    feedback=f"快速完成複習，排程 +{interval_days} 天後再次複習（{next_review_date}）",
+                )
+            )
+        else:
+            grade = int(rating) if rating is not None else 4
+            ease_factor, repetitions, raw_interval_days, graduated = _advance_note_schedule(
+                note.pattern,
+                float(note.ease_factor or 2.5),
+                int(note.repetitions or 0),
+                int(note.interval_days or 0),
+                grade,
+            )
+
+            note.ease_factor = ease_factor
+            note.repetitions = repetitions
+            note.interval_days = raw_interval_days
+            note.last_reviewed_at = task.completed_at
+
+            if graduated:
+                note.next_review_date = None
+                db.add(
+                    DBReviewLog(
+                        note_id=note.id,
+                        time=now_str,
+                        grade=grade,
+                        feedback=f"第 {task.revision_number} 次複習（評分: {grade}，推算間隔 {raw_interval_days} 天 ≥ 365 天，已完成長期記憶排程）",
+                    )
+                )
+            else:
+                anchor_date = actual_date if anchor_option == "A" else task.scheduled_date
+                next_review_date = add_days(anchor_date, raw_interval_days)
+                note.next_review_date = next_review_date
+
+                existing_pending = (
+                    db.query(DBTask)
+                    .filter(
+                        DBTask.note_id == note.id,
+                        DBTask.id != task.id,
+                        DBTask.is_completed == 0,
+                        DBTask.is_archived == 0,
+                        DBTask.type != "practice",
+                    )
+                    .first()
+                )
+                if not existing_pending:
+                    db.add(
+                        DBTask(
+                            note_id=note.id,
+                            type="revision",
+                            scheduled_date=next_review_date,
+                            revision_number=task.revision_number + 1,
+                            time_start=task.time_start,
+                            time_end=task.time_end,
+                            is_completed=0,
+                            is_archived=0,
+                        )
+                    )
+
+                db.add(
+                    DBReviewLog(
+                        note_id=note.id,
+                        time=now_str,
+                        grade=grade,
+                        feedback=f"第 {task.revision_number} 次複習（模式 {note.pattern} · 評分: {grade}，下一間隔: {raw_interval_days}天）",
+                    )
+                )
+
+    db_event = DBJournalEvent(
+        user_id=current_user.id,
+        type="review_done",
+        title=f"完成任務: {note.title}",
+        remarks=f"完成了類型「{task.type}」的學習任務，分類：{note.category}，評分：{rating if rating is not None else 'N/A'}",
+        event_date=actual_date,
+        note_id=note.id,
+        created_at=now_str,
+    )
+    db.add(db_event)
+    db.commit()
+
+    return {
+        "success": True,
+        "nextInterval": None if (graduated or task.type == "practice") else note.interval_days,
+        "nextReviewDate": note.next_review_date if task.type != "practice" else None,
+        "graduated": graduated,
+    }
+
+
+@router.post("/tasks/{id}/uncomplete")
+def uncomplete_task_endpoint(
+    id: int,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    task = db.query(DBTask).join(DBNote).filter(DBTask.id == id, DBNote.user_id == current_user.id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found.")
+    if task.is_completed == 0:
+        return {"success": True}
+
+    _sync_study_completions_for_user(db, current_user.id)
+
+    note = db.query(DBNote).filter(DBNote.id == task.note_id).first()
+    prev_completed_at = task.completed_at
+
+    task.is_completed = 0
+    task.completed_at = None
+    task.user_rating = None
+    db.query(DBStudyCompletion).filter(DBStudyCompletion.task_id == task.id).delete(synchronize_session=False)
+
+    if note and task.type != "practice":
+        db.query(DBTask).filter(
+            DBTask.note_id == task.note_id,
+            DBTask.revision_number == task.revision_number + 1,
+            DBTask.is_completed == 0,
+            DBTask.type != "practice",
+        ).delete(synchronize_session=False)
+
+        if prev_completed_at:
+            db.query(DBReviewLog).filter(
+                DBReviewLog.note_id == note.id,
+                DBReviewLog.time == prev_completed_at,
+            ).delete(synchronize_session=False)
+
+        remaining_completed = (
+            db.query(DBStudyCompletion)
+            .filter(
+                DBStudyCompletion.note_id == note.id,
+                or_(DBStudyCompletion.task_id.is_(None), DBStudyCompletion.task_id != task.id),
+                DBStudyCompletion.task_type != "practice",
+            )
+            .order_by(DBStudyCompletion.id.asc())
+            .all()
+        )
+        if task.type == "new":
+            cycle_tasks = []
+        else:
+            start_idx = 0
+            for i, ct in enumerate(remaining_completed):
+                if ct.task_type == "new":
+                    start_idx = i
+            cycle_tasks = [
+                ct
+                for ct in remaining_completed[start_idx:]
+                if ct.revision_number < task.revision_number
+                or (ct.task_id is not None and ct.task_id < task.id)
+            ]
+
+        ef = 2.5
+        reps = 0
+        iv = 0
+        last_rev_at = None
+        for ct in cycle_tasks:
+            g = int(ct.user_rating) if ct.user_rating is not None else 4
+            ef, reps, iv, _ = _advance_note_schedule(note.pattern, ef, reps, iv, g)
+            last_rev_at = ct.completed_at
+
+        note.ease_factor = ef
+        note.repetitions = reps
+        note.interval_days = iv
+        note.last_reviewed_at = last_rev_at
+        note.next_review_date = task.scheduled_date
+
+    db.commit()
+    return {"success": True}
+
+
+@router.post("/tasks/clear-completed")
+def clear_completed_endpoint(
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Hard-delete completed tasks from `tasks` after ensuring their completion records exist in `study_completions`."""
+    _sync_study_completions_for_user(db, current_user.id)
+    completed_ids = [
+        row[0]
+        for row in db.query(DBTask.id)
+        .join(DBNote, DBTask.note_id == DBNote.id)
+        .filter(DBTask.is_completed == 1, DBNote.user_id == current_user.id)
+        .all()
+    ]
+    if completed_ids:
+        _detach_completions_for_task_ids(db, completed_ids)
+        db.query(DBTask).filter(DBTask.id.in_(completed_ids)).delete(synchronize_session=False)
+        db.commit()
+    return {"success": True, "deleted_count": len(completed_ids)}
+
+
+@router.patch("/tasks/{task_id}/date", response_model=TaskDateUpdateResponse)
+def update_task_date(
+    task_id: int,
+    payload: TaskDateUpdate,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Move one pending task to any day, past or future. Completed tasks are history: uncomplete first."""
+    task = db.query(DBTask).join(DBNote).filter(DBTask.id == task_id, DBNote.user_id == current_user.id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found.")
+    if task.is_completed:
+        raise HTTPException(status_code=409, detail="已完成的任務不能改日期；請先取消完成。")
+
+    _sync_study_completions_for_user(db, current_user.id)
+    new_date = payload.scheduled_date.isoformat()
+    task.scheduled_date = new_date
+    if task.type != "practice":
+        note = db.query(DBNote).filter(DBNote.id == task.note_id).first()
+        if note:
+            note.next_review_date = new_date
+            has_completed = (
+                db.query(DBStudyCompletion)
+                .filter(DBStudyCompletion.note_id == note.id, DBStudyCompletion.task_type != "practice")
+                .count()
+                > 0
+            )
+            if task.type == "new" and not has_completed:
+                note.first_date = new_date
+    db.commit()
+    return TaskDateUpdateResponse(id=task.id, scheduled_date=payload.scheduled_date)
+
+
+@router.post("/tasks/shift-trajectory")
+def shift_trajectory_endpoint(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    note_id = payload.get("noteId")
+    shift_days = payload.get("shiftDays")
+
+    if not note_id or shift_days is None:
+        raise HTTPException(status_code=400, detail="noteId and shiftDays are required.")
+
+    note = db.query(DBNote).filter(DBNote.id == note_id, DBNote.user_id == current_user.id).first()
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found.")
+
+    _sync_study_completions_for_user(db, current_user.id)
+    shift_val = int(shift_days)
+    uncompleted_tasks = (
+        db.query(DBTask)
+        .filter(
+            DBTask.note_id == note_id,
+            DBTask.is_completed == 0,
+        )
+        .all()
+    )
+
+    for t in uncompleted_tasks:
+        t.scheduled_date = add_days(t.scheduled_date, shift_val)
+
+    completed_count = db.query(DBStudyCompletion).filter(DBStudyCompletion.note_id == note_id).count()
+    if completed_count == 0:
+        note.first_date = add_days(note.first_date, shift_val)
+
+    db.commit()
+    return {"success": True, "shifted": len(uncompleted_tasks)}
+
+
+@router.post("/tasks/from-note", status_code=201)
+def schedule_task_from_library_note(
+    payload: ScheduleFromLibraryRequest,
+    db: Session = Depends(get_db),
+    current_user: Optional[DBUser] = Depends(get_current_user_optional),
+):
+    """Creates a review schedule/task linked to an existing Library note."""
+    user_id = current_user.id if current_user else 1
+    note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
+    if not note:
+        raise HTTPException(status_code=404, detail="Library note not found")
+
+    if payload.type == "practice":
+        initial_task = DBTask(
+            note_id=note.id,
+            type="practice",
+            scheduled_date=payload.first_date,
+            revision_number=0,
+            time_start=payload.time_start,
+            time_end=payload.time_end,
+        )
+        remarks = "Practice session"
+    else:
+        existing_active_revision = (
+            db.query(DBTask)
+            .filter(
+                DBTask.note_id == note.id,
+                DBTask.is_completed == 0,
+                DBTask.is_archived == 0,
+                DBTask.type != "practice",
+            )
+            .first()
+        )
+        if existing_active_revision:
+            raise HTTPException(
+                status_code=409,
+                detail="此筆記已有進行中的複習排程（每篇筆記最多同時存在一筆待辦 Revision）。",
+            )
+
+        was_graduated = (
+            int(note.interval_days or 0) >= SM2_GRADUATION_INTERVAL_DAYS
+            and note.next_review_date is None
+        )
+        if was_graduated:
+            note.repetitions = 0
+            note.interval_days = 0
+            note.ease_factor = 2.5
+
+        note.type = payload.type
+        note.pattern = payload.pattern
+        note.first_date = payload.first_date
+        note.next_review_date = payload.first_date
+
+        max_rev = (
+            db.query(DBTask.revision_number)
+            .filter(DBTask.note_id == note.id, DBTask.type != "practice")
+            .order_by(DBTask.revision_number.desc())
+            .first()
+        )
+        next_rev_num = (int(max_rev[0]) + 1) if max_rev is not None else 0
+
+        initial_task = DBTask(
+            note_id=note.id,
+            type="new" if (next_rev_num == 0 or was_graduated) else ("revision" if payload.type != "new" else "new"),
+            scheduled_date=payload.first_date,
+            revision_number=next_rev_num,
+            time_start=payload.time_start,
+            time_end=payload.time_end,
+        )
+        remarks = f"Pattern {payload.pattern}"
+    db.add(initial_task)
+
+    db.add(
+        DBJournalEvent(
+            user_id=user_id,
+            type="note_created",
+            title=f"Scheduled: {note.title}",
+            remarks=remarks,
+            event_date=payload.first_date,
+            note_id=note.id,
+            created_at=_utc_now_iso(),
+        )
+    )
+    db.commit()
+    db.refresh(initial_task)
+    return {
+        "ok": True,
+        "note_id": note.id,
+        "task_id": initial_task.id,
+        "scheduled_date": payload.first_date,
+    }
+
+
+@router.post("/tasks/practice-log", status_code=201)
+def log_completed_practice_task(
+    payload: PracticeLogRequest,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Records a completed standalone or interleaved Practice task (0.5 pt) on Calendar without altering revision schedules."""
+    target_date = (payload.scheduled_date or "").strip() or datetime.now().strftime("%Y-%m-%d")
+    now_iso = datetime.now().isoformat()
+
+    if payload.note_id is not None:
+        note = db.query(DBNote).filter(DBNote.id == payload.note_id, DBNote.user_id == current_user.id).first()
+        if not note:
+            raise HTTPException(status_code=404, detail="Note not found")
+        event_title = f"完成練習: {note.title}"
+    else:
+        session_title = (payload.title or "").strip() or "綜合強化練習 · Interleaved Recall"
+        note = (
+            db.query(DBNote)
+            .filter(
+                DBNote.user_id == current_user.id,
+                DBNote.source_doc_id == INTERLEAVED_SYSTEM_DOC_ID,
+            )
+            .first()
+        )
+        if not note:
+            note = DBNote(
+                user_id=current_user.id,
+                source_doc_id=INTERLEAVED_SYSTEM_DOC_ID,
+                title=session_title,
+                content="",
+                category="Practice",
+                type="practice",
+                pattern="C",
+                created_at=now_iso,
+                first_date=target_date,
+                ease_factor=2.5,
+                interval_days=0,
+                repetitions=0,
+            )
+            db.add(note)
+            db.commit()
+            db.refresh(note)
+        event_title = session_title
+
+    practice_task = DBTask(
+        note_id=note.id,
+        type="practice",
+        scheduled_date=target_date,
+        revision_number=0,
+        is_completed=1,
+        completed_at=now_iso,
+        is_archived=0,
+    )
+    db.add(practice_task)
+    db.flush()
+    _record_study_completion(db, current_user.id, practice_task, note)
+    db.add(
+        DBJournalEvent(
+            user_id=current_user.id,
+            type="review_done",
+            title=event_title,
+            remarks=f"主動回憶測驗練習（完成 {max(0, int(payload.questions_answered))} 題）",
+            event_date=target_date,
+            note_id=note.id,
+            created_at=now_iso,
+        )
+    )
+    db.commit()
+    db.refresh(practice_task)
+    return {
+        "ok": True,
+        "task_id": practice_task.id,
+        "scheduled_date": target_date,
+    }
+
+
+@router.delete("/tasks/{task_id}")
+def delete_single_task(
+    task_id: int,
+    scope: str = "single",  # "single" | "future" | "all"
+    db: Session = Depends(get_db),
+):
+    """
+    Deletes scheduled review task(s) from the calendar without deleting the parent Note or historical completion stats:
+    - scope='single': deletes only this specific task
+    - scope='future': deletes this task and all subsequent uncompleted, unarchived tasks of this note
+    - scope='all': deletes all unarchived tasks of this note series
+    Completed records in `study_completions` are preserved in all scopes (only `/uncomplete` revokes stats).
+    """
+    task = db.query(DBTask).filter(DBTask.id == task_id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    note_id = task.note_id
+    target_date = task.scheduled_date
+    note = db.query(DBNote).filter(DBNote.id == note_id).first()
+    if note:
+        _sync_study_completions_for_user(db, note.user_id)
+
+    if scope == "all":
+        target_query = db.query(DBTask).filter(DBTask.note_id == note_id, DBTask.is_archived == 0)
+    elif scope == "future":
+        target_query = db.query(DBTask).filter(
+            DBTask.note_id == note_id,
+            DBTask.is_archived == 0,
+            (DBTask.id == task_id) | ((DBTask.is_completed == 0) & (DBTask.scheduled_date >= target_date)),
+        )
+    else:
+        target_query = db.query(DBTask).filter(DBTask.id == task_id)
+
+    ids_to_delete = [row[0] for row in target_query.with_entities(DBTask.id).all()]
+    _detach_completions_for_task_ids(db, ids_to_delete)
+    deleted_count = (
+        db.query(DBTask).filter(DBTask.id.in_(ids_to_delete)).delete(synchronize_session=False)
+        if ids_to_delete
+        else 0
+    )
+
+    db.commit()
+
+    if note:
+        next_pending = (
+            db.query(DBTask)
+            .filter(DBTask.note_id == note_id, DBTask.is_completed == 0, DBTask.is_archived == 0)
+            .order_by(DBTask.scheduled_date.asc())
+            .first()
+        )
+        note.next_review_date = next_pending.scheduled_date if next_pending else None
+        db.commit()
+
+    return {"ok": True, "scope": scope, "deleted_count": deleted_count, "note_id": note_id}
+
+
+@router.get("/events")
+def get_events(db: Session = Depends(get_db), current_user: DBUser = Depends(get_current_user_optional)):
+    sql = """
+        SELECT e.id, e.type, e.title, e.remarks, e.event_date, e.note_id, e.created_at,
+               n.title as note_title
+        FROM journal_events e
+        LEFT JOIN notes n ON e.note_id = n.id
+        WHERE e.user_id = :user_id
+        ORDER BY e.event_date ASC, e.id ASC
+    """
+    result = db.execute(text(sql), {"user_id": current_user.id}).mappings().all()
+    return [dict(r) for r in result]
+
+
+@router.post("/events/manual", status_code=201)
+def create_manual_event(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    title = payload.get("title")
+    remarks = payload.get("remarks")
+    event_date = payload.get("event_date")
+    note_id = payload.get("noteId")
+
+    if not title or not event_date:
+        raise HTTPException(status_code=400, detail="Title and event_date are required.")
+
+    if note_id:
+        note = db.query(DBNote).filter(DBNote.id == note_id, DBNote.user_id == current_user.id).first()
+        if not note:
+            raise HTTPException(status_code=400, detail="Associated note not found.")
+
+    now_str = datetime.now().isoformat()
+    db_event = DBJournalEvent(
+        user_id=current_user.id,
+        type="manual_review",
+        title=title,
+        remarks=remarks,
+        event_date=event_date,
+        note_id=note_id,
+        created_at=now_str,
+    )
+    db.add(db_event)
+    db.commit()
+    return {"success": True}
+
+
+@router.get("/stats")
+def get_stats(
+    genres: Optional[List[str]] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    _sync_study_completions_for_user(db, current_user.id)
+    selected_genres: set[str] = set()
+    if genres:
+        for raw_entry in genres:
+            for piece in str(raw_entry).split(","):
+                cleaned = piece.strip()
+                if cleaned:
+                    selected_genres.add(cleaned)
+
+    all_user_notes = (
+        db.query(DBNote)
+        .filter(
+            DBNote.user_id == current_user.id,
+            or_(DBNote.source_doc_id.is_(None), DBNote.source_doc_id != INTERLEAVED_SYSTEM_DOC_ID),
+        )
+        .all()
+    )
+    available_genres = sorted({_extract_genre_suffix(n.category) for n in all_user_notes})
+    filtered_notes = [
+        n
+        for n in all_user_notes
+        if not selected_genres or _extract_genre_suffix(n.category) in selected_genres
+    ]
+    filtered_note_ids = [n.id for n in filtered_notes]
+    note_genre_by_id = {n.id: _extract_genre_suffix(n.category) for n in filtered_notes}
+
+    grad_logs_by_note: dict[int, int] = {}
+    if filtered_note_ids:
+        grad_log_rows = (
+            db.query(DBReviewLog.note_id)
+            .filter(
+                DBReviewLog.note_id.in_(filtered_note_ids),
+                or_(
+                    DBReviewLog.feedback.contains("已完成長期記憶排程"),
+                    DBReviewLog.feedback.contains("≥ 365 天"),
+                ),
+            )
+            .all()
+        )
+        for (nid,) in grad_log_rows:
+            if nid is not None:
+                grad_logs_by_note[nid] = grad_logs_by_note.get(nid, 0) + 1
+
+    completed_series_by_note: dict[int, int] = {}
+    for n in filtered_notes:
+        is_curr_grad = (
+            int(n.interval_days or 0) >= SM2_GRADUATION_INTERVAL_DAYS
+            and n.next_review_date is None
+        )
+        completed_series_by_note[n.id] = max(
+            grad_logs_by_note.get(n.id, 0),
+            1 if is_curr_grad else 0,
+        )
+
+    completed_series = sum(completed_series_by_note.values())
+    total_notes = len(filtered_notes)
+
+    all_completions = (
+        db.query(DBStudyCompletion)
+        .filter(DBStudyCompletion.user_id == current_user.id)
+        .all()
+    )
+    if selected_genres:
+        completion_rows = [
+            c for c in all_completions if _extract_genre_suffix(c.category) in selected_genres
+        ]
+        if filtered_note_ids:
+            pending_task_rows = (
+                db.query(DBTask, DBNote.category)
+                .join(DBNote)
+                .filter(
+                    DBNote.user_id == current_user.id,
+                    DBTask.is_completed == 0,
+                    DBTask.note_id.in_(filtered_note_ids),
+                )
+                .all()
+            )
+            attempt_rows = (
+                db.query(DBQuestionAttempt)
+                .filter(
+                    DBQuestionAttempt.user_id == current_user.id,
+                    DBQuestionAttempt.note_id.in_(filtered_note_ids),
+                )
+                .all()
+            )
+        else:
+            pending_task_rows = []
+            attempt_rows = []
+    else:
+        completion_rows = all_completions
+        pending_task_rows = (
+            db.query(DBTask, DBNote.category)
+            .join(DBNote)
+            .filter(DBNote.user_id == current_user.id, DBTask.is_completed == 0)
+            .all()
+        )
+        attempt_rows = (
+            db.query(DBQuestionAttempt)
+            .filter(DBQuestionAttempt.user_id == current_user.id)
+            .all()
+        )
+
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    today_dt = datetime.strptime(today_str, "%Y-%m-%d").date()
+    heatmap_start_str = (today_dt - timedelta(days=364)).strftime("%Y-%m-%d")
+
+    completed_new = 0
+    completed_revision = 0
+    completed_practice = 0
+    overdue_count = 0
+    today_due_rev_completed = 0
+    today_due_rev_pending = 0
+
+    category_agg: dict[str, dict[str, int]] = {}
+    daily_points_agg: dict[str, dict[str, float]] = {}
+    daily_completed_pts_to_today: dict[str, float] = {}
+    activity_by_date: dict[str, dict[str, Any]] = {}
+    completed_tasks_by_note: dict[int, int] = {}
+    completed_new_by_note: dict[int, int] = {}
+    completed_practice_by_note: dict[int, int] = {}
+    overdue_by_note: dict[int, int] = {}
+
+    for c in completion_rows:
+        cat_key = c.category or "Other"
+        cat_entry = category_agg.setdefault(
+            cat_key, {"completed": 0, "uncompleted": 0, "total": 0, "timeSpentMinutes": 0}
+        )
+        cat_entry["total"] += 1
+        cat_entry["completed"] += 1
+        cat_entry["timeSpentMinutes"] += int(c.duration_minutes or 0)
+
+        if c.note_id is not None:
+            completed_tasks_by_note[c.note_id] = completed_tasks_by_note.get(c.note_id, 0) + 1
+        if c.task_type == "new":
+            completed_new += 1
+            if c.note_id is not None:
+                completed_new_by_note[c.note_id] = completed_new_by_note.get(c.note_id, 0) + 1
+        elif c.task_type == "revision":
+            completed_revision += 1
+            comp_day = str(c.completed_at or "")[:10]
+            if comp_day == today_str or (not comp_day and c.scheduled_date == today_str):
+                today_due_rev_completed += 1
+        elif c.task_type == "practice":
+            completed_practice += 1
+            if c.note_id is not None:
+                completed_practice_by_note[c.note_id] = (
+                    completed_practice_by_note.get(c.note_id, 0) + 1
+                )
+
+        act_date = str(c.completed_at or "")[:10] or c.scheduled_date
+        if len(act_date) == 10 and heatmap_start_str <= act_date <= today_str:
+            hm_entry = activity_by_date.setdefault(
+                act_date, {"tasks": 0, "questions": 0, "points": 0.0, "total": 0}
+            )
+            pts = 1.0 if c.task_type in ("new", "revision") else (0.5 if c.task_type == "practice" else 0.0)
+            hm_entry["tasks"] += 1
+            hm_entry["points"] = round(hm_entry["points"] + pts, 1)
+            hm_entry["total"] += 1
+
+        sched_pt = 1.0 if c.task_type == "new" else (0.5 if c.task_type == "practice" else 0.0)
+        dp = daily_points_agg.setdefault(
+            c.scheduled_date, {"scheduled_points": 0.0, "completed_points": 0.0}
+        )
+        dp["scheduled_points"] += sched_pt
+        dp["completed_points"] += sched_pt
+        if c.scheduled_date <= today_str:
+            daily_completed_pts_to_today[c.scheduled_date] = (
+                daily_completed_pts_to_today.get(c.scheduled_date, 0.0) + sched_pt
+            )
+
+    for t, cat in pending_task_rows:
+        cat_key = cat or "Other"
+        cat_entry = category_agg.setdefault(
+            cat_key, {"completed": 0, "uncompleted": 0, "total": 0, "timeSpentMinutes": 0}
+        )
+        cat_entry["total"] += 1
+        cat_entry["uncompleted"] += 1
+        if t.type == "revision":
+            if t.scheduled_date < today_str:
+                overdue_count += 1
+                overdue_by_note[t.note_id] = overdue_by_note.get(t.note_id, 0) + 1
+            if t.is_archived == 0 and t.scheduled_date <= today_str:
+                today_due_rev_pending += 1
+
+        sched_pt = 1.0 if t.type == "new" else (0.5 if t.type == "practice" else 0.0)
+        dp = daily_points_agg.setdefault(
+            t.scheduled_date, {"scheduled_points": 0.0, "completed_points": 0.0}
+        )
+        dp["scheduled_points"] += sched_pt
+        if t.scheduled_date <= today_str:
+            daily_completed_pts_to_today.setdefault(t.scheduled_date, 0.0)
+
+    categories_with_time = [
+        {"category": cat, **vals} for cat, vals in category_agg.items()
+    ]
+
+    DAILY_GOAL = 5.0
+    deficit_points = 0.0
+    for pts in daily_completed_pts_to_today.values():
+        if pts < DAILY_GOAL:
+            deficit_points += DAILY_GOAL - pts
+
+    total_questions_answered = len(attempt_rows)
+    questions_by_difficulty = {str(s): 0 for s in range(1, 6)}
+    questions_by_note: dict[int, int] = {}
+
+    for att in attempt_rows:
+        if att.difficulty_stars is not None and 1 <= int(att.difficulty_stars) <= 5:
+            k = str(int(att.difficulty_stars))
+            questions_by_difficulty[k] += 1
+        if att.note_id is not None:
+            questions_by_note[att.note_id] = questions_by_note.get(att.note_id, 0) + 1
+        d = str(att.created_at or "")[:10]
+        if len(d) == 10 and heatmap_start_str <= d <= today_str:
+            hm_entry = activity_by_date.setdefault(
+                d, {"tasks": 0, "questions": 0, "points": 0.0, "total": 0}
+            )
+            hm_entry["questions"] += 1
+            hm_entry["total"] += 1
+
+    active_days = len(activity_by_date)
+    sorted_active_dates = sorted(
+        datetime.strptime(d, "%Y-%m-%d").date() for d in activity_by_date.keys()
+    )
+    max_streak = 0
+    running = 0
+    prev_d = None
+    for d in sorted_active_dates:
+        if prev_d is not None and (d - prev_d).days == 1:
+            running += 1
+        else:
+            running = 1
+        if running > max_streak:
+            max_streak = running
+        prev_d = d
+
+    current_streak = 0
+    active_date_set = set(activity_by_date.keys())
+    cursor_dt = today_dt if today_str in active_date_set else (today_dt - timedelta(days=1))
+    while cursor_dt.strftime("%Y-%m-%d") in active_date_set:
+        current_streak += 1
+        cursor_dt -= timedelta(days=1)
+
+    genre_agg: dict[str, dict[str, Any]] = {}
+    for n in filtered_notes:
+        g = note_genre_by_id[n.id]
+        entry = genre_agg.setdefault(
+            g,
+            {
+                "genre": g,
+                "totalNotes": 0,
+                "completedSeries": 0,
+                "completedNew": 0,
+                "completedPractice": 0,
+                "overdueCount": 0,
+                "completedTasks": 0,
+                "questionsAnswered": 0,
+            },
+        )
+        entry["totalNotes"] += 1
+        entry["completedSeries"] += completed_series_by_note.get(n.id, 0)
+        entry["completedNew"] += completed_new_by_note.get(n.id, 0)
+        entry["completedPractice"] += completed_practice_by_note.get(n.id, 0)
+        entry["overdueCount"] += overdue_by_note.get(n.id, 0)
+        entry["completedTasks"] += completed_tasks_by_note.get(n.id, 0)
+        entry["questionsAnswered"] += questions_by_note.get(n.id, 0)
+
+    genre_stats = sorted(
+        genre_agg.values(),
+        key=lambda item: (-item["completedSeries"], -item["totalNotes"], item["genre"]),
+    )
+
+    return {
+        "totalCompletedNew": completed_new,
+        "totalCompletedRevision": completed_revision,
+        "totalCompletedPractice": completed_practice,
+        "totalNotes": total_notes,
+        "completedSeries": completed_series,
+        "availableGenres": available_genres,
+        "selectedGenres": sorted(selected_genres),
+        "genreStats": genre_stats,
+        "totalQuestionsAnswered": total_questions_answered,
+        "questionsByDifficulty": questions_by_difficulty,
+        "activityHeatmap": activity_by_date,
+        "activeDays": active_days,
+        "currentStreak": current_streak,
+        "maxStreak": max_streak,
+        "categories": categories_with_time,
+        "overdueCount": overdue_count,
+        "todayDueRevisionsCompleted": today_due_rev_completed,
+        "todayDueRevisionsTotal": today_due_rev_completed + today_due_rev_pending,
+        "deficitPoints": round(deficit_points, 1),
+        "dailyPoints": [
+            {
+                "scheduled_date": s_date,
+                "scheduled_points": vals["scheduled_points"],
+                "completed_points": vals["completed_points"],
+            }
+            for s_date, vals in sorted(daily_points_agg.items(), key=lambda kv: kv[0])
+        ],
+    }
+
+
+def _local_today() -> date:
+    """Backend-local calendar day (midnight cut); patched in tests."""
+    return datetime.now().date()
+
+
+def _load_daily_mode_settings(db: Session, user_id: int, today: date) -> DailyModeSettings:
+    row = db.query(DBDailyStudySettings).filter(DBDailyStudySettings.user_id == user_id).first()
+    if not row:
+        return DailyModeSettings(enabled=False, start_date=today, daily_target=DEFAULT_DAILY_TARGET)
+    return DailyModeSettings(
+        enabled=bool(row.enabled),
+        start_date=row.start_date,
+        end_date=row.end_date or None,
+        daily_target=int(row.daily_target or DEFAULT_DAILY_TARGET),
+    )
+
+
+def _build_daily_mode_status(db: Session, user_id: int, settings: DailyModeSettings, today: date) -> DailyModeStatus:
+    _sync_study_completions_for_user(db, user_id)
+    counts: dict[date, int] = {}
+    window = counting_window(settings, today)
+    if window:
+        start, last = window
+        rows = (
+            db.query(DBStudyCompletion.scheduled_date)
+            .filter(
+                DBStudyCompletion.user_id == user_id,
+                DBStudyCompletion.task_type == "new",
+                DBStudyCompletion.scheduled_date >= start.isoformat(),
+                DBStudyCompletion.scheduled_date <= last.isoformat(),
+            )
+            .all()
+        )
+        for (sched,) in rows:
+            try:
+                d = date.fromisoformat(str(sched)[:10])
+            except ValueError:
+                continue
+            counts[d] = counts.get(d, 0) + 1
+    return compute_daily_mode_status(settings, counts, today)
+
+
+@router.get("/daily-mode", response_model=DailyModeStatus)
+def get_daily_mode(db: Session = Depends(get_db), current_user: DBUser = Depends(get_current_user_optional)):
+    today = _local_today()
+    settings = _load_daily_mode_settings(db, current_user.id, today)
+    return _build_daily_mode_status(db, current_user.id, settings, today)
+
+
+@router.put("/daily-mode", response_model=DailyModeStatus)
+def update_daily_mode(
+    payload: DailyModeSettings,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    row = db.query(DBDailyStudySettings).filter(DBDailyStudySettings.user_id == current_user.id).first()
+    if not row:
+        row = DBDailyStudySettings(user_id=current_user.id)
+        db.add(row)
+    row.enabled = payload.enabled
+    row.start_date = payload.start_date.isoformat()
+    row.end_date = payload.end_date.isoformat() if payload.end_date else None
+    row.daily_target = payload.daily_target
+    row.updated_at = datetime.now().isoformat()
+    db.commit()
+    return _build_daily_mode_status(db, current_user.id, payload, _local_today())

@@ -286,3 +286,39 @@ class UnlinkedReassignRequest(BaseModel):
 class UnlinkedDeleteRequest(BaseModel):
     question_ids: List[str] = Field(..., min_length=1)
 
+
+class QuizPoolRequest(BaseModel):
+    note_ids: List[int] = Field(default_factory=list)
+
+
+class QuestionPayloadBase(BaseModel):
+    type: str
+    prompt: str
+    options: Optional[List[str]] = None
+    answer: Optional[Any] = None
+    answers: Optional[List[str]] = None
+    blanks: Optional[List[str]] = None
+    rubric: Optional[List[str]] = None
+    reference_points: Optional[List[str]] = None
+    explanation: Optional[str] = None
+    bloom_level: Optional[str] = None
+    difficulty: Optional[QuestionDifficulty] = None
+
+
+class ManualQuestionRequest(QuestionPayloadBase):
+    note_id: int
+
+
+class QuestionAttemptRequest(BaseModel):
+    note_id: Optional[int] = None
+    question_id: str = Field(..., min_length=1)
+    difficulty_stars: Optional[QuestionDifficulty] = None
+    is_correct: Optional[bool] = None
+    mastery_rating: Optional[int] = Field(default=None, ge=1, le=5)
+    mode: str = "quiz"
+    update_only: bool = False
+
+
+class BatchQuestionAttemptsRequest(BaseModel):
+    items: List[QuestionAttemptRequest] = Field(default_factory=list)
+

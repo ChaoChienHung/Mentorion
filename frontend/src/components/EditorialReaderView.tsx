@@ -12,13 +12,15 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Unlink,
 } from "lucide-react";
-import type { Note, Task } from "../types";
+import type { Note, QuizQuestion, Task } from "../types";
 import { QuizPanel } from "./QuizPanel";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { UnlinkedQuestionsModal } from "./UnlinkedQuestionsModal";
+import { AiNoteComposerPanel, type StructuredNoteDraft } from "./AiNoteComposerPanel";
 import { ConfirmDialog } from "./FeedbackOverlay";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
 import { toLocalDateStr } from "../utils/date";
@@ -28,6 +30,7 @@ interface EditorialReaderViewProps {
   notes: Note[];
   tasks: Task[];
   lang: MentorionLang;
+  llmAvailable?: boolean;
   onCopyQuizPrompt: (note: Note) => void;
   onNoteCreated: () => void;
   onPracticeLogged?: () => Promise<void> | void;
@@ -38,6 +41,7 @@ export function EditorialReaderView({
   notes,
   tasks,
   lang,
+  llmAvailable = false,
   onCopyQuizPrompt,
   onNoteCreated,
   onPracticeLogged,
@@ -79,10 +83,13 @@ export function EditorialReaderView({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [quizOpen]);
   const [creatingNote, setCreatingNote] = useState(false);
+  const [composerMode, setComposerMode] = useState<"manual" | "ai">("manual");
   const [draftTitle, setDraftTitle] = useState("");
   const [draftCategory, setDraftCategory] = useState("General");
   const [draftContent, setDraftContent] = useState("");
+  const [draftQuestions, setDraftQuestions] = useState<QuizQuestion[]>([]);
   const [savingNote, setSavingNote] = useState(false);
+  const [noteSaveError, setNoteSaveError] = useState<string | null>(null);
   const [pendingDeleteNote, setPendingDeleteNote] = useState<Note | null>(null);
   const [deletingNote, setDeletingNote] = useState(false);
 
@@ -218,107 +225,213 @@ export function EditorialReaderView({
     }
   };
 
-  const handleCreateLibraryNote = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!draftTitle.trim()) return;
+  const closeComposer = () => {
+    setCreatingNote(false);
+    setComposerMode("manual");
+    setDraftQuestions([]);
+    setNoteSaveError(null);
+  };
+
+  const saveLibraryNote = async (draft: {
+    title: string;
+    category: string;
+    content: string;
+    questions: QuizQuestion[];
+  }) => {
+    if (!draft.title.trim()) return;
     setSavingNote(true);
+    setNoteSaveError(null);
     try {
       const res = await fetch("/api/library/notes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: draftTitle.trim(),
-          category: draftCategory.trim() || "General",
-          content: draftContent,
+          title: draft.title.trim(),
+          category: draft.category.trim() || "General",
+          content: draft.content,
+          questions: draft.questions,
         }),
       });
-      if (res.ok) {
-        const created = (await res.json()) as { id: number };
-        setDraftTitle("");
-        setDraftContent("");
-        setCreatingNote(false);
-        setSelectedId(created.id);
-        onNoteCreated();
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(
+          typeof errData.detail === "string"
+            ? errData.detail
+            : lang === "zh-Hant"
+              ? "儲存筆記失敗"
+              : "Failed to save note",
+        );
       }
+      const created = (await res.json()) as { id: number };
+      setDraftTitle("");
+      setDraftCategory("General");
+      setDraftContent("");
+      setDraftQuestions([]);
+      setComposerMode("manual");
+      setCreatingNote(false);
+      setSelectedId(created.id);
+      onNoteCreated();
+    } catch (err) {
+      setNoteSaveError(err instanceof Error ? err.message : String(err));
     } finally {
       setSavingNote(false);
     }
   };
 
+  const handleCreateLibraryNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveLibraryNote({
+      title: draftTitle,
+      category: draftCategory,
+      content: draftContent,
+      questions: draftQuestions,
+    });
+  };
+
+  const handleLoadAiDraftIntoEditor = (draft: StructuredNoteDraft) => {
+    setDraftTitle(draft.title);
+    setDraftCategory(draft.category || "General");
+    setDraftContent(draft.content);
+    setDraftQuestions(draft.questions || []);
+    setNoteSaveError(null);
+    setComposerMode("manual");
+  };
+
   // --- NEW NOTE COMPOSER ---
   if (creatingNote) {
     return (
-      <form
-        onSubmit={handleCreateLibraryNote}
-        className="max-w-4xl mx-auto rounded-2xl px-8 py-9 md:px-12 md:py-11 space-y-5 bg-white border border-zinc-200"
-      >
-        <h2 className="text-2xl font-bold font-display text-zinc-950">
-          {lang === "zh-Hant" ? "新增筆記至筆記庫" : "Create Library Note"}
-        </h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
-              {lang === "zh-Hant" ? "標題" : "Title"}
-            </label>
-            <input
-              type="text"
-              required
-              value={draftTitle}
-              onChange={(e) => setDraftTitle(e.target.value)}
-              placeholder={lang === "zh-Hant" ? "例如：Transformer Attention" : "e.g. Transformer Attention"}
-              className="w-full px-4 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
-              {lang === "zh-Hant" ? "分類路徑" : "Category Path"}
-            </label>
-            <input
-              type="text"
-              value={draftCategory}
-              onChange={(e) => setDraftCategory(e.target.value)}
-              placeholder="AI / Deep Learning"
-              className="w-full px-4 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm"
-            />
+      <div className="max-w-4xl mx-auto rounded-3xl px-6 py-8 md:px-12 md:py-11 space-y-6 bg-white border border-zinc-200/75 shadow-[0_4px_24px_-8px_rgba(15,23,42,0.07)] mentorion-view-enter">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-100 pb-4">
+          <h2 className="text-2xl font-bold font-display text-zinc-950">
+            {lang === "zh-Hant" ? "新增筆記至筆記庫" : "Create Library Note"}
+          </h2>
+
+          <div className="inline-flex items-center p-1 rounded-xl bg-zinc-100/90 border border-zinc-200/60">
+            <button
+              type="button"
+              onClick={() => setComposerMode("manual")}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                composerMode === "manual"
+                  ? "bg-white text-zinc-900 shadow-[0_1px_3px_rgba(15,23,42,0.08)]"
+                  : "text-zinc-500 hover:text-zinc-900"
+              }`}
+            >
+              {lang === "zh-Hant" ? "手動撰寫" : "Manual"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setComposerMode("ai")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                composerMode === "ai"
+                  ? "bg-white text-zinc-900 shadow-[0_1px_3px_rgba(15,23,42,0.08)]"
+                  : "text-zinc-500 hover:text-zinc-900"
+              }`}
+            >
+              <Sparkles size={13} />
+              <span>{lang === "zh-Hant" ? "AI 結構化整理" : "AI Structuring"}</span>
+            </button>
           </div>
         </div>
-        <div>
-          <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
-            Markdown (LaTeX $...$ / $$...$$ supported)
-          </label>
-          <textarea
-            rows={10}
-            value={draftContent}
-            onChange={(e) => setDraftContent(e.target.value)}
-            placeholder="# Heading..."
-            className="w-full px-4 py-3 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm font-mono leading-relaxed"
+
+        {noteSaveError && <p className="text-xs text-rose-600">{noteSaveError}</p>}
+
+        {composerMode === "ai" ? (
+          <AiNoteComposerPanel
+            lang={lang}
+            llmAvailable={llmAvailable}
+            initialTitleHint={draftTitle}
+            initialCategoryHint={draftCategory === "General" ? "" : draftCategory}
+            savingNote={savingNote}
+            onSaveDirect={(draft) => saveLibraryNote(draft)}
+            onLoadIntoEditor={handleLoadAiDraftIntoEditor}
+            onCancel={closeComposer}
           />
-        </div>
-        <div className="flex gap-3">
-          <button
-            type="button"
-            onClick={() => setCreatingNote(false)}
-            className="px-5 py-2.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-sm font-medium cursor-pointer"
-          >
-            {lang === "zh-Hant" ? "取消" : "Cancel"}
-          </button>
-          <button
-            type="submit"
-            disabled={savingNote}
-            className="px-6 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-sm font-medium cursor-pointer"
-          >
-            {lang === "zh-Hant" ? "儲存至筆記庫" : "Save to Library"}
-          </button>
-        </div>
-      </form>
+        ) : (
+          <form onSubmit={handleCreateLibraryNote} className="space-y-5">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
+                  {lang === "zh-Hant" ? "標題" : "Title"}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={draftTitle}
+                  onChange={(e) => setDraftTitle(e.target.value)}
+                  placeholder={lang === "zh-Hant" ? "例如：Transformer Attention" : "e.g. Transformer Attention"}
+                  className="w-full px-4 py-2.5 rounded-xl border border-zinc-200/90 bg-zinc-50/70 focus:bg-white focus:border-zinc-400 focus:outline-none text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
+                  {lang === "zh-Hant" ? "分類路徑" : "Category Path"}
+                </label>
+                <input
+                  type="text"
+                  value={draftCategory}
+                  onChange={(e) => setDraftCategory(e.target.value)}
+                  placeholder="AI / Deep Learning"
+                  className="w-full px-4 py-2.5 rounded-xl border border-zinc-200/90 bg-zinc-50/70 focus:bg-white focus:border-zinc-400 focus:outline-none text-sm"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
+                Markdown (LaTeX $...$ / $$...$$ supported)
+              </label>
+              <textarea
+                rows={10}
+                value={draftContent}
+                onChange={(e) => setDraftContent(e.target.value)}
+                placeholder="# Heading..."
+                className="w-full px-4 py-3 rounded-xl border border-zinc-200/90 bg-zinc-50/70 focus:bg-white focus:border-zinc-400 focus:outline-none text-sm font-mono leading-relaxed"
+              />
+            </div>
+
+            {draftQuestions.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-4 py-3">
+                <span className="text-xs font-medium text-zinc-800">
+                  {lang === "zh-Hant"
+                    ? `已附帶 ${draftQuestions.length} 題測驗題，儲存時將一併寫入題庫`
+                    : `${draftQuestions.length} quiz question(s) staged — will be saved with this note`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDraftQuestions([])}
+                  className="text-xs font-medium text-zinc-500 hover:text-zinc-950 underline cursor-pointer"
+                >
+                  {lang === "zh-Hant" ? "清除附帶題目" : "Clear staged questions"}
+                </button>
+              </div>
+            )}
+
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={closeComposer}
+                className="px-5 py-2.5 rounded-xl border border-zinc-200/90 bg-white hover:bg-zinc-50 text-zinc-700 text-sm font-medium cursor-pointer shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+              >
+                {lang === "zh-Hant" ? "取消" : "Cancel"}
+              </button>
+              <button
+                type="submit"
+                disabled={savingNote}
+                className="px-6 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 text-white text-sm font-medium cursor-pointer shadow-xs"
+              >
+                {lang === "zh-Hant" ? "儲存至筆記庫" : "Save to Library"}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
     );
   }
 
   // --- LIBRARY INDEX PAGE (Default when no article is selected) ---
   if (!activeNote) {
     return (
-      <div className="max-w-5xl mx-auto space-y-8">
-        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-zinc-200 pb-6">
+      <div className="max-w-5xl mx-auto space-y-8 mentorion-view-enter">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-zinc-200/75 pb-6">
           <div>
             <div className="text-xs font-mono uppercase tracking-[0.2em] text-zinc-400">
               MENTORION · LIBRARY INDEX
@@ -336,16 +449,16 @@ export function EditorialReaderView({
             <button
               type="button"
               onClick={() => setUnlinkedModalOpen(true)}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium cursor-pointer shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all ${
                 unlinkedCount > 0
-                  ? "border-zinc-900 bg-white text-zinc-950 hover:bg-zinc-50"
-                  : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-900 hover:text-zinc-950"
+                  ? "border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+                  : "border-zinc-200/90 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-900"
               }`}
             >
               <Unlink size={15} />
               <span>{lang === "zh-Hant" ? "未連結題目" : "Unlinked Qs"}</span>
               {unlinkedCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-zinc-950 text-white text-[11px] font-mono leading-none">
+                <span className="px-1.5 py-0.5 rounded-full bg-zinc-900 text-white text-[11px] font-mono leading-none">
                   {unlinkedCount}
                 </span>
               )}
@@ -353,7 +466,7 @@ export function EditorialReaderView({
             <button
               type="button"
               onClick={() => setCreatingNote(true)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-sm font-medium cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-medium cursor-pointer shadow-xs"
             >
               <Plus size={16} />
               <span>{lang === "zh-Hant" ? "新增筆記" : "New Note"}</span>
@@ -370,18 +483,18 @@ export function EditorialReaderView({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={lang === "zh-Hant" ? "篩選標題或分類..." : "Filter by title or category..."}
-              className="w-full pl-10 pr-4 py-2.5 rounded-xl text-sm bg-white border border-zinc-200 focus:border-zinc-900 focus:outline-none"
+              className="w-full pl-10 pr-4 py-2.5 rounded-xl text-sm bg-white border border-zinc-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-zinc-400 focus:outline-none"
             />
           </div>
 
-          <div className="inline-flex items-center p-1 rounded-xl bg-zinc-100 border border-zinc-200">
+          <div className="inline-flex items-center p-1 rounded-xl bg-zinc-100/90 border border-zinc-200/60">
             <button
               type="button"
               onClick={() => setSortBy("review_date")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
                 sortBy === "review_date"
-                  ? "bg-zinc-950 text-white"
-                  : "text-zinc-600 hover:text-zinc-950"
+                  ? "bg-white text-zinc-900 shadow-[0_1px_3px_rgba(15,23,42,0.08)]"
+                  : "text-zinc-500 hover:text-zinc-900"
               }`}
             >
               {lang === "zh-Hant" ? "依複習日期" : "Review Date"}
@@ -389,10 +502,10 @@ export function EditorialReaderView({
             <button
               type="button"
               onClick={() => setSortBy("alphabetical")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
                 sortBy === "alphabetical"
-                  ? "bg-zinc-950 text-white"
-                  : "text-zinc-600 hover:text-zinc-950"
+                  ? "bg-white text-zinc-900 shadow-[0_1px_3px_rgba(15,23,42,0.08)]"
+                  : "text-zinc-500 hover:text-zinc-900"
               }`}
             >
               {lang === "zh-Hant" ? "依字母順序" : "Alphabetical"}
@@ -401,13 +514,13 @@ export function EditorialReaderView({
         </div>
 
         {notes.length === 0 ? (
-          <div className="rounded-2xl border border-zinc-200 bg-white px-10 py-16 text-center space-y-3">
+          <div className="rounded-2xl border border-zinc-200/75 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] px-10 py-16 text-center space-y-3">
             <BookOpen size={36} className="mx-auto text-zinc-400" />
             <p className="text-xl font-semibold text-zinc-950">{t.readingEmptyTitle}</p>
             <p className="text-sm text-zinc-500">{t.readingEmptyDesc}</p>
           </div>
         ) : (
-          <div className="rounded-2xl border border-zinc-200 bg-white divide-y divide-zinc-100 overflow-hidden">
+          <div className="rounded-2xl border border-zinc-200/75 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] divide-y divide-zinc-100/90 overflow-hidden">
             {sortedNotes.map((note) => {
               const reviewDate = nextReviewDateByNote.get(note.id);
               return (

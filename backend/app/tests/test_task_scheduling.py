@@ -815,7 +815,7 @@ def test_quiz_pool_multi_note_returns_questions_with_note_metadata_and_mastery(t
 
     tmp_bank = tmp_path / "questions.json"
     monkeypatch.setattr(
-        "backend.app.api.v1.routes.get_questions_for_note",
+        "backend.app.api.v1.routers.quiz.get_questions_for_note",
         lambda db, note: get_questions_for_note(db, note, bank_path=tmp_bank),
     )
 

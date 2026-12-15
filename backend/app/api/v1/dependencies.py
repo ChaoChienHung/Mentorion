@@ -4,7 +4,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordBearer
 from jose import jwt, JWTError
 from sqlalchemy.orm import Session
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from ...services.note_service import NoteService
@@ -49,7 +49,7 @@ def get_current_user_optional(db: Session = Depends(get_db), token: Optional[str
                 email="default@mentorion.internal",
                 hashed_password=get_password_hash("default_password"),
                 is_active=True,
-                created_at=datetime.utcnow().isoformat()
+                created_at=datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
             )
             db.add(default_user)
             db.commit()

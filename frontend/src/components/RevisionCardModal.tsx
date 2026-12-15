@@ -17,6 +17,7 @@ import { renderMentorionMarkdown } from "../utils/markdown";
 import { QuizPanel, type QuizQuestion } from "./QuizPanel";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
+import { CustomDatePicker } from "./CustomDatePicker";
 
 interface RevisionCardModalProps {
   task: Task;
@@ -529,14 +530,14 @@ export function RevisionCardModal({
                   <span className="inline-flex items-center gap-1">
                     {zh ? "本次排程" : "Scheduled"}:{" "}
                     {onRescheduleTask ? (
-                      <input
-                        type="date"
+                      <CustomDatePicker
+                        variant="inline"
                         value={task.scheduled_date}
                         disabled={savingDate}
-                        onChange={(e) => handleDateChange(e.target.value)}
-                        aria-label={zh ? "修改排程日期" : "Change scheduled date"}
+                        onChange={(val) => void handleDateChange(val)}
+                        lang={lang}
+                        ariaLabel={zh ? "修改排程日期" : "Change scheduled date"}
                         title={zh ? "可改到過去或未來的日期" : "Past or future dates allowed"}
-                        className="px-1.5 py-0.5 border border-zinc-200 rounded-md bg-white text-zinc-800 font-semibold font-mono text-[11.5px] focus:border-zinc-900 focus:outline-none disabled:opacity-50"
                       />
                     ) : (
                       <strong className="text-zinc-800">{task.scheduled_date}</strong>

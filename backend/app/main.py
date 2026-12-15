@@ -1,6 +1,7 @@
 # -------
 # FastAPI
 # -------
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 # -------
@@ -15,9 +16,6 @@ from .api.v1.routes import _sync_study_completions_for_user, router as v1_router
 # --------
 from .db.base import Base
 from .db.session import SessionLocal, engine
-
-app = FastAPI(title="Mentorion API")
-register_error_handlers(app)
 
 def _backfill_study_completions():
     """Idempotently copy any pre-existing completed tasks into `study_completions`."""
@@ -65,8 +63,8 @@ def _ensure_sqlite_columns():
                     conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col} {col_type}"))
 
 
-@app.on_event("startup")
-def on_startup():
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
     # Create all tables in the database and migrate missing columns safely
     Base.metadata.create_all(bind=engine)
     _ensure_sqlite_columns()
@@ -75,6 +73,11 @@ def on_startup():
     from .core.runtime_registry import register_backend_runtime
 
     register_backend_runtime(settings.HOST, settings.PORT)
+    yield
+
+
+app = FastAPI(title="Mentorion API", lifespan=lifespan)
+register_error_handlers(app)
 
 # ------------
 # Rate Limiter

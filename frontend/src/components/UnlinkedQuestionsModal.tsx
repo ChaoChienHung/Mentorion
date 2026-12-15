@@ -3,6 +3,8 @@ import { ArrowRightLeft, CheckSquare, Loader2, Search, Square, Trash2, Unlink, X
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 import { ConfirmDialog } from "./FeedbackOverlay";
+import { CustomSelect } from "./CustomSelect";
+import { getQuestionTypeLabel } from "../utils/questionMeta";
 
 interface UnlinkedQuestionsModalProps {
   notes: Note[];
@@ -10,17 +12,6 @@ interface UnlinkedQuestionsModalProps {
   onChanged: () => void;
   onClose: () => void;
 }
-
-const TYPE_LABELS: Record<string, { zh: string; en: string }> = {
-  mcq: { zh: "選擇題", en: "MCQ" },
-  multi_select: { zh: "多選題", en: "Multi-select" },
-  fill_in_blank: { zh: "填空題", en: "Fill in Blank" },
-  true_false: { zh: "是非題", en: "True / False" },
-  short_answer: { zh: "簡答題", en: "Short Answer" },
-  open: { zh: "開放題", en: "Open" },
-  short_essay: { zh: "短申論", en: "Short Essay" },
-  essay: { zh: "申論題", en: "Essay" },
-};
 
 export function UnlinkedQuestionsModal({
   notes,
@@ -204,12 +195,6 @@ export function UnlinkedQuestionsModal({
     }
   };
 
-  const getTypeLabel = (type: string) => {
-    const meta = TYPE_LABELS[type];
-    if (!meta) return type;
-    return zh ? meta.zh : meta.en;
-  };
-
   return (
     <div
       role="dialog"
@@ -291,29 +276,27 @@ export function UnlinkedQuestionsModal({
                 value={noteFilter}
                 onChange={(e) => setNoteFilter(e.target.value)}
                 placeholder={zh ? "篩選目標筆記..." : "Filter target notes..."}
-                className="w-40 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-xs"
+                className="w-40 px-2.5 py-1.5 rounded-xl border border-zinc-200/90 bg-zinc-50/70 focus:bg-white focus:border-zinc-400 focus:outline-none text-xs"
               />
-              <select
-                value={targetNoteId}
-                onChange={(e) => setTargetNoteId(e.target.value ? Number(e.target.value) : "")}
-                className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-zinc-200 bg-white focus:border-zinc-900 focus:outline-none text-xs text-zinc-900"
-              >
-                {selectableNotes.length === 0 ? (
-                  <option value="">{zh ? "沒有符合的筆記" : "No matching notes"}</option>
-                ) : (
-                  selectableNotes.map((n) => (
-                    <option key={n.id} value={n.id}>
-                      {n.title} ({n.category || "General"})
-                    </option>
-                  ))
-                )}
-              </select>
+              <CustomSelect
+                size="sm"
+                className="flex-1 min-w-[200px]"
+                ariaLabel={zh ? "目標筆記" : "Target note"}
+                disabled={selectableNotes.length === 0}
+                value={targetNoteId === "" ? "" : String(targetNoteId)}
+                onChange={(val) => setTargetNoteId(val ? Number(val) : "")}
+                placeholder={zh ? "沒有符合的筆記" : "No matching notes"}
+                options={selectableNotes.map((n) => ({
+                  value: String(n.id),
+                  label: `${n.title} (${n.category || "General"})`,
+                }))}
+              />
 
               <button
                 type="button"
                 disabled={busy || selectedIds.size === 0 || targetNoteId === ""}
                 onClick={() => void handleReassign()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium disabled:opacity-40 cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium disabled:opacity-40 cursor-pointer shadow-xs transition-all"
               >
                 <ArrowRightLeft size={13} />
                 <span>
@@ -395,7 +378,7 @@ export function UnlinkedQuestionsModal({
                         <Square size={14} className="text-zinc-400" />
                       )}
                       <span className="font-sans text-zinc-800 font-semibold">
-                        {getTypeLabel(q.type)}
+                        {getQuestionTypeLabel(q.type, lang)}
                       </span>
                       {diffStars !== null && (
                         <>

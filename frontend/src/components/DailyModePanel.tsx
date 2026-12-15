@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { CalendarCheck, Loader2, Settings2, X } from "lucide-react";
 import type { MentorionLang } from "../i18n";
 import type { DailyModeSettings, DailyModeStatus } from "../types";
+import { CustomDatePicker } from "./CustomDatePicker";
 
 // Daily Study Mode (每日學習模式) UI. All counting and debt math lives in the
 // backend (`GET/PUT /api/daily-mode`); these components only render it.
@@ -299,26 +300,27 @@ export function DailyModeSettingsModal({ open, status, lang, onClose, onSave }: 
               <label htmlFor="dm-start" className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider">
                 {t.startDate}
               </label>
-              <input
+              <CustomDatePicker
                 id="dm-start"
-                type="date"
+                variant="compact"
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className={inputCls}
+                onChange={setStartDate}
+                lang={lang}
               />
             </div>
             <div className="space-y-1.5">
               <label htmlFor="dm-end" className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider">
                 {t.endDate}
               </label>
-              <input
+              <CustomDatePicker
                 id="dm-end"
-                type="date"
+                variant="compact"
                 value={endDate}
                 min={startDate || undefined}
-                onChange={(e) => setEndDate(e.target.value)}
                 disabled={!endDate}
-                className={inputCls}
+                placeholder={t.noEnd}
+                onChange={setEndDate}
+                lang={lang}
               />
               <label className="flex items-center gap-2 text-xs text-zinc-600 cursor-pointer">
                 <input

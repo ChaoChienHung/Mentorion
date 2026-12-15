@@ -4,6 +4,8 @@
 
 | 日期 | 工作流／改動 | 發生過的問題或漂移 | 解法／確立的護欄 |
 | --- | --- | --- | --- |
+| 2026-12-15 | 前端 ESLint 範圍與死碼累積 | 舊 `eslint.config.js` 僅檢查 `.js/.jsx`，導致 `App.tsx` 累積 22+ 未使用符號與 hook 依賴漏寫卻無警示。 | 導入 `typescript-eslint` 涵蓋 `**/*.{ts,tsx}` 並強制 `@typescript-eslint/no-unused-vars` 為 error。 |
+| 2026-12-15 | Prompt Bridge Markdown 巢狀圍欄衝突 | 三反引號包裹整理結果時，筆記內含程式碼區塊會提前閉合外框，迫使舊版 Prompt 禁用標題、粗體與標準程式碼區塊。 | 統一改用四反引號（````` ````markdown `````）外框，並在 `note_synthesizer.py` 支援四／三反引號與 `<!-- mentorion-questions -->` 解析。 |
 | 2026-12-13 | Rate limiter middleware（`dependencies.rate_limit`） | 在 `@app.middleware("http")` 裡 `raise HTTPException(429)` 不會經過 FastAPI 的例外處理，實際回 500，前端解析 JSON 失敗；瀏覽器實測快速重整就會碰到。 | Middleware 一律直接回 `JSONResponse`（429 + `Retry-After`），不 raise；`tests/test_rate_limit.py` 鎖住 429。 |
 | 2026-12-02 | 文件體系重整（可攜文件範本） | 搬移文件時，根 `README.md`、`docs/api.md`、`docs/review-mode.md` 有作者未提交的變更，直接改寫會混入他人工作。 | 有未提交變更的文件先不動，改用轉址頁與 `HANDOFF.md` 記錄剩餘搬移，待作者提交後再完成。 |
 | 2026-11-27 | 外部知識庫整合（如 `Nexus-Vault`） | 若讓學習或出題流程直接寫入外部 Markdown 筆記庫，會破壞來源檔案並與 Nexus 產生雙向寫入衝突。 | 維持外部知識庫完全 Read-Only；所有 SM-2 排程、集中題庫 `questions.json` 與 `note_resources` 統一由 Mentorion SQLite 與 `MENTORION_VAULT_DIR` 擁有。 |

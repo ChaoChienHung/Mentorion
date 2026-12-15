@@ -377,11 +377,11 @@ def test_resources_api_crud_and_locked_discover(monkeypatch):
         assert any(r["id"] == rid for r in res_list.json())
 
         with patch(
-            "backend.app.api.v1.routes.Scraper.scrape_article",
+            "backend.app.api.v1.routers.resources.Scraper.scrape_article",
             new_callable=AsyncMock,
             return_value={"success": True, "title": "Transformer Paper", "text": "Self-attention replaces recurrence."},
         ), patch(
-            "backend.app.api.v1.routes.summarize_scraped_resource",
+            "backend.app.api.v1.routers.resources.summarize_scraped_resource",
             return_value="- Introduces multi-head self-attention.",
         ):
             res_sum = client.post(f"/api/resources/{rid}/summarize")

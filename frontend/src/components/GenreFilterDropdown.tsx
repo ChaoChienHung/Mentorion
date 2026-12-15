@@ -63,7 +63,7 @@ export function GenreFilterDropdown({
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-zinc-200 bg-white hover:border-zinc-900 text-xs font-medium text-zinc-900 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-zinc-200/90 bg-white hover:border-zinc-300 hover:bg-zinc-50/70 shadow-[0_1px_2px_rgba(15,23,42,0.03)] text-xs font-medium text-zinc-900 transition-all cursor-pointer"
         >
           <span>{triggerLabel}</span>
           <ChevronDown
@@ -73,13 +73,13 @@ export function GenreFilterDropdown({
         </button>
 
         {open && (
-          <div className="absolute right-0 mt-2 w-60 rounded-2xl border border-zinc-200 bg-white shadow-xl py-1.5 z-40">
+          <div className="absolute right-0 mt-2 w-60 mentorion-popover-enter rounded-2xl border border-zinc-200/80 bg-white/98 backdrop-blur-sm shadow-[0_16px_40px_-12px_rgba(15,23,42,0.14)] py-1.5 z-40">
             <button
               type="button"
               onClick={() => onChange([])}
               className={`w-full flex items-center justify-between px-3.5 py-2 text-xs transition-colors cursor-pointer ${
                 selectedGenres.length === 0
-                  ? "bg-zinc-950 text-white font-medium"
+                  ? "bg-zinc-900 text-white font-medium"
                   : "text-zinc-700 hover:bg-zinc-50"
               }`}
             >

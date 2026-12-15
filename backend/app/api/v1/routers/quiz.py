@@ -1,0 +1,715 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Optional
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from ....db.dependency import get_db
+from ....db.models import (
+    Note as DBNote,
+    QuestionAttempt as DBQuestionAttempt,
+    QuestionMastery as DBQuestionMastery,
+    ReviewLog as DBReviewLog,
+    Task as DBTask,
+    User as DBUser,
+)
+from ....domain.question_bank import (
+    append_questions_for_note,
+    delete_question_for_note,
+    delete_unlinked_questions,
+    get_questions_for_note,
+    list_unlinked_questions,
+    reassign_unlinked_questions,
+    unlink_single_question_from_note,
+    update_question_for_note,
+)
+from ....domain.question_export import to_csv, to_markdown
+from ....domain.quiz_engine import (
+    build_bridge_prompt,
+    generate_questions_via_function_calling,
+    grade_essay_via_function_calling,
+    load_inline_schema_questions,
+    load_sidecar_questions,
+    parse_pasted_questions,
+    validate_questions,
+)
+from ....schemas.quiz import (
+    BatchQuestionAttemptsRequest,
+    EssayGradeRequest,
+    EssayGradeResponse,
+    ManualQuestionRequest,
+    QuestionAttemptRequest,
+    QuestionPayloadBase,
+    QuestionSource,
+    QuizGenerateRequest,
+    QuizLoadRequest,
+    QuizParseRequest,
+    QuizParseResponse,
+    QuizPoolRequest,
+    QuizPromptRequest,
+    QuizPromptResponse,
+    QuizQuestionItem,
+    QuizResponse,
+    UnlinkedDeleteRequest,
+    UnlinkedReassignRequest,
+)
+from ..dependencies import get_current_user_optional
+from .helpers import INTERLEAVED_SYSTEM_DOC_ID, _utc_now_iso
+
+router = APIRouter()
+
+
+@router.post("/quiz/pool")
+def load_multi_note_quiz_pool(
+    payload: QuizPoolRequest,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Loads combined question pool across multiple notes with active revision pattern & mastery metadata."""
+    notes_query = db.query(DBNote).filter(
+        DBNote.user_id == current_user.id,
+        or_(DBNote.source_doc_id.is_(None), DBNote.source_doc_id != INTERLEAVED_SYSTEM_DOC_ID),
+    )
+    if payload.note_ids:
+        notes_query = notes_query.filter(DBNote.id.in_(payload.note_ids))
+    selected_notes = notes_query.order_by(DBNote.id.asc()).all()
+    if not selected_notes:
+        return {"questions": [], "mastery": {}, "total": 0}
+
+    note_id_list = [n.id for n in selected_notes]
+    active_rev_note_ids = {
+        row[0]
+        for row in db.query(DBTask.note_id)
+        .filter(
+            DBTask.note_id.in_(note_id_list),
+            DBTask.is_completed == 0,
+            DBTask.is_archived == 0,
+            DBTask.type != "practice",
+        )
+        .all()
+    }
+
+    items: list[dict[str, Any]] = []
+    for note in selected_notes:
+        has_rev = note.id in active_rev_note_ids
+        eff_pattern = note.pattern if (has_rev and note.pattern in ("A", "B", "C")) else "C"
+        for q in get_questions_for_note(db, note):
+            q_dict = q.model_dump(mode="json")
+            q_dict["owner_note_id"] = note.id
+            q_dict["owner_note_title"] = note.title
+            q_dict["owner_note_category"] = note.category
+            q_dict["owner_note_pattern"] = eff_pattern
+            q_dict["owner_has_revision"] = has_rev
+            items.append(q_dict)
+
+    mastery_rows = (
+        db.query(DBQuestionMastery)
+        .filter(DBQuestionMastery.user_id == current_user.id)
+        .all()
+    )
+    mastery_dict = {
+        row.question_id: {
+            "mastery_score": int(row.mastery_score or 0),
+            "attempts": int(row.attempts or 0),
+            "correct_count": int(row.correct_count or 0),
+            "last_practiced_at": row.last_practiced_at,
+            "next_review_date": row.next_review_date,
+        }
+        for row in mastery_rows
+    }
+    return {"questions": items, "mastery": mastery_dict, "total": len(items)}
+
+
+@router.post("/quiz/load", response_model=QuizResponse)
+def load_quiz_questions(
+    payload: QuizLoadRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    Loads quiz questions across Mentorion's centralized question bank (`questions.json`
+    indexed bidirectionally with `notes.question_ids`), optional read-only sidecars,
+    inline schema questions, and LLM Function Calling (`submit_quiz_questions`) with dedup.
+    """
+    questions: list[QuizQuestionItem] = []
+    sources_used: list[QuestionSource] = []
+
+    title = payload.title or ""
+    content = payload.content or ""
+    source_doc_id = payload.source_doc_id
+    db_note: Optional[DBNote] = None
+
+    if payload.note_id is not None:
+        db_note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
+        if db_note:
+            title = title or db_note.title
+            content = content or db_note.content
+            source_doc_id = source_doc_id or db_note.source_doc_id
+
+            bank_qs = get_questions_for_note(db, db_note)
+            if bank_qs:
+                questions.extend(bank_qs)
+                sources_used.append("bank")
+
+    if payload.source_dir and source_doc_id:
+        try:
+            sidecar_qs = load_sidecar_questions(payload.source_dir, source_doc_id)
+            if sidecar_qs:
+                if db_note:
+                    added, _ = append_questions_for_note(db, db_note, sidecar_qs)
+                    questions.extend(added)
+                else:
+                    questions.extend(sidecar_qs)
+                sources_used.append("sidecar")
+        except Exception:
+            pass
+
+    if payload.inline_questions:
+        inline_qs = load_inline_schema_questions(payload.inline_questions)
+        if inline_qs:
+            if db_note:
+                added, _ = append_questions_for_note(db, db_note, inline_qs)
+                questions.extend(added)
+            else:
+                questions.extend(inline_qs)
+            sources_used.append("inline_schema")
+
+    if not questions and payload.generate_if_empty:
+        if not content.strip():
+            raise HTTPException(status_code=400, detail="Note content is required for LLM quiz generation.")
+        try:
+            llm_qs = generate_questions_via_function_calling(
+                title=title or "Study Note",
+                content=content,
+                count=payload.count,
+                question_types=payload.question_types,
+                existing_prompts=[q.prompt for q in questions],
+            )
+            if db_note:
+                added, _ = append_questions_for_note(db, db_note, llm_qs)
+                questions.extend(added)
+            else:
+                questions.extend(llm_qs)
+            sources_used.append("llm")
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+
+    return QuizResponse(questions=questions, sources_used=sources_used)
+
+
+@router.post("/quiz/generate", response_model=QuizResponse)
+def generate_quiz_questions(
+    payload: QuizGenerateRequest,
+    db: Session = Depends(get_db),
+):
+    """Invokes Gemini Function Calling (`submit_quiz_questions`) with dedup & persists to centralized question bank."""
+    if not payload.content.strip():
+        raise HTTPException(status_code=400, detail="Note content cannot be empty.")
+
+    db_note: Optional[DBNote] = None
+    existing_prompts: list[str] = []
+    if payload.note_id is not None:
+        db_note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
+    elif payload.source_doc_id:
+        db_note = db.query(DBNote).filter(DBNote.source_doc_id == payload.source_doc_id).first()
+    if db_note:
+        existing_prompts = [q.prompt for q in get_questions_for_note(db, db_note)]
+
+    try:
+        llm_qs = generate_questions_via_function_calling(
+            title=payload.title,
+            content=payload.content,
+            count=payload.count,
+            question_types=payload.question_types,
+            existing_prompts=existing_prompts,
+            related_concepts=[c.model_dump() for c in payload.related_concepts],
+            language=payload.language,
+            difficulty=payload.difficulty,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+    if db_note:
+        added, _ = append_questions_for_note(db, db_note, llm_qs)
+        all_for_note = get_questions_for_note(db, db_note)
+        return QuizResponse(questions=added or all_for_note, sources_used=["llm"])
+
+    return QuizResponse(questions=llm_qs, sources_used=["llm"])
+
+
+@router.post("/quiz/prompt", response_model=QuizPromptResponse)
+def build_quiz_prompt(
+    payload: QuizPromptRequest,
+    db: Session = Depends(get_db),
+):
+    """Prompt Bridge: builds a copyable question-generation prompt (same rules as /quiz/generate) for any external LLM."""
+    if not payload.content.strip():
+        raise HTTPException(status_code=400, detail="Note content cannot be empty.")
+    existing_prompts: list[str] = []
+    if payload.note_id is not None:
+        db_note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
+        if db_note:
+            existing_prompts = [q.prompt for q in get_questions_for_note(db, db_note)]
+    return QuizPromptResponse(
+        prompt=build_bridge_prompt(
+            title=payload.title,
+            content=payload.content,
+            count=payload.count,
+            question_types=payload.question_types,
+            existing_prompts=existing_prompts,
+            language=payload.language,
+            difficulty=payload.difficulty,
+            rules_lang=payload.prompt_language,
+            related_concepts=payload.related_concepts,
+        )
+    )
+
+
+@router.post("/quiz/parse", response_model=QuizParseResponse)
+def parse_quiz_reply(
+    payload: QuizParseRequest,
+    db: Session = Depends(get_db),
+):
+    """Prompt Bridge: validates a pasted LLM reply. Any invalid question rejects the whole reply (422 with
+    per-question `issues`). `save=true` appends the questions to the note's centralized question bank."""
+    questions, issues = parse_pasted_questions(payload.text)
+    if issues:
+        raise HTTPException(status_code=422, detail={"message": "Reply validation failed.", "issues": issues})
+    if not payload.save:
+        return QuizParseResponse(questions=questions)
+    if payload.note_id is None:
+        raise HTTPException(status_code=400, detail="note_id is required to save questions.")
+    note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found")
+    added, skipped = append_questions_for_note(db, note, questions)
+    return QuizParseResponse(questions=added, added=len(added), skipped=skipped)
+
+
+@router.post("/quiz/grade-essay", response_model=EssayGradeResponse)
+def grade_essay_question(
+    payload: EssayGradeRequest,
+    db: Session = Depends(get_db),
+):
+    """Grades a short_essay / essay answer via Gemini Function Calling and records SM-2 review log."""
+    try:
+        grade_res = grade_essay_via_function_calling(
+            title=payload.title,
+            content=payload.content,
+            prompt=payload.prompt,
+            user_answer=payload.user_answer,
+            reference_points=payload.reference_points,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+    if payload.note_id is not None:
+        note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
+        if note:
+            now_iso = _utc_now_iso()
+            note.last_reviewed_at = now_iso
+            db.add(
+                DBReviewLog(
+                    note_id=note.id,
+                    time=now_iso,
+                    grade=grade_res.score,
+                    feedback=grade_res.summary_feedback,
+                )
+            )
+            db.commit()
+
+    return grade_res
+
+
+def _build_raw_question_item(payload: QuestionPayloadBase, source: QuestionSource) -> dict:
+    raw_item: dict = {
+        "type": payload.type,
+        "prompt": payload.prompt.strip(),
+        "source": source,
+    }
+    if payload.options is not None:
+        raw_item["options"] = [o.strip() for o in payload.options if o.strip()]
+    if payload.answer is not None:
+        raw_item["answer"] = payload.answer
+    if payload.answers is not None:
+        raw_item["answers"] = [a.strip() for a in payload.answers if a.strip()]
+    if payload.blanks is not None:
+        raw_item["blanks"] = [b.strip() for b in payload.blanks if b.strip()]
+    if payload.rubric is not None:
+        raw_item["rubric"] = [r.strip() for r in payload.rubric if r.strip()]
+    if payload.reference_points is not None:
+        raw_item["reference_points"] = [r.strip() for r in payload.reference_points if r.strip()]
+    if payload.explanation and payload.explanation.strip():
+        raw_item["explanation"] = payload.explanation.strip()
+    if payload.difficulty is not None:
+        raw_item["difficulty"] = payload.difficulty
+    if payload.bloom_level in ("recall", "understand", "apply", "analyze"):
+        raw_item["bloom_level"] = payload.bloom_level
+    return raw_item
+
+
+@router.post("/questions/manual", status_code=201)
+def create_manual_question(
+    payload: ManualQuestionRequest,
+    db: Session = Depends(get_db),
+):
+    """Validates and appends a user-authored question (mcq, fill_in_blank, essay, etc.) to data/questions.json."""
+    note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found")
+
+    raw_item = _build_raw_question_item(payload, "manual")
+
+    try:
+        validated = validate_questions([raw_item], "manual")
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid question payload: {exc}")
+
+    added, skipped = append_questions_for_note(db, note, validated)
+    if skipped > 0 and not added:
+        raise HTTPException(status_code=409, detail="A very similar question already exists for this note.")
+
+    return {
+        "ok": True,
+        "question": added[0].model_dump() if added else validated[0].model_dump(),
+        "total_for_note": len(note.question_ids or []),
+    }
+
+
+@router.get("/notes/{note_id}/questions")
+def list_note_questions(
+    note_id: int,
+    db: Session = Depends(get_db),
+):
+    """Lists all centralized question bank items owned by a specific note."""
+    note = db.query(DBNote).filter(DBNote.id == note_id).first()
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found")
+    questions = get_questions_for_note(db, note)
+    return {
+        "note_id": note.id,
+        "questions": [q.model_dump() for q in questions],
+    }
+
+
+@router.get("/notes/{note_id}/questions/export")
+def export_note_questions(
+    note_id: int,
+    format: str = Query("csv", pattern="^(csv|md)$"),
+    answers: bool = True,
+    db: Session = Depends(get_db),
+):
+    """Exports a note's questions as CSV (spreadsheet / Anki import) or a Markdown exam."""
+    note = db.query(DBNote).filter(DBNote.id == note_id).first()
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found")
+    questions = get_questions_for_note(db, note)
+    title = note.title or f"note-{note.id}"
+    if format == "csv":
+        body, media, ext = to_csv(questions), "text/csv; charset=utf-8", "csv"
+    else:
+        body, media, ext = to_markdown(questions, title, with_answers=answers), "text/markdown; charset=utf-8", "md"
+    filename = quote(f"{title}-questions.{ext}")
+    return Response(
+        content=body,
+        media_type=media,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+    )
+
+
+@router.put("/notes/{note_id}/questions/{question_id}")
+def update_note_question(
+    note_id: int,
+    question_id: str,
+    payload: QuestionPayloadBase,
+    db: Session = Depends(get_db),
+):
+    """Updates an existing question owned by `note_id` in centralized questions.json."""
+    note = db.query(DBNote).filter(DBNote.id == note_id).first()
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found")
+
+    existing = next((q for q in get_questions_for_note(db, note) if q.id == question_id), None)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Question not found for this note")
+
+    raw_item = _build_raw_question_item(payload, existing.source)
+    try:
+        validated = validate_questions([raw_item], existing.source)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid question payload: {exc}")
+
+    updated = update_question_for_note(db, note, question_id, validated[0])
+    if not updated:
+        raise HTTPException(status_code=404, detail="Question not found for this note")
+
+    return {"ok": True, "question": updated.model_dump()}
+
+
+@router.delete("/notes/{note_id}/questions/{question_id}")
+def delete_note_question(
+    note_id: int,
+    question_id: str,
+    db: Session = Depends(get_db),
+):
+    """Deletes a question owned by `note_id` from questions.json and cleans mastery state."""
+    note = db.query(DBNote).filter(DBNote.id == note_id).first()
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found")
+
+    if not delete_question_for_note(db, note, question_id):
+        raise HTTPException(status_code=404, detail="Question not found for this note")
+
+    db.query(DBQuestionMastery).filter(
+        DBQuestionMastery.note_id == note.id,
+        DBQuestionMastery.question_id == question_id,
+    ).delete(synchronize_session=False)
+    db.commit()
+
+    return {
+        "ok": True,
+        "deleted_id": question_id,
+        "total_for_note": len(note.question_ids or []),
+    }
+
+
+@router.post("/notes/{note_id}/questions/{question_id}/unlink")
+def unlink_note_question(
+    note_id: int,
+    question_id: str,
+    db: Session = Depends(get_db),
+):
+    """Detaches a question from `note_id` into the unlinked pool without deleting it or its mastery."""
+    note = db.query(DBNote).filter(DBNote.id == note_id).first()
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found")
+
+    if not unlink_single_question_from_note(db, note, question_id):
+        raise HTTPException(status_code=404, detail="Question not found for this note")
+
+    return {
+        "ok": True,
+        "unlinked_id": question_id,
+        "total_for_note": len(note.question_ids or []),
+    }
+
+
+@router.get("/questions/unlinked")
+def list_unlinked_questions_endpoint(
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Lists all unlinked questions (owner_note_id is None), self-healing dangling orphans."""
+    items = list_unlinked_questions(db)
+    qids = [q.id for q in items if q.id]
+    mastery_by_qid: dict[str, int] = {}
+    if qids:
+        rows = (
+            db.query(DBQuestionMastery.question_id, DBQuestionMastery.mastery_score)
+            .filter(
+                DBQuestionMastery.user_id == current_user.id,
+                DBQuestionMastery.question_id.in_(qids),
+            )
+            .all()
+        )
+        for qid, score in rows:
+            mastery_by_qid[qid] = int(score or 0)
+
+    serialized = []
+    for q in items:
+        d = q.model_dump()
+        if q.id and q.id in mastery_by_qid:
+            d["mastery_score"] = mastery_by_qid[q.id]
+        serialized.append(d)
+
+    return {
+        "count": len(serialized),
+        "questions": serialized,
+    }
+
+
+@router.post("/questions/unlinked/reassign")
+def reassign_unlinked_questions_endpoint(
+    payload: UnlinkedReassignRequest,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Assigns selected unlinked questions to an existing target note and migrates mastery/attempt note_id."""
+    target_note = (
+        db.query(DBNote)
+        .filter(DBNote.id == payload.target_note_id, DBNote.user_id == current_user.id)
+        .first()
+    )
+    if not target_note:
+        raise HTTPException(status_code=404, detail="Target note not found")
+
+    reassigned, skipped = reassign_unlinked_questions(db, target_note, payload.question_ids)
+    return {
+        "ok": True,
+        "reassigned_count": len(reassigned),
+        "skipped_count": skipped,
+        "target_note_id": target_note.id,
+        "total_for_note": len(target_note.question_ids or []),
+    }
+
+
+@router.post("/questions/unlinked/delete")
+def delete_unlinked_questions_endpoint(
+    payload: UnlinkedDeleteRequest,
+    db: Session = Depends(get_db),
+):
+    """Permanently deletes selected unlinked questions from questions.json and clears mastery state."""
+    deleted = delete_unlinked_questions(db, payload.question_ids)
+    return {
+        "ok": True,
+        "deleted_count": deleted,
+    }
+
+
+def _apply_question_attempt(
+    db: Session,
+    user_id: int,
+    payload: QuestionAttemptRequest,
+    now_iso: str,
+) -> DBQuestionMastery:
+    """Applies single-track pure +1/-1 (0..5) mastery update without a separate per-question schedule."""
+    mastery = (
+        db.query(DBQuestionMastery)
+        .filter(
+            DBQuestionMastery.user_id == user_id,
+            DBQuestionMastery.question_id == payload.question_id,
+        )
+        .first()
+    )
+    existing_score = int(mastery.mastery_score) if mastery else 0
+
+    if payload.is_correct is True:
+        new_score = min(5, existing_score + 1)
+    elif payload.is_correct is False:
+        new_score = max(0, existing_score - 1)
+    elif payload.mastery_rating is not None:
+        new_score = int(payload.mastery_rating)
+    else:
+        new_score = existing_score
+
+    if not mastery:
+        mastery = DBQuestionMastery(
+            user_id=user_id,
+            note_id=payload.note_id,
+            question_id=payload.question_id,
+            difficulty_stars=payload.difficulty_stars,
+            mastery_score=new_score,
+            attempts=0,
+            correct_count=0,
+            last_practiced_at=now_iso,
+            next_review_date=None,
+        )
+        db.add(mastery)
+    else:
+        if payload.note_id is not None and mastery.note_id is None:
+            mastery.note_id = payload.note_id
+        if payload.difficulty_stars is not None:
+            mastery.difficulty_stars = payload.difficulty_stars
+        mastery.mastery_score = new_score
+        mastery.last_practiced_at = now_iso
+        mastery.next_review_date = None
+
+    if not payload.update_only:
+        mastery.attempts = int(mastery.attempts or 0) + 1
+        if payload.is_correct is True or (payload.mastery_rating is not None and payload.mastery_rating >= 4):
+            mastery.correct_count = int(mastery.correct_count or 0) + 1
+        db.add(
+            DBQuestionAttempt(
+                user_id=user_id,
+                note_id=payload.note_id,
+                question_id=payload.question_id,
+                difficulty_stars=payload.difficulty_stars,
+                is_correct=payload.is_correct,
+                mastery_rating=payload.mastery_rating,
+                mode=payload.mode,
+                created_at=now_iso,
+            )
+        )
+    return mastery
+
+
+@router.post("/questions/attempt")
+def record_question_attempt(
+    payload: QuestionAttemptRequest,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Records a per-question attempt and updates pure +1/-1 mastery score (single-track, no per-question schedule)."""
+    now_iso = datetime.now().isoformat()
+    mastery = _apply_question_attempt(db, current_user.id, payload, now_iso)
+    db.commit()
+    db.refresh(mastery)
+    return {
+        "ok": True,
+        "question_id": payload.question_id,
+        "mastery_score": mastery.mastery_score,
+        "attempts": mastery.attempts,
+        "correct_count": mastery.correct_count,
+        "last_practiced_at": mastery.last_practiced_at,
+        "next_review_date": mastery.next_review_date,
+    }
+
+
+@router.post("/questions/attempts/batch")
+def record_question_attempts_batch(
+    payload: BatchQuestionAttemptsRequest,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Batch-commits a quiz session's attempts atomically on user submission."""
+    now_iso = datetime.now().isoformat()
+    updated_mastery: dict[str, DBQuestionMastery] = {}
+    for item in payload.items:
+        m = _apply_question_attempt(db, current_user.id, item, now_iso)
+        updated_mastery[item.question_id] = m
+    db.commit()
+    for m in updated_mastery.values():
+        db.refresh(m)
+    return {
+        "ok": True,
+        "recorded": len(payload.items),
+        "mastery": {
+            qid: {
+                "mastery_score": int(m.mastery_score or 0),
+                "attempts": int(m.attempts or 0),
+                "correct_count": int(m.correct_count or 0),
+                "last_practiced_at": m.last_practiced_at,
+                "next_review_date": m.next_review_date,
+            }
+            for qid, m in updated_mastery.items()
+        },
+    }
+
+
+@router.get("/questions/mastery")
+def get_question_mastery(
+    note_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Returns per-question mastery records for the current user (optionally filtered by note_id)."""
+    query = db.query(DBQuestionMastery).filter(DBQuestionMastery.user_id == current_user.id)
+    if note_id is not None:
+        query = query.filter(DBQuestionMastery.note_id == note_id)
+    rows = query.all()
+    return {
+        "mastery": {
+            row.question_id: {
+                "mastery_score": int(row.mastery_score or 0),
+                "attempts": int(row.attempts or 0),
+                "correct_count": int(row.correct_count or 0),
+                "last_practiced_at": row.last_practiced_at,
+                "next_review_date": row.next_review_date,
+            }
+            for row in rows
+        }
+    }

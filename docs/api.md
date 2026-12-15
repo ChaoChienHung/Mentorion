@@ -113,6 +113,15 @@ Request body（概念）：
 - `POST /api/quiz/prompt`：`QuizPromptRequest`（`note_id?`、`title`、`content`、`count` 1–20、`question_types`、`language?`、`prompt_language?`、`difficulty?`、`related_concepts?`）→ `{ "prompt": str }`。`language` 是題目語言；`prompt_language`（`en`／`zh-Hant`，省略時跟 `language`，沒有對應版本則用英文）只決定 Prompt 說明文字的語言，要求回傳的 JSON 範例與欄位名稱在兩種語言下完全相同。出題規則與 `/api/quiz/generate` 共用（`quiz_engine._question_rules`，中英兩版文字在 `_RULES_TEXT`；Function Calling 固定用英文版），並帶入該筆記既有題目避免重複，但要求模型直接回覆 `{"questions": [...]}` JSON，而非呼叫 Function。內容空白回 `400`。
 - `POST /api/quiz/parse`：`QuizParseRequest`（`note_id?`、`text`、`save`）。`text` 是外部 LLM 的整段回答，可包在 ```` ```json ```` 區塊或前後有說明文字；接受 `{"questions": [...]}` 或直接的題目陣列；填空題除 `___` + `blanks` 外也接受 `{{答案}}` 標記。每題以 `QuizQuestionItem` 驗證（`source` 為 `llm`）。任何一題錯就整批拒絕：`422`，`{ detail: message, code: "validation_error", issues: [{ index, field, message }] }`（`index` 為 1 起算題號，`null` 表示整段回答）。`save=false` 只回傳預覽 `QuizParseResponse { questions }`；`save=true` 需 `note_id`（缺少 `400`、找不到 `404`），經 `append_questions_for_note` 去重後存入集中題庫，回傳 `{ questions: 新增的題目, added, skipped }`。
 
+### 筆記 AI 結構化整理（Note Structuring + Prompt Bridge）
+
+Schema 定義於 `backend/app/schemas/note_ai.py`，整理與解析邏輯位於 `backend/app/domain/note_synthesizer.py`：
+
+- `POST /api/library/notes`：`LibraryNoteCreate`（`title`、`content`、`category`、選填 `questions: QuizQuestionItem[]`）。建立 `library/<slug>.md` 與 `DBNote`；若有傳入 `questions`，同步經 `append_questions_for_note` 寫入集中題庫並回傳 `questions_added` / `questions_skipped`。
+- `POST /api/library/notes/ai-prompt`：`NoteAiPromptRequest`（`source_material?` 留空亦可、`title_hint?`、`category_hint?`、`include_questions`、`question_count`、`question_types`、`difficulty?`、`language?`、`question_language?` 預設跟 `language`、`prompt_language?`）→ `{ "prompt": str }`。不呼叫 LLM，產生四反引號 ````` ````markdown ````` 外框、YAML frontmatter、因果推導鏈（`->`）與可選 `<!-- mentorion-questions -->` 題目 JSON 區塊的 Prompt。
+- `POST /api/library/notes/ai-parse`：`NoteAiParseRequest`（`text`、`fallback_title?`、`fallback_category?`）→ `NoteAiStructuredResult`（`title`、`category`、`content`、`questions`、`warnings`）。支援四反引號／三反引號 Markdown 外框、YAML frontmatter（或 H1 推斷標題）、`<!-- mentorion-questions -->`（及結尾題目 JSON fallback）與純 JSON 回覆；題目沿用 `parse_pasted_questions` 驗證，失敗回 `422` 附 `issues`。
+- `POST /api/library/notes/ai-generate`：`NoteAiGenerateRequest`（支援選填 `question_language?`）→ `NoteAiStructuredResult`。透過目前啟用中的 `BaseLLMProvider` 呼叫 `submit_structured_note` tool；素材空白回 `400`、無可用 API Key 回 `503`、模型回傳格式無效回 `502`。
+
 ### 題型：多選題 `multi_select`
 
 `QuizQuestionItem` 支援 `mcq`、`multi_select`、`true_false`、`fill_in_blank`、`short_answer`、`open`、`short_essay`、`essay`。`multi_select` 用於「可能不只一個正確答案」的情境（例：選出所有同義詞）：

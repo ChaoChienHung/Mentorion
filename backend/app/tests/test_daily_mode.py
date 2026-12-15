@@ -3,7 +3,7 @@ from datetime import date, datetime
 import pytest
 from pydantic import ValidationError
 
-from backend.app.api.v1 import routes
+from backend.app.api.v1.routers import tasks as task_routes
 from backend.app.db.models import Note as DBNote, StudyCompletion as DBStudyCompletion, Task as DBTask, User as DBUser
 from backend.app.domain.daily_mode import compute_daily_mode_status
 from backend.app.main import app
@@ -95,7 +95,7 @@ def test_settings_validation():
 
 @pytest.fixture
 def api(monkeypatch):
-    monkeypatch.setattr(routes, "_local_today", lambda: TODAY)
+    monkeypatch.setattr(task_routes, "_local_today", lambda: TODAY)
     client, SessionLocal = _make_test_client()
     try:
         yield client, SessionLocal
@@ -209,7 +209,7 @@ def test_api_debt_accumulates_across_days(api, monkeypatch):
     client, _ = api
     client.put("/api/daily-mode", json={"enabled": True, "start_date": "2026-12-13"})
     assert client.get("/api/daily-mode").json()["debt"] == 0
-    monkeypatch.setattr(routes, "_local_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(task_routes, "_local_today", lambda: date(2026, 12, 15))
     body = client.get("/api/daily-mode").json()
     assert body["debt"] == 10
     assert body["today_remaining"] == 5
