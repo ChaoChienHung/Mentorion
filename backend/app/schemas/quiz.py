@@ -242,7 +242,7 @@ class QuizPromptRequest(BaseModel):
     note_id: Optional[int] = None
     title: str
     content: str
-    count: int = Field(default=5, ge=1, le=20)
+    count: int = Field(default=5, ge=1, le=100)
     question_types: List[QuestionType] = Field(default_factory=lambda: ["mcq"], min_length=1)
     related_concepts: List[RelatedConceptContext] = Field(default_factory=list)
     # Language the questions are written in.

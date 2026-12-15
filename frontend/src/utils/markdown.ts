@@ -57,6 +57,108 @@ function renderInline(text: string): string {
   return html;
 }
 
+function countPrecedingBackslashes(text: string, idx: number): number {
+  let count = 0;
+  for (let j = idx - 1; j >= 0 && text[j] === "\\"; j -= 1) {
+    count += 1;
+  }
+  return count;
+}
+
+function hasClosingInlineMathDollar(text: string, openIdx: number): boolean {
+  for (let k = openIdx + 1; k < text.length; k += 1) {
+    if (text[k] === "$" && countPrecedingBackslashes(text, k) % 2 === 0) {
+      const prev = text[k - 1];
+      return prev !== " " && prev !== "\t";
+    }
+  }
+  return false;
+}
+
+/**
+ * Splits a GFM Markdown table row into trimmed cells without splitting on
+ * pipes inside inline LaTeX ($...$), inline code (`...`), [[wikilinks]], or
+ * GFM escaped pipes (\|).
+ */
+export function parseTableCells(rowLine: string): string[] {
+  let s = rowLine.trim();
+  if (s.startsWith("|")) {
+    s = s.slice(1);
+  }
+  if (s.endsWith("|") && countPrecedingBackslashes(s, s.length - 1) % 2 === 0) {
+    s = s.slice(0, -1);
+  }
+
+  const cells: string[] = [];
+  let current = "";
+  let inCode = false;
+  let inMath = false;
+  let inWiki = false;
+
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    const next = s[i + 1];
+
+    if (ch === "\\" && next === "|" && countPrecedingBackslashes(s, i) % 2 === 0) {
+      current += "|";
+      i += 1;
+      continue;
+    }
+
+    if (!inMath && !inWiki && ch === "`") {
+      if (inCode) {
+        inCode = false;
+      } else if (s.indexOf("`", i + 1) !== -1) {
+        inCode = true;
+      }
+      current += ch;
+      continue;
+    }
+
+    if (!inCode && !inMath) {
+      if (!inWiki && ch === "[" && next === "[" && s.indexOf("]]", i + 2) !== -1) {
+        inWiki = true;
+        current += "[[";
+        i += 1;
+        continue;
+      }
+      if (inWiki && ch === "]" && next === "]") {
+        inWiki = false;
+        current += "]]";
+        i += 1;
+        continue;
+      }
+    }
+
+    if (!inCode && !inWiki && ch === "$" && countPrecedingBackslashes(s, i) % 2 === 0) {
+      if (inMath) {
+        inMath = false;
+      } else if (
+        next !== undefined &&
+        next !== "$" &&
+        next !== " " &&
+        next !== "\t" &&
+        hasClosingInlineMathDollar(s, i)
+      ) {
+        inMath = true;
+      }
+      current += ch;
+      continue;
+    }
+
+    if (ch === "|" && !inCode && !inMath && !inWiki) {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+
+    current += ch;
+  }
+
+  cells.push(current.trim());
+  return cells;
+}
+
 /**
  * Unified Mentorion Markdown + KaTeX + [[wikilink]] renderer shared by Library
  * Reading Mode and the Calendar Revision Card so both views render identically.
@@ -75,11 +177,6 @@ export function renderMentorionMarkdown(md: string): string {
       out.push(`</${listType}>`);
       listType = null;
     }
-  };
-
-  const parseTableCells = (rowLine: string): string[] => {
-    const stripped = rowLine.trim().replace(/^\|/, "").replace(/\|$/, "");
-    return stripped.split("|").map((c) => c.trim());
   };
 
   const isTableSeparator = (rowLine: string): boolean => {

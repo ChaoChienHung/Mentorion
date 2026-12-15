@@ -17,6 +17,7 @@ import { renderMentorionMarkdown } from "../utils/markdown";
 import { readApiError, type ParseIssue } from "../utils/apiError";
 import { getQuestionTypeLabel, QUESTION_TYPE_META } from "../utils/questionMeta";
 import { CustomSelect } from "./CustomSelect";
+import { CategoryCombobox, type CategoryOption } from "./CategoryCombobox";
 
 type AiQuestionType = QuizQuestion["type"];
 
@@ -31,6 +32,7 @@ export interface StructuredNoteDraft {
 interface AiNoteComposerPanelProps {
   lang: MentorionLang;
   llmAvailable: boolean;
+  existingCategories?: CategoryOption[];
   initialTitleHint?: string;
   initialCategoryHint?: string;
   savingNote: boolean;
@@ -54,6 +56,7 @@ const inputClass =
 export function AiNoteComposerPanel({
   lang,
   llmAvailable,
+  existingCategories = [],
   initialTitleHint = "",
   initialCategoryHint = "",
   savingNote,
@@ -77,7 +80,7 @@ export function AiNoteComposerPanel({
   const [includeQuestions, setIncludeQuestions] = useState(true);
   const [questionLang, setQuestionLang] = useState<MentorionLang>(lang);
   const [questionTypes, setQuestionTypes] = useState<AiQuestionType[]>(["mcq", "short_answer"]);
-  const [questionCount, setQuestionCount] = useState(5);
+  const [questionCountInput, setQuestionCountInput] = useState("5");
   const [difficulty, setDifficulty] = useState<"" | 1 | 2 | 3 | 4 | 5>("");
 
   const [busy, setBusy] = useState<"" | "api" | "prompt" | "parse">("");
@@ -90,8 +93,12 @@ export function AiNoteComposerPanel({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const maxQuestionCount = workflowMode === "prompt" ? 20 : 10;
-  const quickCounts = workflowMode === "prompt" ? [3, 5, 10, 15] : [3, 5, 10];
+  const maxQuestionCount = workflowMode === "prompt" ? 100 : 50;
+  const quickCounts = workflowMode === "prompt" ? [3, 5, 10, 15, 20] : [3, 5, 10, 20];
+  const parsedQuestionCount = Math.max(
+    1,
+    Math.min(maxQuestionCount, Number.parseInt(questionCountInput, 10) || 1),
+  );
 
   const promptFingerprint = useMemo(
     () =>
@@ -104,7 +111,7 @@ export function AiNoteComposerPanel({
         promptLang,
         includeQuestions,
         questionTypes,
-        questionCount,
+        parsedQuestionCount,
         questionLang,
         difficulty,
         attachSourceInPrompt,
@@ -119,7 +126,7 @@ export function AiNoteComposerPanel({
       promptLang,
       includeQuestions,
       questionTypes,
-      questionCount,
+      parsedQuestionCount,
       questionLang,
       difficulty,
       attachSourceInPrompt,
@@ -140,7 +147,7 @@ export function AiNoteComposerPanel({
   const switchWorkflowMode = (nextMode: "prompt" | "api") => {
     setWorkflowMode(nextMode);
     if (nextMode === "api") {
-      setQuestionCount((c) => Math.min(10, Math.max(1, c)));
+      setQuestionCountInput((cur) => String(Math.min(50, Math.max(1, Number.parseInt(cur, 10) || 5))));
     }
     resetFeedback();
   };
@@ -160,7 +167,8 @@ export function AiNoteComposerPanel({
     resetFeedback();
     setBusy("api");
     try {
-      const clampedCount = Math.min(10, Math.max(1, questionCount));
+      const clampedCount = Math.min(50, Math.max(1, Number.parseInt(questionCountInput, 10) || 1));
+      setQuestionCountInput(String(clampedCount));
       const { ok, data } = await post("/api/library/notes/ai-generate", {
         source_material: sourceMaterial,
         title_hint: titleHint.trim() || undefined,
@@ -203,7 +211,7 @@ export function AiNoteComposerPanel({
         category_hint: categoryHint.trim() || undefined,
         custom_instructions: customInstructions.trim() || undefined,
         include_questions: includeQuestions,
-        question_count: questionCount,
+        question_count: parsedQuestionCount,
         question_types: questionTypes,
         difficulty: difficulty || undefined,
         language: noteLang,
@@ -343,12 +351,15 @@ export function AiNoteComposerPanel({
             <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
               {zh ? "分類路徑提示（選填）" : "Category Path Hint (Optional)"}
             </label>
-            <input
-              type="text"
+            <CategoryCombobox
+              allowEmpty
               value={categoryHint}
-              onChange={(e) => setCategoryHint(e.target.value)}
+              onChange={setCategoryHint}
+              categories={existingCategories}
+              lang={lang}
               placeholder="AI / Deep Learning"
-              className={inputClass}
+              ariaLabel={zh ? "分類路徑提示（選填）" : "Category Path Hint (Optional)"}
+              inputClassName={inputClass}
             />
           </div>
         </div>
@@ -449,55 +460,40 @@ export function AiNoteComposerPanel({
 
       {/* Explicit Output Content & Quiz Options Card */}
       <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50/70 shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-4 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <label className="flex items-start justify-between gap-4 cursor-pointer select-none">
           <div>
             <div className="text-sm font-semibold text-zinc-950">
-              {zh ? "輸出內容與題目設定" : "Output & Quiz Configuration"}
+              {zh ? "同時生成主動回想題目" : "Include active-recall questions"}
             </div>
             <div className="text-xs text-zinc-500 mt-0.5">
               {includeQuestions
                 ? zh
-                  ? "產生結構化筆記，並依下方選項一併生成可匯入題庫的主動回想題目。"
-                  : "Generate a structured note together with customized active-recall questions."
+                  ? "勾選後會一併產生可解析入題庫的主動回想題目；取消勾選則僅整理純筆記。"
+                  : "Generate structured quiz questions alongside the note; uncheck for note-only output."
                 : zh
-                  ? "目前僅整理純筆記；切回「筆記 ＋ 題目」即可自訂題型與題數。"
-                  : "Note-only output; switch to Note + Questions anytime to customize quiz settings."}
+                  ? "目前僅整理純筆記；勾選即可自訂題目類型、題數與難度。"
+                  : "Note-only output; check to customize question types, count, and difficulty."}
             </div>
           </div>
-
-          <div
-            role="radiogroup"
-            aria-label={zh ? "是否包含題目" : "Include questions"}
-            className="inline-flex items-center p-1 rounded-xl bg-zinc-200/60 border border-zinc-200/80 gap-1 shrink-0"
-          >
-            <button
-              type="button"
-              role="radio"
-              aria-checked={includeQuestions}
-              onClick={() => setIncludeQuestions(true)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-all ${
+          <span className="relative mt-0.5 inline-flex items-center justify-center shrink-0">
+            <input
+              type="checkbox"
+              checked={includeQuestions}
+              onChange={(e) => setIncludeQuestions(e.target.checked)}
+              className="peer sr-only"
+            />
+            <span
+              aria-hidden="true"
+              className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-zinc-950/30 ${
                 includeQuestions
-                  ? "bg-zinc-950 text-white shadow-xs"
-                  : "text-zinc-600 hover:text-zinc-950"
+                  ? "bg-zinc-950 border-zinc-950 text-white"
+                  : "bg-white border-zinc-300 text-transparent hover:border-zinc-500"
               }`}
             >
-              {zh ? "筆記 ＋ 題目" : "Note + Questions"}
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={!includeQuestions}
-              onClick={() => setIncludeQuestions(false)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-all ${
-                !includeQuestions
-                  ? "bg-zinc-950 text-white shadow-xs"
-                  : "text-zinc-600 hover:text-zinc-950"
-              }`}
-            >
-              {zh ? "僅整理筆記" : "Note Only"}
-            </button>
-          </div>
-        </div>
+              <Check size={13} strokeWidth={2.5} />
+            </span>
+          </span>
+        </label>
 
         {includeQuestions && (
           <div className="pt-3 border-t border-zinc-200/70 space-y-4">
@@ -536,12 +532,12 @@ export function AiNoteComposerPanel({
                 <span>{zh ? "題數" : "Count"}</span>
                 <div className="inline-flex items-center gap-1">
                   {quickCounts.map((c) => {
-                    const active = questionCount === c;
+                    const active = questionCountInput === String(c);
                     return (
                       <button
                         key={c}
                         type="button"
-                        onClick={() => setQuestionCount(c)}
+                        onClick={() => setQuestionCountInput(String(c))}
                         className={`px-2.5 py-1 rounded-lg text-xs font-mono border transition-all cursor-pointer ${
                           active
                             ? "bg-zinc-900 text-white border-zinc-900 shadow-xs"
@@ -554,14 +550,13 @@ export function AiNoteComposerPanel({
                   })}
                 </div>
                 <input
-                  type="number"
-                  min={1}
-                  max={maxQuestionCount}
+                  type="text"
+                  inputMode="numeric"
                   aria-label={zh ? "自訂題數" : "Custom question count"}
-                  value={questionCount}
-                  onChange={(e) =>
-                    setQuestionCount(Math.max(1, Math.min(maxQuestionCount, Number(e.target.value) || 1)))
-                  }
+                  value={questionCountInput}
+                  onChange={(e) => setQuestionCountInput(e.target.value.replace(/\D/g, ""))}
+                  onBlur={() => setQuestionCountInput(String(parsedQuestionCount))}
+                  placeholder="1-100"
                   className="w-16 px-2.5 py-1 rounded-lg border border-zinc-200/90 bg-white text-xs font-mono text-zinc-900 focus:border-zinc-400 focus:outline-none shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
                 />
               </div>
@@ -622,30 +617,58 @@ export function AiNoteComposerPanel({
               </div>
               <button
                 type="button"
+                aria-expanded={attachSourceInPrompt}
                 onClick={() => setAttachSourceInPrompt((v) => !v)}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-medium transition-colors cursor-pointer ${
+                  attachSourceInPrompt || sourceMaterial.trim()
+                    ? "border-zinc-300 bg-white text-zinc-900 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+                    : "border-zinc-200/80 bg-white/80 text-zinc-600 hover:border-zinc-300 hover:text-zinc-900"
+                }`}
               >
                 {attachSourceInPrompt ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                 <span>
                   {zh
-                    ? "選填：一併夾帶原始素材進 Prompt"
-                    : "Optional: bundle source text inside prompt"}
+                    ? "+ 夾帶原始素材進 Prompt（選填）"
+                    : "+ Bundle source material into Prompt (Optional)"}
                 </span>
+                {sourceMaterial.trim() && (
+                  <span className="ml-0.5 px-1.5 py-0.5 rounded bg-zinc-900 text-white text-[10px] font-mono">
+                    {zh ? `已夾帶 ${sourceMaterial.trim().length} 字` : `${sourceMaterial.trim().length} chars`}
+                  </span>
+                )}
               </button>
             </div>
 
             {attachSourceInPrompt && (
-              <textarea
-                rows={4}
-                value={sourceMaterial}
-                onChange={(e) => setSourceMaterial(e.target.value)}
-                placeholder={
-                  zh
-                    ? "若要在全新的 LLM 對話裡使用，可在此附上參考素材；若直接貼到現有對話尾端則可省略。"
-                    : "Optional text to append to the prompt for a fresh LLM chat."
-                }
-                className={`${inputClass} bg-white font-mono text-xs`}
-              />
+              <div className="space-y-1.5 rounded-xl border border-zinc-200/80 bg-white/80 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-semibold tracking-wide text-zinc-500">
+                    {zh
+                      ? "原始素材 / 筆記草稿 / 主題說明（會直接打包進產生的 Prompt）"
+                      : "Source Material / Rough Notes / Topic (bundled directly into generated prompt)"}
+                  </label>
+                  {sourceMaterial.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSourceMaterial("")}
+                      className="text-[11px] font-medium text-zinc-400 hover:text-zinc-800 cursor-pointer"
+                    >
+                      {zh ? "清空" : "Clear"}
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  rows={6}
+                  value={sourceMaterial}
+                  onChange={(e) => setSourceMaterial(e.target.value)}
+                  placeholder={
+                    zh
+                      ? "若要在全新的 LLM 對話裡整理一段草稿、筆記或文章，可貼在這裡，按「產生 Prompt」就會打包在一起；若直接貼到現有對話尾端整理對話紀錄，保留收合即可。"
+                      : "Paste lecture notes, excerpts, or drafts here to bundle them into the prompt for a fresh LLM chat; leave empty to summarize an existing chat."
+                  }
+                  className={`${inputClass} bg-white font-mono text-xs`}
+                />
+              </div>
             )}
 
             <div className="flex flex-wrap items-center gap-2.5">
@@ -848,7 +871,7 @@ export function AiNoteComposerPanel({
               <div className="text-xs font-semibold tracking-wide text-zinc-500">
                 {zh ? `解析出的測驗題（${preview.questions.length} 題）` : `Parsed Questions (${preview.questions.length})`}
               </div>
-              <ol className="space-y-2">
+              <ol className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
                 {preview.questions.map((q, idx) => {
                   const multiAnswers = Array.isArray(q.answers) ? q.answers : [];
                   return (

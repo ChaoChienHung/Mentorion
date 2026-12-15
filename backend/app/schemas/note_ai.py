@@ -20,7 +20,7 @@ class NoteAiPromptRequest(BaseModel):
     title_hint: Optional[str] = None
     category_hint: Optional[str] = None
     include_questions: bool = False
-    question_count: int = Field(default=5, ge=1, le=20)
+    question_count: int = Field(default=5, ge=1, le=100)
     question_types: List[QuestionType] = Field(
         default_factory=lambda: ["mcq", "short_answer"],
         min_length=1,
@@ -43,7 +43,7 @@ class NoteAiGenerateRequest(BaseModel):
     title_hint: Optional[str] = None
     category_hint: Optional[str] = None
     include_questions: bool = False
-    question_count: int = Field(default=5, ge=1, le=10)
+    question_count: int = Field(default=5, ge=1, le=50)
     question_types: List[QuestionType] = Field(
         default_factory=lambda: ["mcq", "short_answer"],
         min_length=1,

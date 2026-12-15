@@ -99,10 +99,34 @@ def _appended_question_rules(
     return intro + rest
 
 
+def _normalize_existing_categories(
+    categories: Optional[Sequence[str]],
+    limit: int = 50,
+) -> List[str]:
+    """Deduplicate non-empty category paths (excluding 'General') preserving first-seen casing."""
+    if not categories:
+        return []
+    seen: set[str] = set()
+    cleaned: List[str] = []
+    for raw in categories:
+        val = (raw or "").strip()
+        if not val:
+            continue
+        key = val.casefold()
+        if key == "general" or key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(val)
+        if len(cleaned) >= limit:
+            break
+    return cleaned
+
+
 def build_note_bridge_prompt(
     source_material: str = "",
     title_hint: Optional[str] = None,
     category_hint: Optional[str] = None,
+    existing_categories: Optional[Sequence[str]] = None,
     include_questions: bool = False,
     question_count: int = 5,
     question_types: Sequence[QuestionType] = ("mcq", "short_answer"),
@@ -121,6 +145,7 @@ def build_note_bridge_prompt(
     q_lang = question_language or out_lang
 
     hints_lines: List[str] = []
+    normalized_categories = _normalize_existing_categories(existing_categories)
     if title_hint and title_hint.strip():
         hints_lines.append(
             f"- 建議標題方向：{title_hint.strip()}"
@@ -133,6 +158,18 @@ def build_note_bridge_prompt(
             if zh_rules
             else f"- Suggested category path: {category_hint.strip()}"
         )
+    if normalized_categories:
+        cat_list_str = ", ".join(f"`{c}`" for c in normalized_categories)
+        if zh_rules:
+            hints_lines.append(
+                f"- **分類一致性規範（重要）**：筆記庫目前已建立以下分類路徑：{cat_list_str}。"
+                "若主題屬於上述任一分類，請**原字照用完全一致的既有路徑字串**（含大小寫與 `/` 階層），切勿自創同義或不同拼法的新分類（以免分散統計）；唯有當現有分類皆不適用時，才比照相同階層風格建立新分類。"
+            )
+        else:
+            hints_lines.append(
+                f"- **Category Taxonomy Reuse (Important)**: Existing category paths in the library: {cat_list_str}. "
+                "Whenever the topic fits one of these, **reuse the exact existing category path verbatim** (same casing and `/` hierarchy) instead of inventing a synonymous or differently worded variant so study statistics stay consolidated; only create a new category in the same hierarchy style if none apply."
+            )
     if custom_instructions and custom_instructions.strip():
         hints_lines.append(
             f"- 額外整理要求：{custom_instructions.strip()}"
@@ -162,7 +199,7 @@ def build_note_bridge_prompt(
             "- **消化重組，不逐字照抄**：不要機械式照搬原文或對話先後順序，請消化後依清晰的邏輯脈絡重新組織（概念定義 → 核心機制／公式 → 比較與適用邊界 → 常見誤區）。\n"
             "- **零知識點遺漏**：保留所有重要概念、解釋、推導步驟、公式、邊界條件與實作細節，不捏造不存在的資訊。\n"
             "- **完整保留因果推導鏈（`->`）**：凡涉及因果推導或設計理由（例如 `事實／限制 -> 為何既有假設或方法會失效 -> 成立的核心不變量（invariant）-> 最終採用方法或結論`），務必用簡潔箭頭 `->` 串出完整不中斷的邏輯鏈。\n"
-            "- **完整啟用 Mentorion Markdown**：可自由使用標題階層（`#`、`##`、`###`）、`**粗體**` 標示關鍵詞、巢狀清單、比較表格、原生 LaTeX（行內 `$...$`、獨立公式 `$$...$$`），以及標準三反引號程式碼區塊（`` ```python ``、`` ```cpp `` 等，不需改用 `\"\"\"`）。\n"
+            "- **完整啟用 Mentorion Markdown**：可自由使用標題階層（`#`、`##`、`###`）、`**粗體**` 標示關鍵詞、巢狀清單、比較表格、原生 LaTeX（行內 `$...$`、獨立公式 `$$...$$`；表格內若需直槓符號如絕對值或條件機率，建議優先使用 `\\lvert...\\rvert`、`\\mid` 或 `\\Vert` 以利跨編輯器相容，雖然 Mentorion 亦可安全解析表格內的 `$|...|$` 與 `$\\|...\\|$`），以及標準三反引號程式碼區塊（`` ```python ``、`` ```cpp `` 等，不需改用 `\"\"\"`）。\n"
             + lang_rule
             + hints_block
             + "\n## 輸出格式規範（必須嚴格遵守，系統會自動解析）\n"
@@ -196,7 +233,7 @@ def build_note_bridge_prompt(
             "- **Digest and reorganize**: Do not copy verbatim or rigidly follow the original conversation/source order—digest and reorganize the material into a clear, logical flow.\n"
             "- **Zero information loss**: Ensure no knowledge points, reasoning steps, formulas, edge cases, or important details are lost, and never fabricate facts.\n"
             "- **Explicit causal / derivation chains (`->`)**: Whenever the material builds a causal derivation or design rationale (such as `fact/constraint -> why a prior assumption or method breaks -> the core invariant that holds -> the resulting method or conclusion`), explicitly capture that unbroken logic chain using simple arrows (`->`) so the reasoning stays transparent.\n"
-            "- **Full Mentorion Markdown enabled**: Freely use Markdown headers (`#`, `##`, `###`), `**bold**` emphasis, nested lists, comparison tables, native LaTeX (`$...$` inline, `$$...$$` display), and standard triple-backtick fenced code blocks (`` ```python ``, `` ```cpp ``, etc.—do not replace them with `\"\"\"`).\n"
+            "- **Full Mentorion Markdown enabled**: Freely use Markdown headers (`#`, `##`, `###`), `**bold**` emphasis, nested lists, comparison tables, native LaTeX (`$...$` inline, `$$...$$` display; inside Markdown tables prefer `\\lvert...\\rvert`, `\\mid`, or `\\Vert` for vertical bars to maximize cross-editor portability, though Mentorion also safely parses `$|...|$` and `$\\|...\\|$` in tables), and standard triple-backtick fenced code blocks (`` ```python ``, `` ```cpp ``, etc.—do not replace them with `\"\"\"`).\n"
             + lang_rule
             + hints_block
             + "\n## Output Format (strictly follow so Mentorion can parse your reply)\n"
@@ -407,6 +444,7 @@ def generate_structured_note_via_llm(
     source_material: str,
     title_hint: Optional[str] = None,
     category_hint: Optional[str] = None,
+    existing_categories: Optional[Sequence[str]] = None,
     include_questions: bool = False,
     question_count: int = 5,
     question_types: Sequence[QuestionType] = ("mcq", "short_answer"),
@@ -429,7 +467,10 @@ def generate_structured_note_via_llm(
         },
         "category": {
             "type": "STRING",
-            "description": "Hierarchical category path such as 'AI / Deep Learning' or 'General'.",
+            "description": (
+                "Hierarchical category path such as 'AI / Deep Learning' or 'General'. "
+                "When existing library categories are provided, reuse the exact matching path verbatim."
+            ),
         },
         "content": {
             "type": "STRING",
@@ -465,10 +506,17 @@ def generate_structured_note_via_llm(
     )
 
     hint_lines: List[str] = []
+    normalized_categories = _normalize_existing_categories(existing_categories)
     if title_hint and title_hint.strip():
         hint_lines.append(f"- Suggested title direction: {title_hint.strip()}")
     if category_hint and category_hint.strip():
         hint_lines.append(f"- Suggested category path: {category_hint.strip()}")
+    if normalized_categories:
+        cat_list_str = ", ".join(f"`{c}`" for c in normalized_categories)
+        hint_lines.append(
+            f"- Existing category paths in library: {cat_list_str}. "
+            "Reuse an exact existing category path verbatim (same casing and `/` hierarchy) whenever applicable to avoid fragmenting statistics; only introduce a new category path in the same hierarchy style if none fit."
+        )
     if custom_instructions and custom_instructions.strip():
         hint_lines.append(f"- Additional user instructions: {custom_instructions.strip()}")
 
@@ -484,7 +532,7 @@ def generate_structured_note_via_llm(
         "- Digest and reorganize the material into a clear, logical flow rather than copying verbatim or rigidly following the original order.\n",
         "- Ensure zero knowledge points, reasoning steps, formulas, edge cases, or important details are lost; never fabricate facts.\n",
         "- Whenever the material builds a causal derivation or design rationale (such as `fact/constraint -> why a prior assumption or method breaks -> core invariant -> resulting method or conclusion`), explicitly capture that unbroken logic chain using simple arrows (`->`).\n",
-        "- Use full Markdown: headings (`#`, `##`, `###`), `**bold**` key terms, nested lists, comparison tables where useful, native LaTeX (`$...$` / `$$...$$`), and standard fenced code blocks.\n",
+        "- Use full Markdown: headings (`#`, `##`, `###`), `**bold**` key terms, nested lists, comparison tables where useful, native LaTeX (`$...$` / `$$...$$`; inside Markdown tables prefer `\\lvert...\\rvert`, `\\mid`, or `\\Vert` for vertical bars), and standard fenced code blocks.\n",
         "- Do NOT put YAML frontmatter inside the `content` field.\n",
         lang_instruction,
         ("\n".join(hint_lines) + "\n") if hint_lines else "",

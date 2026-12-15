@@ -88,3 +88,8 @@
   - **取捨**：桌面版 7 欄月曆格子可容納兩筆任務標題膠囊，但 375px 窄螢幕加上內距後單格寬度不足，曾導致兩位數日期（如 `15`、`28`、`31`）被水平裁切。最終決定在保留「7 欄全月視角」的前提下，於 `sm` 以下改渲染緊湊狀態圓點（`flex sm:hidden`）與 `tabular-nums` 等寬數字，桌面端維持任務膠囊（`hidden sm:block`），不以橫向捲動破壞單頁總覽體驗。
 - **TS ESLint 覆蓋與共用工具抽離**：
   - **取捨**：舊版 ESLint 僅檢查 `.js`/`.jsx`，使 TypeScript 專案長期累積 22+ 死碼卻零警告。現已引入 `typescript-eslint` 檢查 `**/*.{ts,tsx}` 並強制 `@typescript-eslint/no-unused-vars` error；為避免中斷既有開發流程，將跨元件已存在的 3 處 `react-hooks/set-state-in-effect` 暫設為 `warn` 留待後續清理。同時抽離 `src/utils/apiError.ts` 與 `src/utils/questionMeta.ts` 消除跨面板重複邏輯。
+- **雙重捲動容器同步歸零與建立筆記原子化切換（`resetWorkspaceScroll` + `await onNoteCreated()`）**：
+  - **取捨**：桌機版主工作區實際捲動於 `<main>` 內層 `div#app-workspace-scroll`（`overflow-y-auto`），手機版捲動於 `window` 且全域 `html` 設有 `scroll-behavior: smooth`。建立完長篇筆記（尤其是含多題測驗預覽的 AI Composer）時，舊版未等 `fetchData()` 完成就切換 `selectedId`，加上未重設內層容器捲動軸與 `scroll-behavior: smooth`／瀏覽器 scroll anchoring 的延遲拉扯，會造成頁面先閃回列表頁並卡在舊捲動位置的體感卡頓。因此採三層修正：① `EditorialReaderView` 改用 `await onNoteCreated()` 等 `notes` 更新後再原子化切換到新筆記；② 在 `useLayoutEffect` 透過 `frontend/src/utils/scroll.ts` 繪製前同步歸零桌機容器 `scrollTop` 並以 `window.scrollTo({ behavior: "instant" })` 繞過平滑捲動動畫；③ 在工作區容器加上 `[overflow-anchor:none]` 並為解析題目清單加入 `max-h-[360px] overflow-y-auto`。
+- **既有分類智慧推薦（`CategoryCombobox`）與 Prompt Bridge 預設收合素材欄**：
+  - **取捨**：手寫分類或 AI 生成筆記若缺乏既有分類上下文，容易出現同義或大小寫差異造成統計分散；但若改用封閉式 `<select>` 又會失去新增子分類的彈性。因此打造 Portal `CategoryCombobox`：聚焦即列出依筆數排序的既有分類供一鍵沿用，輸入時同時比對完整路徑與 `getCategorySuffix` 葉節點並顯示「使用新分類」列，並保持自由輸入。另一方面，外部 LLM（Prompt Bridge）維持預設收合原始素材欄以保留「單一貼上框」簡潔流程，僅於需要開啟全新外部對話整理草稿時才點擊展開共用同一份 `sourceMaterial`。
+

@@ -525,7 +525,7 @@ def test_note_ai_prompt_includes_custom_instructions_and_question_options(tmp_pa
                 "title_hint": "Memory Hierarchy",
                 "category_hint": "Systems / Architecture",
                 "include_questions": True,
-                "question_count": 12,
+                "question_count": 30,
                 "question_types": ["mcq", "fill_in_blank", "short_answer"],
                 "difficulty": 4,
                 "language": "zh-Hant",
@@ -537,6 +537,102 @@ def test_note_ai_prompt_includes_custom_instructions_and_question_options(tmp_pa
         assert res.status_code == 200
         api_prompt = res.json()["prompt"]
         assert "額外整理要求：重點補充 L1/L2 cache coherence 比較表格" in api_prompt
-        assert "12 題" in api_prompt
+        assert "30 題" in api_prompt
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_existing_categories_injected_into_prompt_and_llm_api(tmp_path, monkeypatch):
+    # Direct unit test: deduplicates case-insensitively, excludes General, and instructs verbatim reuse
+    prompt_zh = build_note_bridge_prompt(
+        existing_categories=["General", "AI / Reinforcement Learning", "ai / reinforcement learning", "CS / Systems"],
+        rules_lang="zh-Hant",
+    )
+    assert "分類一致性規範" in prompt_zh
+    assert "`AI / Reinforcement Learning`, `CS / Systems`" in prompt_zh
+    assert "`General`" not in prompt_zh
+
+    prompt_en = build_note_bridge_prompt(
+        existing_categories=["General", "AI / Reinforcement Learning", "CS / Systems"],
+        rules_lang="en",
+    )
+    assert "Category Taxonomy Reuse" in prompt_en
+    assert "`AI / Reinforcement Learning`, `CS / Systems`" in prompt_en
+    assert "`General`" not in prompt_en
+
+    mock_provider = _MockProvider(
+        {
+            "title": "DAPO Policy Optimization",
+            "category": "AI / Reinforcement Learning",
+            "content": "# DAPO\n\nClip-Higher + dynamic sampling.",
+        }
+    )
+    generate_structured_note_via_llm(
+        source_material="DAPO removes KL penalty and uses clip-higher.",
+        existing_categories=["AI / Reinforcement Learning", "General", "CS / Systems"],
+        provider=mock_provider,
+    )
+    sent_prompt = mock_provider.calls[0]["prompt"]
+    assert "`AI / Reinforcement Learning`, `CS / Systems`" in sent_prompt
+    assert "`General`" not in sent_prompt
+
+    # Endpoint test: seeds DBNote rows and verifies frequency-desc injection on both endpoints
+    client, Session, _lib_dir = _client_with_isolated_storage(tmp_path, monkeypatch)
+    try:
+        db = Session()
+        try:
+            user = db.query(DBUser).first()
+            uid = user.id if user else 1
+            for idx, cat in enumerate(
+                [
+                    "CS / System Design",
+                    "AI / Reinforcement Learning",
+                    "AI / Reinforcement Learning",
+                    "General",
+                    "  ",
+                ]
+            ):
+                db.add(
+                    DBNote(
+                        user_id=uid,
+                        source_doc_id=f"mentorion.seed_{idx}",
+                        title=f"Seed {idx}",
+                        content="Seed body",
+                        category=cat,
+                        first_date="2026-12-15",
+                        created_at="2026-12-15T00:00:00Z",
+                    )
+                )
+            db.commit()
+        finally:
+            db.close()
+
+        prompt_res = client.post(
+            "/api/library/notes/ai-prompt",
+            json={"source_material": "", "language": "zh-Hant", "prompt_language": "zh-Hant"},
+        )
+        assert prompt_res.status_code == 200
+        prompt_body = prompt_res.json()["prompt"]
+        assert "`AI / Reinforcement Learning`, `CS / System Design`" in prompt_body
+        assert "`General`" not in prompt_body
+
+        endpoint_provider = _MockProvider(
+            {
+                "title": "GRPO",
+                "category": "AI / Reinforcement Learning",
+                "content": "# GRPO\n\nGroup relative policy optimization.",
+            }
+        )
+        monkeypatch.setattr(note_synthesizer, "require_active_provider", lambda: endpoint_provider)
+        gen_res = client.post(
+            "/api/library/notes/ai-generate",
+            json={"source_material": "GRPO optimizes group relative rewards without a critic."},
+        )
+        assert gen_res.status_code == 200
+        assert (
+            "`AI / Reinforcement Learning`, `CS / System Design`"
+            in endpoint_provider.calls[0]["prompt"]
+        )
+        assert "`General`" not in endpoint_provider.calls[0]["prompt"]
     finally:
         app.dependency_overrides.clear()

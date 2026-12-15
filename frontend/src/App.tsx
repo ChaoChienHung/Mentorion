@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   BookOpen,
@@ -30,6 +30,7 @@ import type {
   Task,
 } from "./types";
 import { toLocalDateStr } from "./utils/date";
+import { resetWorkspaceScroll, WORKSPACE_SCROLL_CONTAINER_ID } from "./utils/scroll";
 
 const OverviewView = lazy(() =>
   import("./components/OverviewView").then((m) => ({ default: m.OverviewView })),
@@ -92,6 +93,10 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<
     "cover" | "reading" | "calendar" | "interleaved" | "add_task" | "stats" | "schema" | "coach" | "sync"
   >("cover");
+
+  useLayoutEffect(() => {
+    resetWorkspaceScroll();
+  }, [activeTab]);
   const [lang, setLang] = useState<MentorionLang>(() =>
     localStorage.getItem("mentorion-lang") === "en" ? "en" : "zh-Hant",
   );
@@ -802,7 +807,10 @@ export default function App() {
 
       {/* RIGHT MAIN WORKSPACE */}
       <main className="flex-1 flex flex-col min-w-0 md:h-screen md:overflow-hidden" id="app-workspace">
-        <div className="p-4 sm:p-8 md:p-12 flex-1 overflow-y-auto">
+        <div
+          id={WORKSPACE_SCROLL_CONTAINER_ID}
+          className="p-4 sm:p-8 md:p-12 flex-1 overflow-y-auto [overflow-anchor:none]"
+        >
           {loading ? (
             <div className="flex flex-col items-center justify-center h-96 text-zinc-400">
               <Loader2 size={24} className="animate-spin mb-3" />
@@ -887,7 +895,7 @@ export default function App() {
                     tasks={tasks}
                     lang={lang}
                     llmAvailable={llmAvailable}
-                    onNoteCreated={() => void fetchData()}
+                    onNoteCreated={fetchData}
                     onPracticeLogged={() => fetchData()}
                     onOpenRevisionTask={(task) => {
                       setRevisionCardInitialMode("setup");

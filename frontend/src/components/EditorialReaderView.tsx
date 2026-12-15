@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   BookOpen,
@@ -24,12 +24,14 @@ import { QuizPanel } from "./QuizPanel";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { UnlinkedQuestionsModal } from "./UnlinkedQuestionsModal";
 import { AiNoteComposerPanel, type StructuredNoteDraft } from "./AiNoteComposerPanel";
+import { CategoryCombobox, type CategoryOption } from "./CategoryCombobox";
 import { ConfirmDialog } from "./FeedbackOverlay";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
 import { getCategorySuffix } from "../utils/category";
 import { toLocalDateStr } from "../utils/date";
 import { readApiError } from "../utils/apiError";
 import { renderMentorionMarkdown } from "../utils/markdown";
+import { resetWorkspaceScroll } from "../utils/scroll";
 
 interface EditorialReaderViewProps {
   notes: Note[];
@@ -37,7 +39,7 @@ interface EditorialReaderViewProps {
   lang: MentorionLang;
   llmAvailable?: boolean;
   onCopyQuizPrompt: (note: Note) => void;
-  onNoteCreated: () => void;
+  onNoteCreated: () => Promise<void> | void;
   onPracticeLogged?: () => Promise<void> | void;
   onOpenRevisionTask?: (task: Task) => void;
 }
@@ -105,6 +107,10 @@ export function EditorialReaderView({
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
 
+  useLayoutEffect(() => {
+    resetWorkspaceScroll();
+  }, [creatingNote, composerMode, selectedId, editingNote]);
+
   // Map each note_id to its earliest pending review task date (fallback to note.next_review_date)
   const nextReviewDateByNote = useMemo(() => {
     const map = new Map<number, string>();
@@ -122,6 +128,34 @@ export function EditorialReaderView({
     }
     return map;
   }, [tasks, notes]);
+
+  const existingCategories = useMemo<CategoryOption[]>(() => {
+    const groups = new Map<string, { label: string; count: number; variants: Map<string, number> }>();
+    for (const n of notes) {
+      const cat = (n.category || "").trim();
+      if (!cat) continue;
+      const key = cat.toLowerCase();
+      let entry = groups.get(key);
+      if (!entry) {
+        entry = { label: cat, count: 0, variants: new Map() };
+        groups.set(key, entry);
+      }
+      entry.count += 1;
+      const nextVarCount = (entry.variants.get(cat) ?? 0) + 1;
+      entry.variants.set(cat, nextVarCount);
+      if (nextVarCount > (entry.variants.get(entry.label) ?? 0)) {
+        entry.label = cat;
+      }
+    }
+    return Array.from(groups.values())
+      .map((g) => ({ name: g.label, count: g.count }))
+      .sort((a, b) => {
+        const aGen = a.name.toLowerCase() === "general";
+        const bGen = b.name.toLowerCase() === "general";
+        if (aGen !== bGen) return aGen ? 1 : -1;
+        return b.count - a.count || a.name.localeCompare(b.name);
+      });
+  }, [notes]);
 
   const sortedNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -255,8 +289,8 @@ export function EditorialReaderView({
         setEditError(parsed.message);
         return;
       }
+      await onNoteCreated();
       setEditingNote(false);
-      onNoteCreated();
     } catch (err) {
       setEditError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -280,11 +314,11 @@ export function EditorialReaderView({
     try {
       const res = await fetch(`/api/library/notes/${pendingDeleteNote.id}`, { method: "DELETE" });
       if (res.ok) {
+        void refreshUnlinkedCount();
+        await onNoteCreated();
         setPendingDeleteNote(null);
         setSelectedId(null);
         setDrawerOpen(false);
-        void refreshUnlinkedCount();
-        onNoteCreated();
       }
     } finally {
       setDeletingNote(false);
@@ -329,6 +363,7 @@ export function EditorialReaderView({
         );
       }
       const created = (await res.json()) as { id: number };
+      await onNoteCreated();
       setDraftTitle("");
       setDraftCategory("General");
       setDraftContent("");
@@ -336,7 +371,6 @@ export function EditorialReaderView({
       setComposerMode("manual");
       setCreatingNote(false);
       setSelectedId(created.id);
-      onNoteCreated();
     } catch (err) {
       setNoteSaveError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -405,6 +439,7 @@ export function EditorialReaderView({
           <AiNoteComposerPanel
             lang={lang}
             llmAvailable={llmAvailable}
+            existingCategories={existingCategories}
             initialTitleHint={draftTitle}
             initialCategoryHint={draftCategory === "General" ? "" : draftCategory}
             savingNote={savingNote}
@@ -432,12 +467,14 @@ export function EditorialReaderView({
                 <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
                   {lang === "zh-Hant" ? "分類路徑" : "Category Path"}
                 </label>
-                <input
-                  type="text"
+                <CategoryCombobox
                   value={draftCategory}
-                  onChange={(e) => setDraftCategory(e.target.value)}
+                  onChange={setDraftCategory}
+                  categories={existingCategories}
+                  lang={lang}
                   placeholder="AI / Deep Learning"
-                  className="w-full px-4 py-2.5 rounded-xl border border-zinc-200/90 bg-zinc-50/70 focus:bg-white focus:border-zinc-400 focus:outline-none text-sm"
+                  ariaLabel={lang === "zh-Hant" ? "分類路徑" : "Category Path"}
+                  inputClassName="w-full px-4 py-2.5 rounded-xl border border-zinc-200/90 bg-zinc-50/70 focus:bg-white focus:border-zinc-400 focus:outline-none text-sm"
                 />
               </div>
             </div>
@@ -1068,11 +1105,14 @@ export function EditorialReaderView({
                 <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider">
                   {lang === "zh-Hant" ? "分類路徑" : "Category"}
                 </label>
-                <input
-                  type="text"
+                <CategoryCombobox
                   value={editCategory}
-                  onChange={(e) => setEditCategory(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm"
+                  onChange={setEditCategory}
+                  categories={existingCategories}
+                  lang={lang}
+                  placeholder="AI / Deep Learning"
+                  ariaLabel={lang === "zh-Hant" ? "分類路徑" : "Category"}
+                  inputClassName="w-full px-4 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm"
                 />
               </div>
             </div>

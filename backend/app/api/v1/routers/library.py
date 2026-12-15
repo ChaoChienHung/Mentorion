@@ -364,14 +364,44 @@ def create_library_note(
     }
 
 
+def _get_existing_note_categories(db: Session, user_id: int, limit: int = 50) -> List[str]:
+    """Return distinct non-General note categories for user ordered by frequency desc, then alpha."""
+    rows = db.query(DBNote.category).filter(DBNote.user_id == user_id).all()
+    counts: dict[str, int] = {}
+    variant_counts: dict[str, dict[str, int]] = {}
+    for (raw_cat,) in rows:
+        cat = (raw_cat or "").strip()
+        if not cat or cat.casefold() == "general":
+            continue
+        key = cat.casefold()
+        counts[key] = counts.get(key, 0) + 1
+        variants = variant_counts.setdefault(key, {})
+        variants[cat] = variants.get(cat, 0) + 1
+
+    ordered_keys = sorted(counts.keys(), key=lambda k: (-counts[k], k))
+    result: List[str] = []
+    for key in ordered_keys[:limit]:
+        # Pick the most common casing variant (tie-broken alphabetically)
+        best_label = min(variant_counts[key].items(), key=lambda kv: (-kv[1], kv[0]))[0]
+        result.append(best_label)
+    return result
+
+
 @router.post("/library/notes/ai-prompt", response_model=NoteAiPromptResponse)
-def build_library_note_ai_prompt(payload: NoteAiPromptRequest):
+def build_library_note_ai_prompt(
+    payload: NoteAiPromptRequest,
+    db: Session = Depends(get_db),
+    current_user: Optional[DBUser] = Depends(get_current_user_optional),
+):
     """Prompt Bridge: builds a copyable note-structuring prompt (+ optional quiz questions) for any external LLM."""
+    user_id = current_user.id if current_user else 1
+    existing_categories = _get_existing_note_categories(db, user_id)
     return NoteAiPromptResponse(
         prompt=build_note_bridge_prompt(
             source_material=payload.source_material,
             title_hint=payload.title_hint,
             category_hint=payload.category_hint,
+            existing_categories=existing_categories,
             include_questions=payload.include_questions,
             question_count=payload.question_count,
             question_types=payload.question_types,
@@ -401,15 +431,22 @@ def parse_library_note_ai_reply(payload: NoteAiParseRequest):
 
 
 @router.post("/library/notes/ai-generate", response_model=NoteAiStructuredResult)
-def generate_library_note_ai(payload: NoteAiGenerateRequest):
+def generate_library_note_ai(
+    payload: NoteAiGenerateRequest,
+    db: Session = Depends(get_db),
+    current_user: Optional[DBUser] = Depends(get_current_user_optional),
+):
     """Uses the active LLM provider's tool calling to structure raw material into a note (+ optional questions)."""
     if not payload.source_material.strip():
         raise HTTPException(status_code=400, detail="Source material cannot be empty.")
+    user_id = current_user.id if current_user else 1
+    existing_categories = _get_existing_note_categories(db, user_id)
     try:
         return generate_structured_note_via_llm(
             source_material=payload.source_material,
             title_hint=payload.title_hint,
             category_hint=payload.category_hint,
+            existing_categories=existing_categories,
             include_questions=payload.include_questions,
             question_count=payload.question_count,
             question_types=payload.question_types,

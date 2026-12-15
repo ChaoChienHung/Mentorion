@@ -29,7 +29,9 @@ const inputClass =
 export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficulty, onCreated }: AiQuestionPanelProps) {
   const zh = lang === "zh-Hant";
   const [types, setTypes] = useState<AiQuestionType[]>([defaultType]);
-  const [count, setCount] = useState(3);
+  const [countInput, setCountInput] = useState("3");
+  const parsedPromptCount = Math.max(1, Math.min(100, Number.parseInt(countInput, 10) || 1));
+  const parsedApiCount = Math.max(1, Math.min(10, Number.parseInt(countInput, 10) || 1));
   // 題目語言（LLM API 與 Prompt 都用）與 Prompt 說明文字的語言；預設都跟介面語言。JSON 格式不受影響。
   const [questionLang, setQuestionLang] = useState<MentorionLang>(lang);
   const [promptLang, setPromptLang] = useState<MentorionLang>(lang);
@@ -53,7 +55,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
     note_id: note.id,
     title: note.title,
     content: note.content,
-    count,
+    count: parsedPromptCount,
     question_types: types,
     difficulty: difficulty || undefined,
     language: questionLang,
@@ -73,7 +75,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
     reset();
     setBusy("api");
     try {
-      const { ok, data } = await post("/api/quiz/generate", request);
+      const { ok, data } = await post("/api/quiz/generate", { ...request, count: parsedApiCount });
       if (!ok) throw new Error(readApiError(data, zh ? "AI 生成題目失敗" : "Failed to generate questions").message);
       const n = Array.isArray(data.questions) ? data.questions.length : 0;
       setSuccess(zh ? `已由 AI 生成 ${n} 題並加入題庫` : `Generated ${n} question(s) and saved to the bank`);
@@ -180,11 +182,12 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
         <label className="flex items-center gap-3 text-xs font-semibold tracking-wide text-zinc-500">
           {zh ? "題數" : "Count"}
           <input
-            type="number"
-            min={1}
-            max={10}
-            value={count}
-            onChange={(e) => setCount(Math.max(1, Math.min(10, Number(e.target.value) || 1)))}
+            type="text"
+            inputMode="numeric"
+            value={countInput}
+            onChange={(e) => setCountInput(e.target.value.replace(/\D/g, ""))}
+            onBlur={() => setCountInput(String(parsedPromptCount))}
+            placeholder="1-100"
             className="w-20 px-3 py-1.5 rounded-xl border border-zinc-200/90 bg-white text-sm font-mono text-zinc-900 focus:border-zinc-400 focus:outline-none shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
           />
         </label>
