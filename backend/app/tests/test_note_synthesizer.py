@@ -700,3 +700,24 @@ def test_llm_api_fact_check_grounded_two_stage_and_fallbacks():
     )
     assert prov_off.search_prompts == [] and res_off.warnings == []
     assert "Fact-Checking" not in prov_off.calls[0]["prompt"]
+
+
+def test_note_ai_prompt_supports_multi_select_difficulties(tmp_path, monkeypatch):
+    client, _Session, _lib_dir = _client_with_isolated_storage(tmp_path, monkeypatch)
+    try:
+        res = client.post(
+            "/api/library/notes/ai-prompt",
+            json={
+                "source_material": "Policy iteration alternates evaluation and improvement.",
+                "include_questions": True,
+                "question_count": 4,
+                "question_types": ["mcq"],
+                "difficulties": [3, 5],
+                "language": "zh-Hant",
+                "prompt_language": "zh-Hant",
+            },
+        )
+        assert res.status_code == 200
+        assert "目標難度：僅出 3, 5 星難度的題目" in res.json()["prompt"]
+    finally:
+        app.dependency_overrides.clear()

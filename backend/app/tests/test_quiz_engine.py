@@ -365,3 +365,47 @@ def test_quiz_prompt_and_generate_avoid_duplicates_toggle(tmp_path, monkeypatch)
         assert captured_existing[1] == []
     finally:
         app.dependency_overrides.clear()
+
+
+def test_question_rules_multi_select_and_legacy_difficulty():
+    from backend.app.domain.quiz_engine import build_bridge_prompt
+
+    # Multi-select difficulties (en & zh-Hant), with duplicates and unsorted order normalized
+    en_multi = build_bridge_prompt(
+        title="T",
+        content="C",
+        count=3,
+        question_types=["mcq"],
+        difficulties=[5, 2, 4, 2],
+        language="en",
+        rules_lang="en",
+    )
+    assert "Target difficulties: design questions strictly within 2, 4, 5 star(s) out of 5" in en_multi
+
+    zh_multi = build_bridge_prompt(
+        title="T",
+        content="C",
+        count=3,
+        question_types=["mcq"],
+        difficulties=[2, 4, 5],
+        language="zh-Hant",
+        rules_lang="zh-Hant",
+    )
+    assert "目標難度：僅出 2, 4, 5 星難度的題目" in zh_multi
+
+    # Single difficulty via list matches legacy singular `difficulty`
+    en_single_list = build_bridge_prompt(
+        title="T", content="C", count=3, question_types=["mcq"], difficulties=[3], rules_lang="en"
+    )
+    en_single_legacy = build_bridge_prompt(
+        title="T", content="C", count=3, question_types=["mcq"], difficulty=3, rules_lang="en"
+    )
+    assert "Target difficulty: 3 star(s) out of 5." in en_single_list
+    assert en_single_list == en_single_legacy
+
+    # Empty difficulties emits no target difficulty line
+    en_none = build_bridge_prompt(
+        title="T", content="C", count=3, question_types=["mcq"], difficulties=[], rules_lang="en"
+    )
+    assert "Target difficulty" not in en_none
+    assert "Target difficulties" not in en_none

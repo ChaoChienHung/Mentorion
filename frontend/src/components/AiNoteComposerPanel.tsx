@@ -16,7 +16,14 @@ import type { QuizQuestion } from "../types";
 import { MENTORION_LANGUAGES, type MentorionLang } from "../i18n";
 import { renderMentorionMarkdown } from "../utils/markdown";
 import { readApiError, type ParseIssue } from "../utils/apiError";
-import { getQuestionTypeLabel, parseDigitCount, QUESTION_TYPE_META } from "../utils/questionMeta";
+import {
+  DIFFICULTY_STARS,
+  getQuestionTypeLabel,
+  parseDigitCount,
+  QUESTION_TYPE_META,
+  toggleDifficultyStar,
+  type DifficultyStar,
+} from "../utils/questionMeta";
 import { CustomSelect } from "./CustomSelect";
 import { CategoryCombobox, type CategoryOption } from "./CategoryCombobox";
 
@@ -41,15 +48,6 @@ interface AiNoteComposerPanelProps {
   onLoadIntoEditor: (draft: StructuredNoteDraft) => void;
   onCancel: () => void;
 }
-
-const DIFFICULTIES: { value: "" | 1 | 2 | 3 | 4 | 5; zh: string; en: string }[] = [
-  { value: "", zh: "不指定", en: "Auto" },
-  { value: 1, zh: "1★", en: "1★" },
-  { value: 2, zh: "2★", en: "2★" },
-  { value: 3, zh: "3★", en: "3★" },
-  { value: 4, zh: "4★", en: "4★" },
-  { value: 5, zh: "5★", en: "5★" },
-];
 
 const inputClass =
   "w-full px-4 py-2.5 rounded-xl border border-zinc-200/90 bg-zinc-50/70 focus:bg-white focus:border-zinc-400 focus:outline-none text-sm leading-relaxed";
@@ -82,7 +80,7 @@ export function AiNoteComposerPanel({
   const [questionLang, setQuestionLang] = useState<MentorionLang>(lang);
   const [questionTypes, setQuestionTypes] = useState<AiQuestionType[]>(["mcq", "short_answer"]);
   const [questionCountInput, setQuestionCountInput] = useState("5");
-  const [difficulty, setDifficulty] = useState<"" | 1 | 2 | 3 | 4 | 5>("");
+  const [difficulties, setDifficulties] = useState<DifficultyStar[]>([]);
 
   const [busy, setBusy] = useState<"" | "api" | "prompt" | "parse">("");
   const [prompt, setPrompt] = useState<string | null>(null);
@@ -111,7 +109,7 @@ export function AiNoteComposerPanel({
         questionTypes,
         parsedQuestionCount,
         questionLang,
-        difficulty,
+        difficulties,
         attachSourceInPrompt,
         attachSourceInPrompt ? sourceMaterial.trim() : "",
       ]),
@@ -126,7 +124,7 @@ export function AiNoteComposerPanel({
       questionTypes,
       parsedQuestionCount,
       questionLang,
-      difficulty,
+      difficulties,
       attachSourceInPrompt,
       sourceMaterial,
     ],
@@ -165,7 +163,7 @@ export function AiNoteComposerPanel({
     resetFeedback();
     setBusy("api");
     try {
-      const clampedCount = Math.min(50, Math.max(1, Number.parseInt(questionCountInput, 10) || 1));
+      const clampedCount = parseDigitCount(questionCountInput, 1, 50, 1);
       setQuestionCountInput(String(clampedCount));
       const { ok, data } = await post("/api/library/notes/ai-generate", {
         source_material: sourceMaterial,
@@ -175,7 +173,7 @@ export function AiNoteComposerPanel({
         include_questions: includeQuestions,
         question_count: clampedCount,
         question_types: questionTypes,
-        difficulty: difficulty || undefined,
+        difficulties,
         language: noteLang,
         question_language: questionLang,
       });
@@ -211,7 +209,7 @@ export function AiNoteComposerPanel({
         include_questions: includeQuestions,
         question_count: parsedQuestionCount,
         question_types: questionTypes,
-        difficulty: difficulty || undefined,
+        difficulties,
         language: noteLang,
         question_language: questionLang,
         prompt_language: promptLang,
@@ -576,20 +574,33 @@ export function AiNoteComposerPanel({
                 <span className="text-xs font-semibold tracking-wide text-zinc-500 mr-1">
                   {zh ? "難度" : "Difficulty"}
                 </span>
-                {DIFFICULTIES.map((d) => {
-                  const active = difficulty === d.value;
+                <button
+                  type="button"
+                  aria-pressed={difficulties.length === 0}
+                  onClick={() => setDifficulties([])}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-all cursor-pointer ${
+                    difficulties.length === 0
+                      ? "bg-zinc-900 text-white border-zinc-900 shadow-xs"
+                      : "bg-white text-zinc-600 border-zinc-200/80 hover:border-zinc-300 hover:bg-zinc-50"
+                  }`}
+                >
+                  {zh ? "不限" : "Any"}
+                </button>
+                {DIFFICULTY_STARS.map((star) => {
+                  const active = difficulties.includes(star);
                   return (
                     <button
-                      key={String(d.value)}
+                      key={star}
                       type="button"
-                      onClick={() => setDifficulty(d.value)}
+                      aria-pressed={active}
+                      onClick={() => setDifficulties((cur) => toggleDifficultyStar(cur, star))}
                       className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-all cursor-pointer ${
                         active
                           ? "bg-zinc-900 text-white border-zinc-900 shadow-xs"
                           : "bg-white text-zinc-600 border-zinc-200/80 hover:border-zinc-300 hover:bg-zinc-50"
                       }`}
                     >
-                      {zh ? d.zh : d.en}
+                      {star}★
                     </button>
                   );
                 })}

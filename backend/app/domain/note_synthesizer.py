@@ -81,6 +81,7 @@ def _appended_question_rules(
     language: Optional[str],
     difficulty: Optional[QuestionDifficulty],
     rules_lang: Optional[str] = "en",
+    difficulties: Sequence[QuestionDifficulty] = (),
 ) -> str:
     """Reuse quiz_engine._question_rules SSOT while adapting the standalone intro line for appended note+quiz prompts."""
     raw_rules = _question_rules(
@@ -89,6 +90,7 @@ def _appended_question_rules(
         language=language,
         difficulty=difficulty,
         rules_lang=rules_lang,
+        difficulties=difficulties,
     )
     _, _, rest = raw_rules.partition("\n")
     intro = (
@@ -180,6 +182,7 @@ def build_note_bridge_prompt(
     question_count: int = 5,
     question_types: Sequence[QuestionType] = ("mcq", "short_answer"),
     difficulty: Optional[QuestionDifficulty] = None,
+    difficulties: Sequence[QuestionDifficulty] = (),
     language: Optional[str] = "zh-Hant",
     question_language: Optional[str] = None,
     rules_lang: Optional[str] = None,
@@ -313,6 +316,7 @@ def build_note_bridge_prompt(
             language=q_lang,
             difficulty=difficulty,
             rules_lang=effective_rules_lang,
+            difficulties=difficulties,
         )
         if zh_rules:
             questions_section = (
@@ -503,6 +507,7 @@ def generate_structured_note_via_llm(
     question_count: int = 5,
     question_types: Sequence[QuestionType] = ("mcq", "short_answer"),
     difficulty: Optional[QuestionDifficulty] = None,
+    difficulties: Sequence[QuestionDifficulty] = (),
     language: Optional[str] = "zh-Hant",
     question_language: Optional[str] = None,
     custom_instructions: Optional[str] = None,
@@ -650,6 +655,7 @@ def generate_structured_note_via_llm(
                 language=q_lang,
                 difficulty=difficulty,
                 rules_lang="en",
+                difficulties=difficulties,
             )
         )
 

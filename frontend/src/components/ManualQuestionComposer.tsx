@@ -447,27 +447,39 @@ export function ManualQuestionComposer({
         </div>
       )}
 
-      {/* Type Selector + Per-Type LLM Auto-Generation */}
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="text-xs font-semibold tracking-wide text-zinc-500 block">
-            {zh ? "題型" : "Question Type"}
-          </label>
-          {!isEditing && (
+      {/* Mode switcher (Manual vs AI) when creating a new question */}
+      {!isEditing && (
+        <div className="flex items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-1 rounded-xl bg-zinc-100/90 p-1">
             <button
               type="button"
-              aria-expanded={aiOpen}
-              onClick={() => setAiOpen((open) => !open)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors ${
-                aiOpen ? "bg-zinc-200 text-zinc-900" : "bg-zinc-950 hover:bg-zinc-800 text-white"
+              onClick={() => setAiOpen(false)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                !aiOpen
+                  ? "bg-white text-zinc-950 shadow-[0_1px_2px_rgba(15,23,42,0.08)]"
+                  : "text-zinc-500 hover:text-zinc-900"
               }`}
             >
-              <Sparkles size={13} />
+              {zh ? "手動出題" : "Manual"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAiOpen(true)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                aiOpen
+                  ? "bg-white text-zinc-950 shadow-[0_1px_2px_rgba(15,23,42,0.08)]"
+                  : "text-zinc-500 hover:text-zinc-900"
+              }`}
+            >
+              <Sparkles size={12} />
               <span>{zh ? "AI 出題" : "AI Generate"}</span>
             </button>
-          )}
+          </div>
         </div>
-        {!isEditing && aiOpen && (
+      )}
+
+      {!isEditing && aiOpen ? (
+        <>
           <AiQuestionPanel
             note={note}
             lang={lang}
@@ -476,27 +488,43 @@ export function ManualQuestionComposer({
             difficulty={difficulty}
             onCreated={onCreated}
           />
-        )}
-        <div className="flex flex-wrap gap-2">
-          {QUESTION_TYPES.map((item) => (
+          <div className="flex justify-end pt-2">
             <button
-              key={item.id}
               type="button"
-              onClick={() => {
-                setQType(item.id);
-                setError(null);
-              }}
-              className={`px-3.5 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
-                qType === item.id
-                  ? "bg-zinc-950 text-white border-zinc-950"
-                  : "bg-zinc-50 text-zinc-700 border-zinc-200 hover:border-zinc-500"
-              }`}
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium cursor-pointer"
             >
-              {zh ? item.zh : item.en}
+              {embedded ? (zh ? "返回" : "Back") : zh ? "關閉" : "Close"}
             </button>
-          ))}
-        </div>
-      </div>
+          </div>
+        </>
+      ) : (
+        <>
+          {/* Question Type Selector */}
+          <div className="space-y-3">
+            <label className="text-xs font-semibold tracking-wide text-zinc-500 block">
+              {zh ? "題型" : "Question Type"}
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {QUESTION_TYPES.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setQType(item.id);
+                    setError(null);
+                  }}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                    qType === item.id
+                      ? "bg-zinc-950 text-white border-zinc-950"
+                      : "bg-zinc-50 text-zinc-700 border-zinc-200 hover:border-zinc-500"
+                  }`}
+                >
+                  {zh ? item.zh : item.en}
+                </button>
+              ))}
+            </div>
+          </div>
 
       <fieldset className="space-y-3">
         <legend className="text-xs font-semibold tracking-wide text-zinc-500">
@@ -791,6 +819,8 @@ export function ManualQuestionComposer({
           <span>{zh ? "儲存" : "Save"}</span>
         </button>
       </div>
+        </>
+      )}
     </form>
   );
 

@@ -26,6 +26,7 @@ class NoteAiPromptRequest(BaseModel):
         min_length=1,
     )
     difficulty: Optional[QuestionDifficulty] = None
+    difficulties: List[QuestionDifficulty] = Field(default_factory=list)
     language: Optional[str] = "zh-Hant"
     question_language: Optional[str] = None
     prompt_language: Optional[Literal["en", "zh-Hant"]] = None
@@ -50,6 +51,7 @@ class NoteAiGenerateRequest(BaseModel):
         min_length=1,
     )
     difficulty: Optional[QuestionDifficulty] = None
+    difficulties: List[QuestionDifficulty] = Field(default_factory=list)
     language: Optional[str] = "zh-Hant"
     question_language: Optional[str] = None
     custom_instructions: Optional[str] = None

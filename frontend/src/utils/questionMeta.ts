@@ -26,3 +26,12 @@ export function parseDigitCount(raw: string, min: number, max: number, fallback:
   if (Number.isNaN(parsed)) return fallback;
   return Math.max(min, Math.min(max, parsed));
 }
+
+export type DifficultyStar = 1 | 2 | 3 | 4 | 5;
+export const DIFFICULTY_STARS: readonly DifficultyStar[] = [1, 2, 3, 4, 5];
+
+export function toggleDifficultyStar(current: DifficultyStar[], star: DifficultyStar): DifficultyStar[] {
+  return current.includes(star)
+    ? current.filter((d) => d !== star)
+    : [...current, star].sort((a, b) => a - b);
+}

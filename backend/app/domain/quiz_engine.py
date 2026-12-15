@@ -178,6 +178,7 @@ _RULES_TEXT: Dict[str, Dict[str, str]] = {
         "essay": "- For `short_essay` or `essay`, provide clear `reference_points` and `rubric` criteria.\n",
         "levels": "- Assign each question an integer difficulty from 1 to 5 (1=basic recall, 2=elementary, 3=application, 4=analysis, 5=hard synthesis).\n",
         "target": "Target difficulty: {difficulty} star(s) out of 5. Design every question for this level; label its actual 1-5 integer difficulty.\n",
+        "target_multi": "Target difficulties: design questions strictly within {difficulties} star(s) out of 5, distributing them across the selected levels, and label each question with its actual 1-5 integer difficulty.\n",
         "explain": "- Always include a clear, concise `explanation`.\n",
         "math": "- Write every formula, variable with a subscript or superscript, or math symbol as inline LaTeX in `$...$` (e.g. `$C_1 = U_1 \\times I_1$`) in prompts, options, answers, and explanations; never bare `C_1` or `x^2`. Escape backslashes for JSON (`\\\\times`).\n",
         "lang:zh-Hant": "- Output ALL prompts, options, blanks, answers, rubrics, reference_points, and explanations strictly in Traditional Chinese (繁體中文).\n",
@@ -196,6 +197,7 @@ _RULES_TEXT: Dict[str, Dict[str, str]] = {
         "essay": "- `short_essay` 或 `essay`（申論題）：提供清楚的 `reference_points`（參考要點）與 `rubric`（評分標準）。\n",
         "levels": "- 每題標上 1–5 的整數難度（1=基本記憶、2=基礎、3=應用、4=分析、5=高難度綜合）。\n",
         "target": "目標難度：5 顆星中的 {difficulty} 顆。每題都依此難度設計，並標上實際的 1–5 整數難度。\n",
+        "target_multi": "目標難度：僅出 {difficulties} 星難度的題目，請將題目分布於所選難度中，並為每題標上實際的 1–5 整數難度。\n",
         "explain": "- 每題都要附上清楚、精簡的 `explanation`（解析）。\n",
         "math": "- 題目、選項、答案與解析裡的公式、帶上下標的變數與數學符號，一律寫成行內 LaTeX `$...$`（例如 `$C_1 = U_1 \\times I_1$`），不要寫成裸的 `C_1` 或 `x^2`；JSON 裡的反斜線要跳脫（`\\\\times`）。\n",
         "lang:zh-Hant": "- 所有題目、選項、空格答案、答案、評分標準、參考要點與解析，一律使用繁體中文。\n",
@@ -212,12 +214,24 @@ def _rules_text(rules_lang: Optional[str]) -> Dict[str, str]:
     return _RULES_TEXT.get(rules_lang or "en", _RULES_TEXT["en"])
 
 
+def _normalize_difficulties(
+    difficulty: Optional[QuestionDifficulty] = None,
+    difficulties: Sequence[QuestionDifficulty] = (),
+) -> List[int]:
+    if difficulties:
+        return sorted({int(d) for d in difficulties if d is not None})
+    if difficulty is not None:
+        return [int(difficulty)]
+    return []
+
+
 def _question_rules(
     count: int,
     question_types: Sequence[QuestionType],
     language: Optional[str],
     difficulty: Optional[QuestionDifficulty],
     rules_lang: Optional[str] = "en",
+    difficulties: Sequence[QuestionDifficulty] = (),
 ) -> str:
     """Generation rules shared by LLM function calling and the Prompt Bridge (one source of truth).
 
@@ -225,6 +239,13 @@ def _question_rules(
     instructions themselves.
     """
     t = _rules_text(rules_lang)
+    levels = _normalize_difficulties(difficulty, difficulties)
+    if len(levels) == 1:
+        target_line = t["target"].format(difficulty=levels[0])
+    elif len(levels) >= 2:
+        target_line = t["target_multi"].format(difficulties=", ".join(str(d) for d in levels))
+    else:
+        target_line = ""
     return (
         t["intro"].format(count=count)
         + t["types"].format(types=", ".join(question_types))
@@ -233,7 +254,7 @@ def _question_rules(
         + t["blank"]
         + t["essay"]
         + t["levels"]
-        + (t["target"].format(difficulty=difficulty) if difficulty else "")
+        + target_line
         + t["explain"]
         + t["math"]
         + t.get(f"lang:{language}", "")
@@ -282,6 +303,7 @@ def generate_questions_via_function_calling(
     client: Any = None,
     model: Optional[str] = None,
     difficulty: Optional[QuestionDifficulty] = None,
+    difficulties: Sequence[QuestionDifficulty] = (),
 ) -> List[QuizQuestionItem]:
     """
     Source 3: Uses structured Tool/Function Calling (`submit_quiz_questions`) via the active
@@ -301,7 +323,7 @@ def generate_questions_via_function_calling(
     concepts_block = _related_concepts_block(related_concepts)
 
     prompt = (
-        _question_rules(count, question_types, language, difficulty)
+        _question_rules(count, question_types, language, difficulty, difficulties=difficulties)
         + f"- Call the `submit_quiz_questions` function with the result.\n"
         f"{dedup_block}"
         f"{resources_block}"
@@ -495,6 +517,7 @@ def build_bridge_prompt(
     existing_prompts: Sequence[str] = (),
     language: Optional[str] = None,
     difficulty: Optional[QuestionDifficulty] = None,
+    difficulties: Sequence[QuestionDifficulty] = (),
     rules_lang: Optional[str] = None,
     related_concepts: Sequence[Any] = (),
 ) -> str:
@@ -508,7 +531,7 @@ def build_bridge_prompt(
     t = _rules_text(rules_lang)
     example = {"questions": [_BRIDGE_EXAMPLES[q] for q in question_types]}
     return (
-        _question_rules(count, question_types, language, difficulty, rules_lang)
+        _question_rules(count, question_types, language, difficulty, rules_lang, difficulties=difficulties)
         + t["json"]
         + "```json\n"
         + json.dumps(example, ensure_ascii=False, indent=2)

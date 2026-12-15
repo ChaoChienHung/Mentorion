@@ -4,7 +4,14 @@ import { Check, ClipboardCopy, Loader2, Lock, Sparkles, Wand2 } from "lucide-rea
 import type { Note, QuizQuestion } from "../types";
 import { MENTORION_LANGUAGES, type MentorionLang } from "../i18n";
 import { readApiError, type ParseIssue } from "../utils/apiError";
-import { getQuestionTypeLabel, parseDigitCount, QUESTION_TYPE_META } from "../utils/questionMeta";
+import {
+  DIFFICULTY_STARS,
+  getQuestionTypeLabel,
+  parseDigitCount,
+  QUESTION_TYPE_META,
+  toggleDifficultyStar,
+  type DifficultyStar,
+} from "../utils/questionMeta";
 import { CustomSelect } from "./CustomSelect";
 
 type AiQuestionType = QuizQuestion["type"];
@@ -39,6 +46,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
   // 題目語言（LLM API 與 Prompt 都用）與 Prompt 說明文字的語言；預設都跟介面語言。JSON 格式不受影響。
   const [questionLang, setQuestionLang] = useState<MentorionLang>(lang);
   const [promptLang, setPromptLang] = useState<MentorionLang>(lang);
+  const [targetDifficulties, setTargetDifficulties] = useState<DifficultyStar[]>(difficulty ? [difficulty] : []);
   const [avoidDuplicates, setAvoidDuplicates] = useState(true);
   const [busy, setBusy] = useState<"" | "api" | "prompt" | "parse" | "save">("");
   const [prompt, setPrompt] = useState<string | null>(null);
@@ -65,7 +73,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
     content: note.content,
     count: parsedPromptCount,
     question_types: types,
-    difficulty: difficulty || undefined,
+    difficulties: targetDifficulties,
     language: questionLang,
     avoid_duplicates: avoidDuplicates,
   };
@@ -246,6 +254,42 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
             options={MENTORION_LANGUAGES}
           />
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-xs font-semibold tracking-wide text-zinc-500 mr-1">
+          {zh ? "難度" : "Difficulty"}
+        </span>
+        <button
+          type="button"
+          aria-pressed={targetDifficulties.length === 0}
+          onClick={() => setTargetDifficulties([])}
+          className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-all cursor-pointer ${
+            targetDifficulties.length === 0
+              ? "bg-zinc-900 text-white border-zinc-900 shadow-xs"
+              : "bg-white text-zinc-600 border-zinc-200/80 hover:border-zinc-300 hover:bg-zinc-50"
+          }`}
+        >
+          {zh ? "不限" : "Any"}
+        </button>
+        {DIFFICULTY_STARS.map((star) => {
+          const active = targetDifficulties.includes(star);
+          return (
+            <button
+              key={star}
+              type="button"
+              aria-pressed={active}
+              onClick={() => setTargetDifficulties((cur) => toggleDifficultyStar(cur, star))}
+              className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-all cursor-pointer ${
+                active
+                  ? "bg-zinc-900 text-white border-zinc-900 shadow-xs"
+                  : "bg-white text-zinc-600 border-zinc-200/80 hover:border-zinc-300 hover:bg-zinc-50"
+              }`}
+            >
+              {star}★
+            </button>
+          );
+        })}
       </div>
 
       <button

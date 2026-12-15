@@ -229,6 +229,7 @@ def generate_quiz_questions(
             related_concepts=[c.model_dump() for c in payload.related_concepts],
             language=payload.language,
             difficulty=payload.difficulty,
+            difficulties=payload.difficulties,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
@@ -263,6 +264,7 @@ def build_quiz_prompt(
             existing_prompts=existing_prompts,
             language=payload.language,
             difficulty=payload.difficulty,
+            difficulties=payload.difficulties,
             rules_lang=payload.prompt_language,
             related_concepts=payload.related_concepts,
         )
