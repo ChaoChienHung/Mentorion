@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { Check, Loader2, Lock, Plus, Sparkles, Wand2 } from "lucide-react";
+import { useToast } from "../context/toastContext";
 import type { MentorionLang } from "../i18n";
 import type { QuizQuestion } from "../types";
 import { readApiError, type ParseIssue } from "../utils/apiError";
+import { copyToClipboard } from "../utils/clipboard";
 import { PromptPreviewBox } from "./PromptPreviewBox";
 
 interface QuestionRemediateDrawerProps {
@@ -34,6 +36,7 @@ export function QuestionRemediateDrawer({
   onAddedQuestions,
 }: QuestionRemediateDrawerProps) {
   const zh = lang === "zh-Hant";
+  const { showToast } = useToast();
   const [busy, setBusy] = useState<"" | "api" | "prompt" | "parse">("");
   const [prompt, setPrompt] = useState<string | null>(null);
   const [showPrompt, setShowPrompt] = useState(false);
@@ -83,6 +86,26 @@ export function QuestionRemediateDrawer({
     }
   };
 
+  const copyPromptText = async (text: string) => {
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopied(true);
+      showToast(
+        zh
+          ? "已複製補強 Prompt，貼到任何 LLM 後再將 JSON 貼回下方"
+          : "Remediation prompt copied. Paste it into any LLM, then paste the JSON reply below.",
+      );
+    } else {
+      setShowPrompt(true);
+      showToast(
+        zh
+          ? "無法存取剪貼簿，請從下方預覽手動複製"
+          : "Clipboard unavailable; copy manually from the preview below.",
+        "error",
+      );
+    }
+  };
+
   const handleBuildAndCopyPrompt = async () => {
     setError(null);
     setAddedMsg(null);
@@ -110,12 +133,7 @@ export function QuestionRemediateDrawer({
       }
       const nextPrompt = String(data.prompt || "");
       setPrompt(nextPrompt);
-      try {
-        await navigator.clipboard.writeText(nextPrompt);
-        setCopied(true);
-      } catch {
-        setShowPrompt(true);
-      }
+      await copyPromptText(nextPrompt);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -260,7 +278,7 @@ export function QuestionRemediateDrawer({
           copyLabel={zh ? "重新複製" : "Copy again"}
           maxHeightClass="max-h-48"
           onCopy={() => {
-            void navigator.clipboard.writeText(prompt).then(() => setCopied(true));
+            void copyPromptText(prompt);
           }}
         />
       )}

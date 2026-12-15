@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { MathText } from "./MathText";
 import {
   Check,
@@ -12,10 +12,12 @@ import {
   Sparkles,
   Wand2,
 } from "lucide-react";
+import { useToast } from "../context/toastContext";
 import type { QuizQuestion } from "../types";
 import { MENTORION_LANGUAGES, type MentorionLang } from "../i18n";
 import { renderMentorionMarkdown } from "../utils/markdown";
 import { readApiError, type ParseIssue } from "../utils/apiError";
+import { copyToClipboard } from "../utils/clipboard";
 import {
   getQuestionTypeLabel,
   parseDigitCount,
@@ -63,6 +65,7 @@ export function AiNoteComposerPanel({
   onCancel,
 }: AiNoteComposerPanelProps) {
   const zh = lang === "zh-Hant";
+  const { showToast } = useToast();
   const [workflowMode, setWorkflowMode] = useState<"prompt" | "api">(
     llmAvailable ? "api" : "prompt",
   );
@@ -83,6 +86,8 @@ export function AiNoteComposerPanel({
 
   const [busy, setBusy] = useState<"" | "api" | "prompt" | "parse">("");
   const [prompt, setPrompt] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
   const [generatedFingerprint, setGeneratedFingerprint] = useState<string | null>(null);
   const [reply, setReply] = useState("");
   const [preview, setPreview] = useState<StructuredNoteDraft | null>(null);
@@ -90,6 +95,14 @@ export function AiNoteComposerPanel({
   const [issues, setIssues] = useState<ParseIssue[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   const maxQuestionCount = workflowMode === "prompt" ? 100 : 50;
   const quickCounts = workflowMode === "prompt" ? [3, 5, 10, 15, 20] : [3, 5, 10, 20];
@@ -198,6 +211,11 @@ export function AiNoteComposerPanel({
 
   const handleBuildPrompt = async () => {
     resetFeedback();
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
+    setCopied(false);
     setBusy("prompt");
     try {
       const { ok, data } = await post("/api/library/notes/ai-prompt", {
@@ -228,15 +246,26 @@ export function AiNoteComposerPanel({
 
   const handleCopyPrompt = async () => {
     if (!prompt) return;
-    try {
-      await navigator.clipboard.writeText(prompt);
-      setSuccess(
+    setError(null);
+    const ok = await copyToClipboard(prompt);
+    if (ok) {
+      setCopied(true);
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copiedTimerRef.current = null;
+      }, 2000);
+      showToast(
         zh
-          ? "已複製 Prompt，請貼到任一瀏覽器 LLM（ChatGPT、Claude、Gemini…），再將回答貼回下方解析。"
+          ? "已複製整理 Prompt，貼到任一 LLM 後再將回答貼回下方"
           : "Prompt copied. Paste it into any LLM, then paste the reply below to parse.",
       );
-    } catch {
-      setError(zh ? "無法存取剪貼簿，請手動選取文字複製" : "Clipboard unavailable; select and copy manually.");
+    } else {
+      const msg = zh ? "無法存取剪貼簿，請手動選取文字複製" : "Clipboard unavailable; select and copy manually.";
+      setError(msg);
+      showToast(msg, "error");
     }
   };
 
@@ -671,8 +700,8 @@ export function AiNoteComposerPanel({
                   onClick={() => void handleCopyPrompt()}
                   className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-zinc-200/90 bg-white hover:border-zinc-300 hover:bg-zinc-50 text-zinc-900 text-xs font-medium cursor-pointer shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all"
                 >
-                  <ClipboardCopy size={13} />
-                  <span>{zh ? "複製 Prompt" : "Copy Prompt"}</span>
+                  {copied ? <Check size={13} /> : <ClipboardCopy size={13} />}
+                  <span>{copied ? (zh ? "已複製" : "Copied") : zh ? "複製 Prompt" : "Copy Prompt"}</span>
                 </button>
               )}
 

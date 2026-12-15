@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MathText } from "./MathText";
 import { Check, ClipboardCopy, Loader2, Lock, Sparkles, Wand2 } from "lucide-react";
+import { useToast } from "../context/toastContext";
 import type { Note, QuizQuestion } from "../types";
 import { MENTORION_LANGUAGES, type MentorionLang } from "../i18n";
 import { readApiError, type ParseIssue } from "../utils/apiError";
+import { copyToClipboard } from "../utils/clipboard";
 import {
   getQuestionTypeLabel,
   parseDigitCount,
@@ -38,6 +40,7 @@ const QUICK_COUNTS = [3, 5, 10, 15, 20];
  */
 export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficulty, existingQuestionCount, onCreated }: AiQuestionPanelProps) {
   const zh = lang === "zh-Hant";
+  const { showToast } = useToast();
   const [types, setTypes] = useState<AiQuestionType[]>([defaultType]);
   const [countInput, setCountInput] = useState("3");
   const parsedPromptCount = parseDigitCount(countInput, 1, 100, 1);
@@ -49,11 +52,21 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
   const [avoidDuplicates, setAvoidDuplicates] = useState(true);
   const [busy, setBusy] = useState<"" | "api" | "prompt" | "parse" | "save">("");
   const [prompt, setPrompt] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
   const [reply, setReply] = useState("");
   const [preview, setPreview] = useState<QuizQuestion[] | null>(null);
   const [issues, setIssues] = useState<ParseIssue[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   const typeLabel = (id: string) => getQuestionTypeLabel(id, lang);
 
@@ -105,6 +118,11 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
 
   const buildPrompt = async () => {
     reset();
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
+    setCopied(false);
     setBusy("prompt");
     try {
       const { ok, data } = await post("/api/quiz/prompt", { ...request, prompt_language: promptLang });
@@ -120,11 +138,26 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
 
   const copyPrompt = async () => {
     if (!prompt) return;
-    try {
-      await navigator.clipboard.writeText(prompt);
-      setSuccess(zh ? "已複製，貼到任何 LLM（Gemini、ChatGPT、Claude…），再把回答貼到下面" : "Copied. Paste it into any LLM, then paste the reply below.");
-    } catch {
-      setError(zh ? "無法存取剪貼簿，請手動選取文字複製" : "Clipboard unavailable; select the text and copy manually.");
+    setError(null);
+    const ok = await copyToClipboard(prompt);
+    if (ok) {
+      setCopied(true);
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copiedTimerRef.current = null;
+      }, 2000);
+      showToast(
+        zh
+          ? "已複製出題 Prompt，貼到任何 LLM 後再將回答貼回下方"
+          : "Quiz prompt copied. Paste it into any LLM, then paste the reply below.",
+      );
+    } else {
+      const msg = zh ? "無法存取剪貼簿，請手動選取文字複製" : "Clipboard unavailable; select the text and copy manually.";
+      setError(msg);
+      showToast(msg, "error");
     }
   };
 
@@ -331,8 +364,8 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
                 onClick={() => void copyPrompt()}
                 className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200/90 bg-white hover:border-zinc-300 hover:bg-zinc-50 text-xs font-medium cursor-pointer shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
               >
-                <ClipboardCopy size={12} />
-                {zh ? "複製" : "Copy"}
+                {copied ? <Check size={12} /> : <ClipboardCopy size={12} />}
+                {copied ? (zh ? "已複製" : "Copied") : zh ? "複製" : "Copy"}
               </button>
             </div>
             <textarea

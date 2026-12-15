@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
 import { Check, Loader2, Lock, Sparkles, Wand2 } from "lucide-react";
+import { useToast } from "../context/toastContext";
 import type { MentorionLang } from "../i18n";
 import type { Note, QuizQuestion } from "../types";
 import { readApiError } from "../utils/apiError";
+import { copyToClipboard } from "../utils/clipboard";
 import { renderMentorionMarkdown } from "../utils/markdown";
 import { PromptPreviewBox } from "./PromptPreviewBox";
 
@@ -52,6 +54,7 @@ export function QuestionExplainDrawer({
   isCorrect,
 }: QuestionExplainDrawerProps) {
   const zh = lang === "zh-Hant";
+  const { showToast } = useToast();
   const [followup, setFollowup] = useState("");
   const [busy, setBusy] = useState<"" | "api" | "prompt">("");
   const [explanation, setExplanation] = useState<string | null>(null);
@@ -111,6 +114,26 @@ export function QuestionExplainDrawer({
     }
   };
 
+  const copyPromptText = async (text: string) => {
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopied(true);
+      showToast(
+        zh
+          ? "已複製解題 Prompt，可貼到任何 LLM"
+          : "Explanation prompt copied. Paste it into any LLM.",
+      );
+    } else {
+      setShowPrompt(true);
+      showToast(
+        zh
+          ? "無法存取剪貼簿，請從下方預覽手動複製"
+          : "Clipboard unavailable; copy manually from the preview below.",
+        "error",
+      );
+    }
+  };
+
   const buildAndCopyPrompt = async () => {
     setError(null);
     setCopied(false);
@@ -129,12 +152,7 @@ export function QuestionExplainDrawer({
       }
       const nextPrompt = String(data.prompt || "");
       setPrompt(nextPrompt);
-      try {
-        await navigator.clipboard.writeText(nextPrompt);
-        setCopied(true);
-      } catch {
-        setShowPrompt(true);
-      }
+      await copyPromptText(nextPrompt);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -247,7 +265,7 @@ export function QuestionExplainDrawer({
           prompt={prompt}
           copyLabel={zh ? "重新複製" : "Copy again"}
           onCopy={() => {
-            void navigator.clipboard.writeText(prompt).then(() => setCopied(true));
+            void copyPromptText(prompt);
           }}
         />
       )}

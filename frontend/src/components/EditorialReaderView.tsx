@@ -206,7 +206,6 @@ export function EditorialReaderView({
       if (seen.has(tk.note_id)) continue;
       seen.add(tk.note_id);
       deduped.push(tk);
-      if (deduped.length >= 6) break;
     }
     return deduped;
   }, [tasks, notes, todayStr]);
@@ -743,7 +742,7 @@ export function EditorialReaderView({
                 {lang === "zh-Hant" ? "目前沒有今日或逾期的待辦複習任務。" : "No due or overdue review tasks."}
               </p>
             ) : (
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
                 {priorityTasks.map((tk) => {
                   const isOverdue = tk.scheduled_date < todayStr;
                   const isCurrent = tk.note_id === activeNote.id;
@@ -814,7 +813,7 @@ export function EditorialReaderView({
                 {lang === "zh-Hant" ? "此筆記尚無排程或練習紀錄。" : "No tasks or practices yet."}
               </p>
             ) : (
-              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                 {activeNoteTasks.map((tk) => {
                   const typeLabel =
                     tk.type === "practice"

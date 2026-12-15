@@ -22,6 +22,58 @@ function formatWikiLink(rawInner: string): string {
   return `<span class="inline-block px-1.5 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-zinc-800 text-[0.9em] font-medium">${escapeHtml(cleaned)}</span>`;
 }
 
+function countPrecedingBackslashes(text: string, idx: number): number {
+  let count = 0;
+  for (let j = idx - 1; j >= 0 && text[j] === "\\"; j -= 1) {
+    count += 1;
+  }
+  return count;
+}
+
+function replaceInlineMath(text: string, onMath: (expr: string) => string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === "$" && countPrecedingBackslashes(text, i) % 2 === 0) {
+      const next = text[i + 1];
+      if (next === "$") {
+        out += "$$";
+        i += 1;
+        continue;
+      }
+      if (next === undefined || next === "\n" || next === " " || next === "\t") {
+        out += "$";
+        continue;
+      }
+
+      let matched = false;
+      for (let j = i + 1; j < text.length; j += 1) {
+        if (text[j] === "\n") {
+          break;
+        }
+        if (text[j] === "$" && countPrecedingBackslashes(text, j) % 2 === 0) {
+          if (text[j - 1] !== " " && text[j - 1] !== "\t") {
+            const expr = text.slice(i + 1, j).trim();
+            if (expr) {
+              out += onMath(expr);
+              i = j;
+              matched = true;
+            }
+          }
+          break;
+        }
+      }
+
+      if (!matched) {
+        out += "$";
+      }
+      continue;
+    }
+
+    out += text[i];
+  }
+  return out;
+}
+
 /** Inline Mentorion Markdown (KaTeX `$...$`, code, emphasis, links, wikilinks) for one line of text. */
 export function renderInlineMarkdown(text: string): string {
   const placeholders: string[] = [];
@@ -31,9 +83,8 @@ export function renderInlineMarkdown(text: string): string {
     return `@@PH_${idx}@@`;
   });
 
-  working = working.replace(/(?<!\\)\$([^\n$]+?)(?<!\\)\$/g, (full, expr: string) => {
-    if (!expr.trim()) return full;
-    const rendered = katex.renderToString(expr.trim(), {
+  working = replaceInlineMath(working, (expr) => {
+    const rendered = katex.renderToString(expr, {
       displayMode: false,
       throwOnError: false,
     });
@@ -52,18 +103,11 @@ export function renderInlineMarkdown(text: string): string {
     .replace(
       /\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,
       '<a href="$2" target="_blank" rel="noreferrer" class="underline text-zinc-900">$1</a>',
-    );
+    )
+    .replace(/\\\$/g, "$");
 
   html = html.replace(/@@PH_(\d+)@@/g, (_m, i) => placeholders[Number(i)] ?? "");
   return html;
-}
-
-function countPrecedingBackslashes(text: string, idx: number): number {
-  let count = 0;
-  for (let j = idx - 1; j >= 0 && text[j] === "\\"; j -= 1) {
-    count += 1;
-  }
-  return count;
 }
 
 function hasClosingInlineMathDollar(text: string, openIdx: number): boolean {

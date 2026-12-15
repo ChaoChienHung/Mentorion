@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   BookOpen,
@@ -14,12 +14,12 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "./context/AuthContext";
+import { useToast } from "./context/toastContext";
 import {
   DailyModeBanner,
   DailyModeSettingsModal,
   DailyModeSidebarCard,
 } from "./components/DailyModePanel";
-import { ToastBanner, type ToastMessage } from "./components/FeedbackOverlay";
 import { SettingsModal } from "./components/SettingsModal";
 import { MENTORION_COPY, type MentorionLang } from "./i18n";
 import type {
@@ -29,6 +29,7 @@ import type {
   StatsResponse,
   Task,
 } from "./types";
+import { copyToClipboard } from "./utils/clipboard";
 import { toLocalDateStr } from "./utils/date";
 import { resetWorkspaceScroll, WORKSPACE_SCROLL_CONTAINER_ID } from "./utils/scroll";
 
@@ -167,8 +168,7 @@ export default function App() {
   const [completingTask, setCompletingTask] = useState<Task | null>(null);
   const [completingRating, setCompletingRating] = useState<number>(5);
   const [anchorOption, setAnchorOption] = useState<"A" | "B">("B");
-  const [toast, setToast] = useState<ToastMessage | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
+  const { showToast } = useToast();
   const [selectedStatsGenres, setSelectedStatsGenres] = useState<string[]>([]);
   const [filteredStats, setFilteredStats] = useState<StatsResponse | null>(null);
   const [showGenreBreakdown, setShowGenreBreakdown] = useState(false);
@@ -176,25 +176,6 @@ export default function App() {
   // Pre-filled scheduling params passed into NewTaskView (e.g. from DailyModeBanner backlog chips)
   const [newTaskType, setNewTaskType] = useState<"new" | "practice">("new");
   const [newTaskFirstDate, setNewTaskFirstDate] = useState(toLocalDateStr());
-
-  const showToast = useCallback((text: string, tone: "default" | "error" = "default") => {
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    setToast({ id: Date.now(), text, tone });
-    toastTimerRef.current = window.setTimeout(() => {
-      setToast(null);
-      toastTimerRef.current = null;
-    }, 3600);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-      }
-    };
-  }, []);
 
   // Fetch study & schedule data
   const fetchData = useCallback(async () => {
@@ -903,7 +884,18 @@ export default function App() {
                     }}
                     onCopyQuizPrompt={(note) => {
                       const prompt = `請根據以下筆記內容，為我設計 3 題主動回憶測驗（包含 2 題簡答題與 1 題情境應用題），並在我作答後逐題給予回饋：\n\n# ${note.title}\n\n${note.content}`;
-                      void navigator.clipboard?.writeText(prompt);
+                      void copyToClipboard(prompt).then((ok) => {
+                        showToast(
+                          ok
+                            ? lang === "zh-Hant"
+                              ? "已複製測驗提示詞，可貼到任何 LLM"
+                              : "Quiz prompt copied. Paste it into any LLM."
+                            : lang === "zh-Hant"
+                              ? "無法存取剪貼簿，請手動複製"
+                              : "Clipboard unavailable; please copy manually.",
+                          ok ? "default" : "error",
+                        );
+                      });
                     }}
                   />
                 )}
@@ -1176,8 +1168,6 @@ export default function App() {
         onLlmStatusChanged={refreshLlmStatus}
         onClose={() => setSettingsOpen(false)}
       />
-
-      <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
     </div>
   );
 }

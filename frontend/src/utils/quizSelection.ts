@@ -4,14 +4,32 @@ export type QuizOrderMode = "shuffle" | "mastery";
 export type QuizDifficultySelectionMode = "mixed" | "per_star";
 export type StarBucketKey = 0 | 1 | 2 | 3 | 4 | 5;
 
+export const MAX_QUESTION_COOLDOWN_DAYS = 365;
+
 export const MASTERY_COOLDOWN_DAYS: Record<number, number> = {
   0: 0,
   1: 1,
-  2: 2,
-  3: 5,
-  4: 14,
-  5: 30,
+  2: 3,
+  3: 10,
+  4: 30,
+  5: 90,
 };
+
+/**
+ * Returns the cooldown interval (days) before a mastered question re-enters the default pool:
+ * `0 -> 1 -> 3 -> 10 -> 30 -> 90` days for scores `0..5`, then doubles per extra correct
+ * answer at score 5 up to `MAX_QUESTION_COOLDOWN_DAYS` (365). Any wrong answer demotes
+ * `mastery_score` back to 4 (30 days) or lower immediately.
+ */
+export function getQuestionCooldownDays(mastery?: QuestionMasteryItem): number {
+  if (!mastery || (mastery.mastery_score ?? 0) <= 0) return 0;
+  const score = Math.min(5, Math.max(0, Math.round(mastery.mastery_score)));
+  if (score < 5) {
+    return MASTERY_COOLDOWN_DAYS[score] ?? 0;
+  }
+  const extra = Math.max(0, (mastery.correct_count ?? 5) - 5);
+  return Math.min(MAX_QUESTION_COOLDOWN_DAYS, Math.round(MASTERY_COOLDOWN_DAYS[5] * Math.pow(2, extra)));
+}
 
 export function isQuestionEligibleToday(
   q: QuizQuestion,
@@ -20,8 +38,7 @@ export function isQuestionEligibleToday(
 ): boolean {
   const m = q.id ? masteryMap[q.id] : undefined;
   if (!m || !m.last_practiced_at || (m.mastery_score ?? 0) <= 0) return true;
-  const score = Math.min(5, Math.max(0, Math.round(m.mastery_score)));
-  const cooldown = MASTERY_COOLDOWN_DAYS[score] ?? 0;
+  const cooldown = getQuestionCooldownDays(m);
   if (cooldown <= 0) return true;
   const lastDateStr = m.last_practiced_at.slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(lastDateStr) || !/^\d{4}-\d{2}-\d{2}$/.test(todayStr)) {
