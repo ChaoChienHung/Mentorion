@@ -99,6 +99,55 @@ def _appended_question_rules(
     return intro + rest
 
 
+_FACT_CHECK_RULES_ZH = (
+    "## 事實查核與正確性（先查核、再整理）\n"
+    "- **先查核原始素材**：動筆前逐一檢查素材中的定義、公式、數值、年份、人名／論文出處、API 用法與因果推論是否正確；素材可能含筆誤、過時資訊或錯誤理解。\n"
+    "- **查核順序**：先依你既有且有把握的知識判斷；若不確定、涉及近期資訊（版本、發布、統計數據）或素材與你的認知衝突，且你具備網路搜尋／瀏覽能力，**請先上網查證**，優先採用官方文件、原始論文、教科書等權威來源。\n"
+    "- **筆記只寫正確版本**：內文直接寫修正後的正確內容，不保留錯誤敘述；生成的筆記（與題目）本身同樣必須正確，不可為了填補內容而捏造。\n"
+    "- **勘誤透明化**：若有修正，請在筆記本體最後新增 `## 查核與勘誤` 小節，逐條寫成 `原素材敘述 -> 修正後內容 -> 依據（來源 URL，或「模型既有知識」）`；若素材全部正確則省略此小節。\n"
+    "- **無法確認時誠實標註**：查證後仍無法確定的敘述，請保留並在句尾標註 `（待查證）`，不要猜測。\n"
+)
+
+_FACT_CHECK_RULES_EN = (
+    "## Fact-Checking & Accuracy (verify first, then synthesize)\n"
+    "- **Verify the source first**: Before writing, check every definition, formula, number, date, person/paper attribution, API usage, and causal claim in the material; it may contain typos, outdated information, or misconceptions.\n"
+    "- **Verification order**: Rely on knowledge you are confident about first. If you are unsure, the claim involves recent information (versions, releases, statistics), or the material conflicts with your understanding, and you have web search/browsing available, **search the web to verify**, preferring official docs, original papers, and textbooks.\n"
+    "- **Write only the correct version**: The note body states the corrected facts directly without keeping erroneous statements; the generated note (and questions) must themselves be accurate—never fabricate to fill gaps.\n"
+    "- **Transparent corrections**: If you corrected anything, append a final `## Fact-Check & Corrections` section listing each item as `original claim -> corrected content -> basis (source URL, or \"model prior knowledge\")`; omit the section when the material was fully correct.\n"
+    "- **Flag what cannot be verified**: Keep claims you still cannot confirm and mark them with `(unverified)` instead of guessing.\n"
+)
+
+_FACT_CHECK_NO_ISSUES = "NO_ISSUES"
+
+
+def _run_grounded_fact_check(
+    provider: BaseLLMProvider,
+    source_material: str,
+    model: Optional[str] = None,
+) -> tuple[str, List[Any]]:
+    """Stage 1 of the LLM API path: web-grounded fact-check of the raw material.
+
+    Gemini cannot combine Google Search grounding with forced function calling in one request,
+    so the grounded audit runs as a separate call and its report is fed into the structuring call.
+    Returns (report_text, sources); report is empty when no issues were found.
+    """
+    prompt = (
+        "You are a meticulous technical fact-checker. Audit the study material below for factual errors: "
+        "definitions, formulas, numbers, dates, attributions, API usage, and causal claims.\n"
+        "- Use your confident prior knowledge first; use Google Search whenever you are unsure, "
+        "the claim involves recent information, or it conflicts with your understanding.\n"
+        f"- If everything is correct, reply with exactly `{_FACT_CHECK_NO_ISSUES}`.\n"
+        "- Otherwise list each issue concisely as: `original claim -> corrected content -> basis`. "
+        "Mark claims you cannot verify as `(unverified)`. Do not rewrite the material.\n\n"
+        f"Material:\n{source_material.strip()[:24000]}"
+    )
+    grounded = provider.search_web_grounded(prompt=prompt, temperature=0.1, model=model)
+    text = (grounded.text or "").strip()
+    if not text or text.strip("`. \n").upper() == _FACT_CHECK_NO_ISSUES:
+        return "", list(grounded.sources)
+    return text, list(grounded.sources)
+
+
 def _normalize_existing_categories(
     categories: Optional[Sequence[str]],
     limit: int = 50,
@@ -135,6 +184,7 @@ def build_note_bridge_prompt(
     question_language: Optional[str] = None,
     rules_lang: Optional[str] = None,
     custom_instructions: Optional[str] = None,
+    fact_check: bool = True,
 ) -> str:
     """Build a copyable Prompt Bridge prompt for structuring raw material into a Mentorion Markdown note."""
     effective_rules_lang = rules_lang if rules_lang in ("zh-Hant", "en") else (
@@ -202,6 +252,8 @@ def build_note_bridge_prompt(
             "- **完整啟用 Mentorion Markdown**：可自由使用標題階層（`#`、`##`、`###`）、`**粗體**` 標示關鍵詞、巢狀清單、比較表格、原生 LaTeX（行內 `$...$`、獨立公式 `$$...$$`；表格內若需直槓符號如絕對值或條件機率，建議優先使用 `\\lvert...\\rvert`、`\\mid` 或 `\\Vert` 以利跨編輯器相容，雖然 Mentorion 亦可安全解析表格內的 `$|...|$` 與 `$\\|...\\|$`），以及標準三反引號程式碼區塊（`` ```python ``、`` ```cpp `` 等，不需改用 `\"\"\"`）。\n"
             + lang_rule
             + hints_block
+            + "\n"
+            + (_FACT_CHECK_RULES_ZH if fact_check else "")
             + "\n## 輸出格式規範（必須嚴格遵守，系統會自動解析）\n"
             "1. 請將**整份輸出**包在單一個**四反引號** ```` ````markdown ```` ... ```` ```` ```` 區塊中（這樣內部的程式碼區塊與 JSON 區塊才不會截斷外框，方便一鍵複製）。\n"
             "2. 區塊開頭必須是 YAML Frontmatter，接續 Markdown 筆記本體：\n"
@@ -236,6 +288,8 @@ def build_note_bridge_prompt(
             "- **Full Mentorion Markdown enabled**: Freely use Markdown headers (`#`, `##`, `###`), `**bold**` emphasis, nested lists, comparison tables, native LaTeX (`$...$` inline, `$$...$$` display; inside Markdown tables prefer `\\lvert...\\rvert`, `\\mid`, or `\\Vert` for vertical bars to maximize cross-editor portability, though Mentorion also safely parses `$|...|$` and `$\\|...\\|$` in tables), and standard triple-backtick fenced code blocks (`` ```python ``, `` ```cpp ``, etc.—do not replace them with `\"\"\"`).\n"
             + lang_rule
             + hints_block
+            + "\n"
+            + (_FACT_CHECK_RULES_EN if fact_check else "")
             + "\n## Output Format (strictly follow so Mentorion can parse your reply)\n"
             "1. Wrap your **entire** reply in ONE **four-backtick** ```` ````markdown ```` ... ```` ```` ```` block (so inner triple-backtick code/JSON blocks stay safely nested and copyable in one click).\n"
             "2. Start inside that block with YAML frontmatter followed by the Markdown body:\n"
@@ -452,6 +506,7 @@ def generate_structured_note_via_llm(
     language: Optional[str] = "zh-Hant",
     question_language: Optional[str] = None,
     custom_instructions: Optional[str] = None,
+    fact_check: bool = True,
     provider: Optional[BaseLLMProvider] = None,
     model: Optional[str] = None,
 ) -> NoteAiStructuredResult:
@@ -537,6 +592,54 @@ def generate_structured_note_via_llm(
         lang_instruction,
         ("\n".join(hint_lines) + "\n") if hint_lines else "",
     ]
+
+    warnings: List[str] = []
+    zh_out = out_lang == "zh-Hant"
+    if fact_check:
+        prompt_parts.append("\n" + _FACT_CHECK_RULES_EN)
+        if zh_out:
+            prompt_parts.append(
+                "- Write the corrections section heading as `## 查核與勘誤` and its items in Traditional Chinese.\n"
+            )
+        if active_provider.capabilities.web_search:
+            try:
+                report, sources = _run_grounded_fact_check(active_provider, source_material, model=model)
+            except Exception:  # noqa: BLE001 - fact-check is best-effort; never block note generation
+                report, sources = "", []
+                warnings.append(
+                    "網路查核失敗，本次僅依模型內建知識校對"
+                    if zh_out
+                    else "Web fact-check failed; verified with model prior knowledge only"
+                )
+            else:
+                if report:
+                    source_lines = "\n".join(
+                        f"- {s.title}: {s.url}" for s in sources[:10] if getattr(s, "url", "")
+                    )
+                    prompt_parts.append(
+                        "\nIndependent web-grounded fact-check report on the source material "
+                        "(apply these corrections in the note and list them in the corrections section, citing the URLs):\n"
+                        f"{report}\n"
+                        + (f"Sources:\n{source_lines}\n" if source_lines else "")
+                    )
+                    warnings.append(
+                        f"網路查核發現原始素材需修正之處，已套用（{len(sources)} 個來源），請檢查「查核與勘誤」小節"
+                        if zh_out
+                        else f"Web fact-check found issues in the source and applied corrections ({len(sources)} sources); review the corrections section"
+                    )
+                else:
+                    prompt_parts.append(
+                        "\nAn independent web-grounded fact-check found no factual issues in the source material.\n"
+                    )
+        else:
+            prompt_parts.append(
+                "\nNote: web search is unavailable in this call; rely on confident prior knowledge and mark uncertain claims as unverified.\n"
+            )
+            warnings.append(
+                "目前 LLM 供應商不支援網路查核，僅依模型內建知識校對，建議人工複核關鍵事實"
+                if zh_out
+                else "Active provider has no web search; verified with model prior knowledge only—double-check key facts"
+            )
     if include_questions:
         selected_types = list(question_types) or ["mcq", "short_answer"]
         prompt_parts.append("\nAlso generate active-recall questions following these exact rules:\n")
@@ -578,5 +681,5 @@ def generate_structured_note_via_llm(
         category=category,
         content=content,
         questions=questions,
-        warnings=[],
+        warnings=warnings,
     )

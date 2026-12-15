@@ -636,3 +636,67 @@ def test_existing_categories_injected_into_prompt_and_llm_api(tmp_path, monkeypa
         assert "`General`" not in endpoint_provider.calls[0]["prompt"]
     finally:
         app.dependency_overrides.clear()
+
+
+class _GroundedMockProvider(_MockProvider):
+    capabilities = ProviderCapabilities(function_calling=True, web_search=True)
+
+    def __init__(self, args_to_return, grounded_text="", raise_on_search=False):
+        super().__init__(args_to_return)
+        self.grounded_text = grounded_text
+        self.raise_on_search = raise_on_search
+        self.search_prompts = []
+
+    def search_web_grounded(self, prompt, temperature=0.3, model=None):
+        from backend.app.core.llm.base import GroundedSearchResult, WebSource
+
+        self.search_prompts.append(prompt)
+        if self.raise_on_search:
+            raise RuntimeError("search quota exceeded")
+        return GroundedSearchResult(
+            text=self.grounded_text,
+            sources=[WebSource(title="Paper", url="https://example.org/paper")],
+        )
+
+
+_NOTE_ARGS = {"title": "Adam", "category": "AI / Optimization", "content": "# Adam\n\nbody"}
+
+
+def test_bridge_prompt_fact_check_rules_toggle():
+    zh = build_note_bridge_prompt(source_material="Adam 由 Hinton 於 2014 提出", language="zh-Hant")
+    assert "事實查核" in zh and "上網查證" in zh and "## 查核與勘誤" in zh and "（待查證）" in zh
+    en = build_note_bridge_prompt(source_material="x", language="en")
+    assert "Fact-Checking" in en and "search the web to verify" in en
+    off = build_note_bridge_prompt(source_material="x", language="en", fact_check=False)
+    assert "Fact-Checking" not in off
+
+
+def test_llm_api_fact_check_grounded_two_stage_and_fallbacks():
+    # Grounded provider finds issues -> report + sources injected into structuring prompt.
+    prov = _GroundedMockProvider(_NOTE_ARGS, grounded_text="Hinton -> Kingma & Ba -> arXiv 1412.6980")
+    res = generate_structured_note_via_llm(source_material="Adam by Hinton", language="zh-Hant", provider=prov)
+    assert len(prov.search_prompts) == 1 and "Adam by Hinton" in prov.search_prompts[0]
+    prompt = prov.calls[0]["prompt"]
+    assert "Kingma & Ba" in prompt and "https://example.org/paper" in prompt and "## 查核與勘誤" in prompt
+    assert any("網路查核" in w for w in res.warnings)
+
+    # NO_ISSUES -> no warning, prompt states no issues.
+    prov_ok = _GroundedMockProvider(_NOTE_ARGS, grounded_text="NO_ISSUES")
+    res_ok = generate_structured_note_via_llm(source_material="ok", language="en", provider=prov_ok)
+    assert res_ok.warnings == [] and "found no factual issues" in prov_ok.calls[0]["prompt"]
+
+    # Search failure is non-fatal.
+    prov_err = _GroundedMockProvider(_NOTE_ARGS, raise_on_search=True)
+    res_err = generate_structured_note_via_llm(source_material="ok", language="zh-Hant", provider=prov_err)
+    assert res_err.title == "Adam" and any("失敗" in w for w in res_err.warnings)
+
+    # Provider without web search -> prior-knowledge only warning; fact_check=False -> nothing.
+    prov_plain = _MockProvider(_NOTE_ARGS)
+    res_plain = generate_structured_note_via_llm(source_material="ok", language="en", provider=prov_plain)
+    assert any("no web search" in w for w in res_plain.warnings)
+    prov_off = _GroundedMockProvider(_NOTE_ARGS, grounded_text="issue")
+    res_off = generate_structured_note_via_llm(
+        source_material="ok", language="en", provider=prov_off, fact_check=False
+    )
+    assert prov_off.search_prompts == [] and res_off.warnings == []
+    assert "Fact-Checking" not in prov_off.calls[0]["prompt"]

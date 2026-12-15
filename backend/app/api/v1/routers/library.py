@@ -410,6 +410,7 @@ def build_library_note_ai_prompt(
             question_language=payload.question_language,
             rules_lang=payload.prompt_language,
             custom_instructions=payload.custom_instructions,
+            fact_check=payload.fact_check,
         )
     )
 
@@ -454,6 +455,7 @@ def generate_library_note_ai(
             language=payload.language,
             question_language=payload.question_language,
             custom_instructions=payload.custom_instructions,
+            fact_check=payload.fact_check,
         )
     except (LLMNotConfiguredError, RuntimeError) as exc:
         raise HTTPException(status_code=503, detail=str(exc))

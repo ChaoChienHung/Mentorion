@@ -4,6 +4,7 @@
 
 | 日期 | 工作流／改動 | 發生過的問題或漂移 | 解法／確立的護欄 |
 | --- | --- | --- | --- |
+| 2026-12-15 | AI 筆記整理事實查核（`note_synthesizer.py`） | 「零遺漏、不逐字照抄」的 Prompt 會忠實保留素材中的錯誤；Gemini 的 Google Search grounding 無法與強制 function calling 同請求併用。 | Prompt 加入「先查核、再整理」規則與 `## 查核與勘誤` 透明區塊；LLM API 改為 grounded 查核 -> 結構化兩階段，查核失敗 best-effort 不阻擋並寫入 `warnings`。 |
 | 2026-12-15 | 筆記庫新增／切換視圖捲動位置（`EditorialReaderView` + `App.tsx`） | 儲存長篇 AI 筆記後，因為未 `await` `onNoteCreated()` 先閃回索引頁，加上僅靠瀏覽器高度縮減會觸發 `overflow-anchor` 與 `html { scroll-behavior: smooth }` 對桌機 `#app-workspace-scroll`／手機 `window` 的捲動卡頓。 | 寫入／編輯／刪除一律先 `await onNoteCreated()` 再切換視圖狀態，搭配 `useLayoutEffect` 呼叫 `resetWorkspaceScroll()`（桌機歸零容器 `scrollTop`、手機 `behavior: "instant"`）及 `[overflow-anchor:none]`。 |
 | 2026-12-15 | 前端 ESLint 範圍與死碼累積 | 舊 `eslint.config.js` 僅檢查 `.js/.jsx`，導致 `App.tsx` 累積 22+ 未使用符號與 hook 依賴漏寫卻無警示。 | 導入 `typescript-eslint` 涵蓋 `**/*.{ts,tsx}` 並強制 `@typescript-eslint/no-unused-vars` 為 error。 |
 | 2026-12-15 | Prompt Bridge Markdown 巢狀圍欄衝突 | 三反引號包裹整理結果時，筆記內含程式碼區塊會提前閉合外框，迫使舊版 Prompt 禁用標題、粗體與標準程式碼區塊。 | 統一改用四反引號（````` ````markdown `````）外框，並在 `note_synthesizer.py` 支援四／三反引號與 `<!-- mentorion-questions -->` 解析。 |

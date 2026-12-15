@@ -30,6 +30,7 @@ class NoteAiPromptRequest(BaseModel):
     question_language: Optional[str] = None
     prompt_language: Optional[Literal["en", "zh-Hant"]] = None
     custom_instructions: Optional[str] = None
+    fact_check: bool = True  # Instruct the external LLM to verify the source (web search when unsure) before synthesizing.
 
 
 class NoteAiPromptResponse(BaseModel):
@@ -52,6 +53,7 @@ class NoteAiGenerateRequest(BaseModel):
     language: Optional[str] = "zh-Hant"
     question_language: Optional[str] = None
     custom_instructions: Optional[str] = None
+    fact_check: bool = True  # Two-stage: grounded web fact-check (if provider supports it) -> structuring call.
 
 
 class NoteAiParseRequest(BaseModel):
