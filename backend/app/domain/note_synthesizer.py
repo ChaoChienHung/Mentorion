@@ -110,6 +110,7 @@ def build_note_bridge_prompt(
     language: Optional[str] = "zh-Hant",
     question_language: Optional[str] = None,
     rules_lang: Optional[str] = None,
+    custom_instructions: Optional[str] = None,
 ) -> str:
     """Build a copyable Prompt Bridge prompt for structuring raw material into a Mentorion Markdown note."""
     effective_rules_lang = rules_lang if rules_lang in ("zh-Hant", "en") else (
@@ -131,6 +132,12 @@ def build_note_bridge_prompt(
             f"- 建議分類路徑：{category_hint.strip()}"
             if zh_rules
             else f"- Suggested category path: {category_hint.strip()}"
+        )
+    if custom_instructions and custom_instructions.strip():
+        hints_lines.append(
+            f"- 額外整理要求：{custom_instructions.strip()}"
+            if zh_rules
+            else f"- Additional user instructions: {custom_instructions.strip()}"
         )
     hints_block = ("\n".join(hints_lines) + "\n") if hints_lines else ""
 
@@ -406,6 +413,7 @@ def generate_structured_note_via_llm(
     difficulty: Optional[QuestionDifficulty] = None,
     language: Optional[str] = "zh-Hant",
     question_language: Optional[str] = None,
+    custom_instructions: Optional[str] = None,
     provider: Optional[BaseLLMProvider] = None,
     model: Optional[str] = None,
 ) -> NoteAiStructuredResult:
@@ -461,6 +469,8 @@ def generate_structured_note_via_llm(
         hint_lines.append(f"- Suggested title direction: {title_hint.strip()}")
     if category_hint and category_hint.strip():
         hint_lines.append(f"- Suggested category path: {category_hint.strip()}")
+    if custom_instructions and custom_instructions.strip():
+        hint_lines.append(f"- Additional user instructions: {custom_instructions.strip()}")
 
     lang_instruction = (
         "- Write the note title, category label (keep standard slash-separated path), and content in Traditional Chinese (繁體中文).\n"

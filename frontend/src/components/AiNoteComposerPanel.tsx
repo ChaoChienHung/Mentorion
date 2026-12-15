@@ -1,5 +1,16 @@
 import { useMemo, useState } from "react";
-import { Check, ClipboardCopy, Eye, FileCode2, Loader2, Lock, Sparkles, Wand2 } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ClipboardCopy,
+  Eye,
+  FileCode2,
+  Loader2,
+  Lock,
+  Sparkles,
+  Wand2,
+} from "lucide-react";
 import type { QuizQuestion } from "../types";
 import { MENTORION_LANGUAGES, type MentorionLang } from "../i18n";
 import { renderMentorionMarkdown } from "../utils/markdown";
@@ -51,13 +62,19 @@ export function AiNoteComposerPanel({
   onCancel,
 }: AiNoteComposerPanelProps) {
   const zh = lang === "zh-Hant";
+  const [workflowMode, setWorkflowMode] = useState<"prompt" | "api">(
+    llmAvailable ? "api" : "prompt",
+  );
+  const [attachSourceInPrompt, setAttachSourceInPrompt] = useState(false);
+
   const [titleHint, setTitleHint] = useState(initialTitleHint);
   const [categoryHint, setCategoryHint] = useState(initialCategoryHint);
+  const [customInstructions, setCustomInstructions] = useState("");
   const [sourceMaterial, setSourceMaterial] = useState("");
   const [noteLang, setNoteLang] = useState<MentorionLang>(lang);
   const [promptLang, setPromptLang] = useState<MentorionLang>(lang);
 
-  const [includeQuestions, setIncludeQuestions] = useState(false);
+  const [includeQuestions, setIncludeQuestions] = useState(true);
   const [questionLang, setQuestionLang] = useState<MentorionLang>(lang);
   const [questionTypes, setQuestionTypes] = useState<AiQuestionType[]>(["mcq", "short_answer"]);
   const [questionCount, setQuestionCount] = useState(5);
@@ -65,6 +82,7 @@ export function AiNoteComposerPanel({
 
   const [busy, setBusy] = useState<"" | "api" | "prompt" | "parse">("");
   const [prompt, setPrompt] = useState<string | null>(null);
+  const [generatedFingerprint, setGeneratedFingerprint] = useState<string | null>(null);
   const [reply, setReply] = useState("");
   const [preview, setPreview] = useState<StructuredNoteDraft | null>(null);
   const [previewTab, setPreviewTab] = useState<"rendered" | "raw">("rendered");
@@ -72,12 +90,59 @@ export function AiNoteComposerPanel({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
+  const maxQuestionCount = workflowMode === "prompt" ? 20 : 10;
+  const quickCounts = workflowMode === "prompt" ? [3, 5, 10, 15] : [3, 5, 10];
+
+  const promptFingerprint = useMemo(
+    () =>
+      JSON.stringify([
+        workflowMode,
+        titleHint.trim(),
+        categoryHint.trim(),
+        customInstructions.trim(),
+        noteLang,
+        promptLang,
+        includeQuestions,
+        questionTypes,
+        questionCount,
+        questionLang,
+        difficulty,
+        attachSourceInPrompt,
+        attachSourceInPrompt ? sourceMaterial.trim() : "",
+      ]),
+    [
+      workflowMode,
+      titleHint,
+      categoryHint,
+      customInstructions,
+      noteLang,
+      promptLang,
+      includeQuestions,
+      questionTypes,
+      questionCount,
+      questionLang,
+      difficulty,
+      attachSourceInPrompt,
+      sourceMaterial,
+    ],
+  );
+  const isPromptStale =
+    prompt !== null && generatedFingerprint !== null && generatedFingerprint !== promptFingerprint;
+
   const typeLabel = (id: string) => getQuestionTypeLabel(id, lang);
 
   const resetFeedback = () => {
     setError(null);
     setSuccess(null);
     setIssues([]);
+  };
+
+  const switchWorkflowMode = (nextMode: "prompt" | "api") => {
+    setWorkflowMode(nextMode);
+    if (nextMode === "api") {
+      setQuestionCount((c) => Math.min(10, Math.max(1, c)));
+    }
+    resetFeedback();
   };
 
   const post = async (url: string, body: unknown) => {
@@ -95,12 +160,14 @@ export function AiNoteComposerPanel({
     resetFeedback();
     setBusy("api");
     try {
+      const clampedCount = Math.min(10, Math.max(1, questionCount));
       const { ok, data } = await post("/api/library/notes/ai-generate", {
         source_material: sourceMaterial,
         title_hint: titleHint.trim() || undefined,
         category_hint: categoryHint.trim() || undefined,
+        custom_instructions: customInstructions.trim() || undefined,
         include_questions: includeQuestions,
-        question_count: questionCount,
+        question_count: clampedCount,
         question_types: questionTypes,
         difficulty: difficulty || undefined,
         language: noteLang,
@@ -131,9 +198,10 @@ export function AiNoteComposerPanel({
     setBusy("prompt");
     try {
       const { ok, data } = await post("/api/library/notes/ai-prompt", {
-        source_material: sourceMaterial,
+        source_material: attachSourceInPrompt ? sourceMaterial : "",
         title_hint: titleHint.trim() || undefined,
         category_hint: categoryHint.trim() || undefined,
+        custom_instructions: customInstructions.trim() || undefined,
         include_questions: includeQuestions,
         question_count: questionCount,
         question_types: questionTypes,
@@ -146,6 +214,7 @@ export function AiNoteComposerPanel({
         throw new Error(readApiError(data, zh ? "產生 Prompt 失敗" : "Failed to build prompt").message);
       }
       setPrompt((data as { prompt: string }).prompt);
+      setGeneratedFingerprint(promptFingerprint);
       setPreview(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -206,57 +275,143 @@ export function AiNoteComposerPanel({
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div>
-          <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
-            {zh ? "標題提示（選填）" : "Title Hint (Optional)"}
-          </label>
-          <input
-            type="text"
-            value={titleHint}
-            onChange={(e) => setTitleHint(e.target.value)}
-            placeholder={zh ? "例如：Transformer Attention 機制" : "e.g. Transformer Attention"}
-            className={inputClass}
-          />
+      {/* Workflow Mode Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label={zh ? "整理方式" : "Structuring mode"}
+          className="inline-flex flex-wrap items-center p-1 rounded-xl bg-zinc-100/90 border border-zinc-200/70 gap-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workflowMode === "prompt"}
+            onClick={() => switchWorkflowMode("prompt")}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium cursor-pointer transition-all ${
+              workflowMode === "prompt"
+                ? "bg-white text-zinc-950 shadow-[0_1px_3px_rgba(15,23,42,0.08)]"
+                : "text-zinc-500 hover:text-zinc-900"
+            }`}
+          >
+            <Wand2 size={13} />
+            <span>{zh ? "外部 LLM（Prompt 橋接）" : "External LLM (Prompt Bridge)"}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workflowMode === "api"}
+            onClick={() => switchWorkflowMode("api")}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium cursor-pointer transition-all ${
+              workflowMode === "api"
+                ? "bg-white text-zinc-950 shadow-[0_1px_3px_rgba(15,23,42,0.08)]"
+                : "text-zinc-500 hover:text-zinc-900"
+            }`}
+          >
+            {llmAvailable ? <Sparkles size={13} /> : <Lock size={12} />}
+            <span>{zh ? "LLM API 直接整理" : "Direct LLM API"}</span>
+          </button>
         </div>
+
+        <span className="text-[11px] text-zinc-400">
+          {workflowMode === "prompt"
+            ? zh
+              ? "自訂整理格式與題目選項 → 產生 Prompt → 只需貼回 LLM 回答一次"
+              : "Configure format & quiz options → generate prompt → paste LLM reply once"
+            : zh
+              ? "只需貼上原始素材一次，由後端 LLM API 直接產生筆記"
+              : "Paste source material once → backend LLM API structures it"}
+        </span>
+      </div>
+
+      {/* Shared Hints: Title & Category + Optional Extra Instructions */}
+      <div className="space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
+              {zh ? "標題提示（選填）" : "Title Hint (Optional)"}
+            </label>
+            <input
+              type="text"
+              value={titleHint}
+              onChange={(e) => setTitleHint(e.target.value)}
+              placeholder={zh ? "例如：Transformer Attention 機制" : "e.g. Transformer Attention"}
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
+              {zh ? "分類路徑提示（選填）" : "Category Path Hint (Optional)"}
+            </label>
+            <input
+              type="text"
+              value={categoryHint}
+              onChange={(e) => setCategoryHint(e.target.value)}
+              placeholder="AI / Deep Learning"
+              className={inputClass}
+            />
+          </div>
+        </div>
+
         <div>
           <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
-            {zh ? "分類路徑提示（選填）" : "Category Path Hint (Optional)"}
+            {zh ? "額外整理要求（選填）" : "Additional Instructions (Optional)"}
           </label>
           <input
             type="text"
-            value={categoryHint}
-            onChange={(e) => setCategoryHint(e.target.value)}
-            placeholder="AI / Deep Learning"
+            value={customInstructions}
+            onChange={(e) => setCustomInstructions(e.target.value)}
+            placeholder={
+              zh
+                ? "例如：重點補充優缺點比較表、多舉一個實際工程反例、保留所有數學證明步驟"
+                : "e.g. Add a comparison table, include a concrete engineering counterexample, keep full derivations"
+            }
             className={inputClass}
           />
         </div>
       </div>
 
-      <div>
-        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-1.5">
-          <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider">
-            {zh ? "原始素材 / 筆記草稿 / 主題說明" : "Source Material / Rough Notes / Topic"}
-          </label>
-          <span className="text-[11px] text-zinc-400">
-            {zh
-              ? "留空可直接貼到現有 LLM 對話尾端，整理整個對話或附件內容；使用 LLM API 則必填。"
-              : "Leave blank to paste into an ongoing LLM chat; required for LLM API."}
-          </span>
-        </div>
-        <textarea
-          rows={6}
-          value={sourceMaterial}
-          onChange={(e) => setSourceMaterial(e.target.value)}
-          placeholder={
-            zh
-              ? "貼上課堂筆記、文章段落、討論紀錄或條列大綱；若想在 ChatGPT / Gemini / Claude 對話尾端整理該對話或附件，此欄可留空直接產生 Prompt。"
-              : "Paste lecture notes, article excerpts, or rough bullet points — or leave empty to generate a prompt for an ongoing LLM chat."
-          }
-          className={`${inputClass} font-mono text-[13px]`}
-        />
-      </div>
+      {/* API Mode Single Paste Box: Source Material */}
+      {workflowMode === "api" && (
+        <div className="space-y-3">
+          {!llmAvailable && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50 px-4 py-2.5 text-xs text-zinc-600">
+              <span className="inline-flex items-center gap-1.5">
+                <Lock size={12} className="shrink-0 text-zinc-500" />
+                {zh
+                  ? "未偵測到任何 LLM API Key；可在右上角設定加入 Key，或改用「外部 LLM（Prompt 橋接）」。"
+                  : "No LLM API key detected. Add one in Settings or switch to External LLM (Prompt Bridge)."}
+              </span>
+              <button
+                type="button"
+                onClick={() => switchWorkflowMode("prompt")}
+                className="text-xs font-semibold text-zinc-950 underline underline-offset-4 cursor-pointer shrink-0"
+              >
+                {zh ? "切換到 Prompt 橋接 →" : "Switch to Prompt Bridge →"}
+              </button>
+            </div>
+          )}
 
+          <div>
+            <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
+              {zh ? "原始素材 / 筆記草稿 / 主題說明" : "Source Material / Rough Notes / Topic"}
+            </label>
+            <textarea
+              rows={7}
+              value={sourceMaterial}
+              onChange={(e) => setSourceMaterial(e.target.value)}
+              placeholder={
+                zh
+                  ? "貼上課堂筆記、文章段落、討論紀錄或條列大綱，由 LLM API 直接整理為結構化筆記。"
+                  : "Paste lecture notes, article excerpts, or rough bullet points to structure directly via LLM API."
+              }
+              className={`${inputClass} font-mono text-[13px]`}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Language Row (Prompt instruction language only shown in Prompt Bridge mode) */}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <div className="flex items-center gap-2.5 text-xs font-semibold tracking-wide text-zinc-500">
           <span>{zh ? "筆記語言" : "Note language"}</span>
@@ -270,52 +425,85 @@ export function AiNoteComposerPanel({
           />
         </div>
 
-        <div
-          className="flex items-center gap-2.5 text-xs font-semibold tracking-wide text-zinc-500"
-          title={
-            zh
-              ? "只影響 Prompt 裡寫給 LLM 的說明文字，解析格式不變"
-              : "Only affects prompt instruction text; output schema stays the same"
-          }
-        >
-          <span>{zh ? "Prompt 說明語言" : "Prompt language"}</span>
-          <CustomSelect
-            size="sm"
-            className="min-w-[128px]"
-            ariaLabel={zh ? "Prompt 說明語言" : "Prompt language"}
-            value={promptLang}
-            onChange={(val) => setPromptLang(val as MentorionLang)}
-            options={MENTORION_LANGUAGES}
-          />
-        </div>
+        {workflowMode === "prompt" && (
+          <div
+            className="flex items-center gap-2.5 text-xs font-semibold tracking-wide text-zinc-500"
+            title={
+              zh
+                ? "只影響 Prompt 裡寫給 LLM 的說明文字，解析格式不變"
+                : "Only affects prompt instruction text; output schema stays the same"
+            }
+          >
+            <span>{zh ? "Prompt 說明語言" : "Prompt language"}</span>
+            <CustomSelect
+              size="sm"
+              className="min-w-[128px]"
+              ariaLabel={zh ? "Prompt 說明語言" : "Prompt language"}
+              value={promptLang}
+              onChange={(val) => setPromptLang(val as MentorionLang)}
+              options={MENTORION_LANGUAGES}
+            />
+          </div>
+        )}
       </div>
 
-      {/* Optional Questions Card */}
+      {/* Explicit Output Content & Quiz Options Card */}
       <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50/70 shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-4 space-y-4">
-        <label className="flex items-start justify-between gap-4 cursor-pointer">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-sm font-semibold text-zinc-950">
-              {zh ? "同時生成主動回想題目" : "Include active-recall questions"}
+              {zh ? "輸出內容與題目設定" : "Output & Quiz Configuration"}
             </div>
             <div className="text-xs text-zinc-500 mt-0.5">
-              {zh
-                ? "勾選後會一併產生可解析入題庫的測驗題；未勾選則僅生成純筆記。"
-                : "Generate structured quiz questions alongside the note, or leave off for a note-only output."}
+              {includeQuestions
+                ? zh
+                  ? "產生結構化筆記，並依下方選項一併生成可匯入題庫的主動回想題目。"
+                  : "Generate a structured note together with customized active-recall questions."
+                : zh
+                  ? "目前僅整理純筆記；切回「筆記 ＋ 題目」即可自訂題型與題數。"
+                  : "Note-only output; switch to Note + Questions anytime to customize quiz settings."}
             </div>
           </div>
-          <input
-            type="checkbox"
-            checked={includeQuestions}
-            onChange={(e) => setIncludeQuestions(e.target.checked)}
-            className="mt-1 w-4 h-4 accent-zinc-900 rounded cursor-pointer shrink-0"
-          />
-        </label>
+
+          <div
+            role="radiogroup"
+            aria-label={zh ? "是否包含題目" : "Include questions"}
+            className="inline-flex items-center p-1 rounded-xl bg-zinc-200/60 border border-zinc-200/80 gap-1 shrink-0"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={includeQuestions}
+              onClick={() => setIncludeQuestions(true)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-all ${
+                includeQuestions
+                  ? "bg-zinc-950 text-white shadow-xs"
+                  : "text-zinc-600 hover:text-zinc-950"
+              }`}
+            >
+              {zh ? "筆記 ＋ 題目" : "Note + Questions"}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!includeQuestions}
+              onClick={() => setIncludeQuestions(false)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-all ${
+                !includeQuestions
+                  ? "bg-zinc-950 text-white shadow-xs"
+                  : "text-zinc-600 hover:text-zinc-950"
+              }`}
+            >
+              {zh ? "僅整理筆記" : "Note Only"}
+            </button>
+          </div>
+        </div>
 
         {includeQuestions && (
           <div className="pt-3 border-t border-zinc-200/70 space-y-4">
             <div className="space-y-2">
               <span className="text-xs font-semibold tracking-wide text-zinc-500 block">
-                {zh ? "題型（可多選）" : "Question types (multi-select)"}
+                {zh ? "題目類型（可多選）" : "Question types (multi-select)"}
               </span>
               <div className="flex flex-wrap gap-2">
                 {QUESTION_TYPE_META.map((t) => {
@@ -343,20 +531,40 @@ export function AiNoteComposerPanel({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-              <label className="flex items-center gap-3 text-xs font-semibold tracking-wide text-zinc-500">
-                {zh ? "題數" : "Count"}
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold tracking-wide text-zinc-500">
+                <span>{zh ? "題數" : "Count"}</span>
+                <div className="inline-flex items-center gap-1">
+                  {quickCounts.map((c) => {
+                    const active = questionCount === c;
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setQuestionCount(c)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-mono border transition-all cursor-pointer ${
+                          active
+                            ? "bg-zinc-900 text-white border-zinc-900 shadow-xs"
+                            : "bg-white text-zinc-600 border-zinc-200/80 hover:border-zinc-300 hover:bg-zinc-50"
+                        }`}
+                      >
+                        {c}
+                      </button>
+                    );
+                  })}
+                </div>
                 <input
                   type="number"
                   min={1}
-                  max={10}
+                  max={maxQuestionCount}
+                  aria-label={zh ? "自訂題數" : "Custom question count"}
                   value={questionCount}
                   onChange={(e) =>
-                    setQuestionCount(Math.max(1, Math.min(10, Number(e.target.value) || 1)))
+                    setQuestionCount(Math.max(1, Math.min(maxQuestionCount, Number(e.target.value) || 1)))
                   }
-                  className="w-20 px-3 py-1.5 rounded-xl border border-zinc-200/90 bg-white text-sm font-mono text-zinc-900 focus:border-zinc-400 focus:outline-none shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+                  className="w-16 px-2.5 py-1 rounded-lg border border-zinc-200/90 bg-white text-xs font-mono text-zinc-900 focus:border-zinc-400 focus:outline-none shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
                 />
-              </label>
+              </div>
 
               <div className="flex items-center gap-2.5 text-xs font-semibold tracking-wide text-zinc-500">
                 <span>{zh ? "題目語言" : "Question language"}</span>
@@ -397,87 +605,108 @@ export function AiNoteComposerPanel({
         )}
       </div>
 
-      {/* Action Buttons */}
-      <div className="flex flex-wrap items-center gap-2.5">
-        <button
-          type="button"
-          disabled={!llmAvailable || !sourceMaterial.trim() || busy !== ""}
-          onClick={() => void handleGenerateWithApi()}
-          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer shadow-xs transition-all"
-        >
-          {busy === "api" ? (
-            <Loader2 size={13} className="animate-spin" />
-          ) : llmAvailable ? (
-            <Sparkles size={13} />
-          ) : (
-            <Lock size={12} />
-          )}
-          <span>{zh ? "用 LLM API 直接整理" : "Structure with LLM API"}</span>
-        </button>
-
-        <button
-          type="button"
-          disabled={busy !== ""}
-          onClick={() => void handleBuildPrompt()}
-          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-zinc-200/90 bg-white hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 text-zinc-900 text-xs font-medium cursor-pointer shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all"
-        >
-          {busy === "prompt" ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}
-          <span>{zh ? "產生 Prompt（貼到任何 LLM）" : "Build prompt for any LLM"}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onCancel}
-          className="ml-auto px-4 py-2.5 rounded-xl border border-zinc-200/90 bg-white hover:bg-zinc-50 text-zinc-600 text-xs font-medium cursor-pointer"
-        >
-          {zh ? "取消" : "Cancel"}
-        </button>
-      </div>
-
-      {!llmAvailable && (
-        <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
-          <Lock size={11} className="shrink-0" />
-          {zh
-            ? "未偵測到任何 LLM API Key，「用 LLM API 直接整理」已鎖住；可在設定加入 Key，或改用「產生 Prompt」貼到任意瀏覽器 LLM。"
-            : "No LLM API key detected, so direct LLM API structuring is locked. Add a key in Settings or use Build Prompt with any external LLM."}
-        </p>
-      )}
-
-      {/* Prompt Bridge Step 1 & Step 2 */}
-      {prompt !== null && (
-        <div className="space-y-4 rounded-2xl border border-zinc-200/80 bg-zinc-50/70 p-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold tracking-wide text-zinc-600">
-                {zh ? "1. 複製 Prompt，貼到任何 LLM" : "1. Copy the prompt into any LLM"}
-              </span>
+      {/* Prompt Mode Flow: Step 1 (Optional Bundle + Build Prompt) & Step 2 (Single Paste Reply Box) */}
+      {workflowMode === "prompt" ? (
+        <div className="space-y-4">
+          <div className="space-y-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/70 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold tracking-wide text-zinc-700">
+                  {zh ? "步驟 1 · 產生並複製整理 Prompt" : "Step 1 · Generate & Copy Prompt"}
+                </span>
+                {isPromptStale && (
+                  <span className="px-2 py-0.5 rounded-md bg-amber-100 border border-amber-200 text-[11px] font-medium text-amber-800">
+                    {zh ? "設定已變更，請重新產生 Prompt" : "Options changed — regenerate prompt"}
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
-                onClick={() => void handleCopyPrompt()}
-                className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200/90 bg-white hover:border-zinc-300 hover:bg-zinc-50 text-xs font-medium cursor-pointer shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+                onClick={() => setAttachSourceInPrompt((v) => !v)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500 hover:text-zinc-900 cursor-pointer"
               >
-                <ClipboardCopy size={12} />
-                {zh ? "複製" : "Copy"}
+                {attachSourceInPrompt ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                <span>
+                  {zh
+                    ? "選填：一併夾帶原始素材進 Prompt"
+                    : "Optional: bundle source text inside prompt"}
+                </span>
               </button>
             </div>
-            <textarea
-              readOnly
-              rows={6}
-              value={prompt}
-              aria-label={zh ? "結構化筆記 Prompt" : "Note structuring prompt"}
-              onFocus={(e) => e.currentTarget.select()}
-              className={`${inputClass} bg-white font-mono text-xs`}
-            />
+
+            {attachSourceInPrompt && (
+              <textarea
+                rows={4}
+                value={sourceMaterial}
+                onChange={(e) => setSourceMaterial(e.target.value)}
+                placeholder={
+                  zh
+                    ? "若要在全新的 LLM 對話裡使用，可在此附上參考素材；若直接貼到現有對話尾端則可省略。"
+                    : "Optional text to append to the prompt for a fresh LLM chat."
+                }
+                className={`${inputClass} bg-white font-mono text-xs`}
+              />
+            )}
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={busy !== ""}
+                onClick={() => void handleBuildPrompt()}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer shadow-xs transition-all"
+              >
+                {busy === "prompt" ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}
+                <span>
+                  {isPromptStale
+                    ? zh
+                      ? "重新產生 Prompt"
+                      : "Regenerate Prompt"
+                    : zh
+                      ? "產生 Prompt"
+                      : "Generate Prompt"}
+                </span>
+              </button>
+
+              {prompt !== null && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPrompt()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-zinc-200/90 bg-white hover:border-zinc-300 hover:bg-zinc-50 text-zinc-900 text-xs font-medium cursor-pointer shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all"
+                >
+                  <ClipboardCopy size={13} />
+                  <span>{zh ? "複製 Prompt" : "Copy Prompt"}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onCancel}
+                className="ml-auto px-4 py-2.5 rounded-xl border border-zinc-200/90 bg-white hover:bg-zinc-50 text-zinc-600 text-xs font-medium cursor-pointer"
+              >
+                {zh ? "取消" : "Cancel"}
+              </button>
+            </div>
+
+            {prompt !== null && (
+              <textarea
+                readOnly
+                rows={6}
+                value={prompt}
+                aria-label={zh ? "結構化筆記 Prompt" : "Note structuring prompt"}
+                onFocus={(e) => e.currentTarget.select()}
+                className={`${inputClass} bg-white font-mono text-xs`}
+              />
+            )}
           </div>
 
-          <div className="space-y-1.5">
-            <span className="text-xs font-semibold tracking-wide text-zinc-600 block">
+          <div className="space-y-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/70 p-4">
+            <span className="text-xs font-semibold tracking-wide text-zinc-700 block">
               {zh
-                ? "2. 把 LLM 的完整回答貼回來（含 Frontmatter、Markdown 與可選題目區塊）"
-                : "2. Paste the LLM reply back (YAML frontmatter, Markdown, and optional questions block)"}
+                ? "步驟 2 · 把外部 LLM 的完整回答貼在這裡（只需貼這一次）"
+                : "Step 2 · Paste the external LLM reply below (only paste box needed)"}
             </span>
             <textarea
-              rows={7}
+              rows={8}
               value={reply}
               aria-label={zh ? "LLM 整理結果" : "LLM reply"}
               onChange={(e) => {
@@ -487,16 +716,42 @@ export function AiNoteComposerPanel({
               placeholder={'````markdown\n---\ntitle: "..."\ncategory: "..."\n---\n\n# ...\n````'}
               className={`${inputClass} bg-white font-mono text-xs`}
             />
+            <button
+              type="button"
+              disabled={!reply.trim() || busy !== ""}
+              onClick={() => void handleParseReply()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer shadow-xs"
+            >
+              {busy === "parse" && <Loader2 size={13} className="animate-spin" />}
+              <span>{zh ? "解析並預覽" : "Parse & Preview"}</span>
+            </button>
           </div>
+        </div>
+      ) : (
+        /* API Mode Action Bar */
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={!llmAvailable || !sourceMaterial.trim() || busy !== ""}
+            onClick={() => void handleGenerateWithApi()}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer shadow-xs transition-all"
+          >
+            {busy === "api" ? (
+              <Loader2 size={13} className="animate-spin" />
+            ) : llmAvailable ? (
+              <Sparkles size={13} />
+            ) : (
+              <Lock size={12} />
+            )}
+            <span>{zh ? "用 LLM API 直接整理" : "Structure with LLM API"}</span>
+          </button>
 
           <button
             type="button"
-            disabled={!reply.trim() || busy !== ""}
-            onClick={() => void handleParseReply()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer shadow-xs"
+            onClick={onCancel}
+            className="ml-auto px-4 py-2.5 rounded-xl border border-zinc-200/90 bg-white hover:bg-zinc-50 text-zinc-600 text-xs font-medium cursor-pointer"
           >
-            {busy === "parse" && <Loader2 size={13} className="animate-spin" />}
-            <span>{zh ? "解析並預覽" : "Parse & Preview"}</span>
+            {zh ? "取消" : "Cancel"}
           </button>
         </div>
       )}

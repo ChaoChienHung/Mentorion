@@ -29,6 +29,7 @@ class NoteAiPromptRequest(BaseModel):
     language: Optional[str] = "zh-Hant"
     question_language: Optional[str] = None
     prompt_language: Optional[Literal["en", "zh-Hant"]] = None
+    custom_instructions: Optional[str] = None
 
 
 class NoteAiPromptResponse(BaseModel):
@@ -50,6 +51,7 @@ class NoteAiGenerateRequest(BaseModel):
     difficulty: Optional[QuestionDifficulty] = None
     language: Optional[str] = "zh-Hant"
     question_language: Optional[str] = None
+    custom_instructions: Optional[str] = None
 
 
 class NoteAiParseRequest(BaseModel):

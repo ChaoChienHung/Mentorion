@@ -496,3 +496,47 @@ def test_library_note_ai_endpoints_and_save_with_questions(tmp_path, monkeypatch
             db.close()
     finally:
         app.dependency_overrides.clear()
+
+
+def test_note_ai_prompt_includes_custom_instructions_and_question_options(tmp_path, monkeypatch):
+    client, _Session, _lib_dir = _client_with_isolated_storage(tmp_path, monkeypatch)
+    try:
+        prompt_text = note_synthesizer.build_note_bridge_prompt(
+            source_material="",
+            title_hint="Memory Hierarchy",
+            category_hint="Systems / Architecture",
+            include_questions=True,
+            question_count=12,
+            question_types=("mcq", "fill_in_blank", "short_answer"),
+            difficulty=4,
+            language="zh-Hant",
+            question_language="en",
+            rules_lang="zh-Hant",
+            custom_instructions="重點補充 L1/L2 cache coherence 比較表格",
+        )
+        assert "額外整理要求：重點補充 L1/L2 cache coherence 比較表格" in prompt_text
+        assert "12 題" in prompt_text
+        assert "difficulty" in prompt_text
+
+        res = client.post(
+            "/api/library/notes/ai-prompt",
+            json={
+                "source_material": "",
+                "title_hint": "Memory Hierarchy",
+                "category_hint": "Systems / Architecture",
+                "include_questions": True,
+                "question_count": 12,
+                "question_types": ["mcq", "fill_in_blank", "short_answer"],
+                "difficulty": 4,
+                "language": "zh-Hant",
+                "question_language": "en",
+                "prompt_language": "zh-Hant",
+                "custom_instructions": "重點補充 L1/L2 cache coherence 比較表格",
+            },
+        )
+        assert res.status_code == 200
+        api_prompt = res.json()["prompt"]
+        assert "額外整理要求：重點補充 L1/L2 cache coherence 比較表格" in api_prompt
+        assert "12 題" in api_prompt
+    finally:
+        app.dependency_overrides.clear()
