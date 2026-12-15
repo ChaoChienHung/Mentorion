@@ -179,6 +179,7 @@ _RULES_TEXT: Dict[str, Dict[str, str]] = {
         "levels": "- Assign each question an integer difficulty from 1 to 5 (1=basic recall, 2=elementary, 3=application, 4=analysis, 5=hard synthesis).\n",
         "target": "Target difficulty: {difficulty} star(s) out of 5. Design every question for this level; label its actual 1-5 integer difficulty.\n",
         "explain": "- Always include a clear, concise `explanation`.\n",
+        "math": "- Write every formula, variable with a subscript or superscript, or math symbol as inline LaTeX in `$...$` (e.g. `$C_1 = U_1 \\times I_1$`) in prompts, options, answers, and explanations; never bare `C_1` or `x^2`. Escape backslashes for JSON (`\\\\times`).\n",
         "lang:zh-Hant": "- Output ALL prompts, options, blanks, answers, rubrics, reference_points, and explanations strictly in Traditional Chinese (繁體中文).\n",
         "lang:en": "- Output ALL prompts, options, blanks, answers, rubrics, reference_points, and explanations strictly in English.\n",
         "json": "- Reply with ONE JSON object only (a ```json code block is fine), no other text, in exactly this shape (replace every \"...\" with real content; keep all field names and type values exactly as shown):\n\n",
@@ -196,6 +197,7 @@ _RULES_TEXT: Dict[str, Dict[str, str]] = {
         "levels": "- 每題標上 1–5 的整數難度（1=基本記憶、2=基礎、3=應用、4=分析、5=高難度綜合）。\n",
         "target": "目標難度：5 顆星中的 {difficulty} 顆。每題都依此難度設計，並標上實際的 1–5 整數難度。\n",
         "explain": "- 每題都要附上清楚、精簡的 `explanation`（解析）。\n",
+        "math": "- 題目、選項、答案與解析裡的公式、帶上下標的變數與數學符號，一律寫成行內 LaTeX `$...$`（例如 `$C_1 = U_1 \\times I_1$`），不要寫成裸的 `C_1` 或 `x^2`；JSON 裡的反斜線要跳脫（`\\\\times`）。\n",
         "lang:zh-Hant": "- 所有題目、選項、空格答案、答案、評分標準、參考要點與解析，一律使用繁體中文。\n",
         "lang:en": "- 所有題目、選項、空格答案、答案、評分標準、參考要點與解析，一律使用英文（English）。\n",
         "json": "- 只回覆一個 JSON 物件（可以包在 ```json 程式碼區塊裡），不要有其他文字，格式完全照下面（把每個 \"...\" 換成實際內容；欄位名稱與 type 的值保持英文原樣，不要翻譯）：\n\n",
@@ -233,6 +235,7 @@ def _question_rules(
         + t["levels"]
         + (t["target"].format(difficulty=difficulty) if difficulty else "")
         + t["explain"]
+        + t["math"]
         + t.get(f"lang:{language}", "")
     )
 

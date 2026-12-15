@@ -93,3 +93,5 @@
 - **既有分類智慧推薦（`CategoryCombobox`）與 Prompt Bridge 預設收合素材欄**：
   - **取捨**：手寫分類或 AI 生成筆記若缺乏既有分類上下文，容易出現同義或大小寫差異造成統計分散；但若改用封閉式 `<select>` 又會失去新增子分類的彈性。因此打造 Portal `CategoryCombobox`：聚焦即列出依筆數排序的既有分類供一鍵沿用，輸入時同時比對完整路徑與 `getCategorySuffix` 葉節點並顯示「使用新分類」列，並保持自由輸入。另一方面，外部 LLM（Prompt Bridge）維持預設收合原始素材欄以保留「單一貼上框」簡潔流程，僅於需要開啟全新外部對話整理草稿時才點擊展開共用同一份 `sourceMaterial`。
 
+- **測驗文字共用 `MathText` 行內 KaTeX 與作答回饋綠紅語意色**：
+  - **取捨**：題目、選項、解析原本以純文字輸出，題庫中的 `C_1 = U_1 × I_1` 等公式無法排版。改由 `frontend/src/components/MathText.tsx` 共用 `utils/markdown.ts` 的 `renderInlineMarkdown`（行內 `$...$` → KaTeX），不另起渲染管線；出題規則（`quiz_engine._question_rules` 的 `math`）同步要求 LLM 以 `$...$` 撰寫公式。作答回饋是 Studio Minimal 黑白灰色系的刻意例外：只有「答對＝emerald、答錯＝rose」兩種語意色（`QuizPanel` 的 `RESULT_CORRECT`／`RESULT_WRONG`，與熟練度圓點一致），並附 ✓／✗ 圖示，不靠顏色單獨傳達；題庫中是非題正解顯示為在地化的「正確／錯誤」。`QuestionBankManagerModal` 改以 Portal 掛到 `<body>`，避免從 `RevisionCardModal` 開啟時被外層容器裁切。

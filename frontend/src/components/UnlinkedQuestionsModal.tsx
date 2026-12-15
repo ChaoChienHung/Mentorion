@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { MathText } from "./MathText";
 import { ArrowRightLeft, CheckSquare, Loader2, Search, Square, Trash2, Unlink, X } from "lucide-react";
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
@@ -408,7 +409,7 @@ export function UnlinkedQuestionsModal({
                     )}
                   </div>
 
-                  <p className="text-sm font-medium text-zinc-950 leading-relaxed">{q.prompt}</p>
+                  <p className="text-sm font-medium text-zinc-950 leading-relaxed"><MathText text={q.prompt} /></p>
                 </button>
               );
             })

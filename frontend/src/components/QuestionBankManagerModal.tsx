@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { MathText } from "./MathText";
 import { ArrowLeft, Check, Download, Loader2, Pencil, Plus, Search, Sparkles, Trash2, Unlink, X } from "lucide-react";
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
@@ -168,7 +170,9 @@ export function QuestionBankManagerModal({
     return zh ? meta.zh : meta.en;
   };
 
-  return (
+  // Portal to <body>: callers such as RevisionCardModal sit inside transformed / backdrop-filtered
+  // containers, which would otherwise clip this `fixed` overlay to their own box.
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -434,7 +438,7 @@ export function QuestionBankManagerModal({
                         </div>
 
                         <p className="text-sm font-medium text-zinc-950 leading-relaxed">
-                          {q.prompt}
+                          <MathText text={q.prompt} />
                         </p>
 
                         {(q.type === "mcq" || q.type === "multi_select") && q.options && (
@@ -455,19 +459,19 @@ export function QuestionBankManagerModal({
                                   key={`${letter}-${opt}`}
                                   className={`w-full flex items-start justify-between gap-2 px-3 py-2 rounded-lg border text-xs leading-relaxed ${
                                     isCorrect
-                                      ? "bg-zinc-950 border-zinc-950 text-white font-medium"
+                                      ? "bg-emerald-50 border-emerald-500 text-emerald-900 font-medium"
                                       : "bg-white border-zinc-200 text-zinc-700"
                                   }`}
                                 >
                                   <div className="flex items-start gap-2 min-w-0">
                                     <span
                                       className={`font-mono text-[11px] shrink-0 mt-0.5 ${
-                                        isCorrect ? "text-zinc-300" : "text-zinc-400"
+                                        isCorrect ? "text-emerald-600" : "text-zinc-400"
                                       }`}
                                     >
                                       {letter}.
                                     </span>
-                                    <span className="break-words">{opt}</span>
+                                    <MathText text={opt} className="break-words" />
                                   </div>
                                   {isCorrect && <Check size={13} className="shrink-0 mt-0.5" />}
                                 </div>
@@ -481,7 +485,7 @@ export function QuestionBankManagerModal({
                             {q.blanks.map((b, bIdx) => (
                               <span
                                 key={`${b}-${bIdx}`}
-                                className="px-2 py-0.5 rounded bg-white border border-zinc-300 text-zinc-900"
+                                className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-500 text-emerald-900"
                               >
                                 #{bIdx + 1} {b}
                               </span>
@@ -492,8 +496,8 @@ export function QuestionBankManagerModal({
                         {q.type === "true_false" && q.answer !== undefined && (
                           <div className="text-xs font-mono text-zinc-700">
                             {zh ? "正解：" : "Answer: "}
-                            <span className="px-2 py-0.5 rounded bg-zinc-950 text-white">
-                              {String(q.answer)}
+                            <span className="px-2 py-0.5 rounded border border-emerald-500 bg-emerald-50 text-emerald-900 font-sans font-medium">
+                              {String(q.answer) === "true" ? (zh ? "正確" : "True") : zh ? "錯誤" : "False"}
                             </span>
                           </div>
                         )}
@@ -517,7 +521,7 @@ export function QuestionBankManagerModal({
 
                         {q.explanation && (
                           <p className="text-xs text-zinc-500 border-t border-zinc-200/80 pt-2">
-                            {q.explanation}
+                            <MathText text={q.explanation} />
                           </p>
                         )}
                       </div>
@@ -582,6 +586,7 @@ export function QuestionBankManagerModal({
           if (!deleteBusy) setDeletingQuestion(null);
         }}
       />
-    </div>
+    </div>,
+    document.body,
   );
 }

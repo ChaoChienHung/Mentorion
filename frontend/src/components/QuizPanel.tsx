@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { MathText } from "./MathText";
 import { Check, CheckCircle2, Loader2, Lock, Send, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import type { Note, QuestionMasteryItem, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
@@ -6,6 +7,11 @@ import { toLocalDateStr } from "../utils/date";
 import { isMultiSelectCorrect } from "../utils/quizSelection";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { QuizSetupPanel } from "./QuizSetupPanel";
+
+// Answer feedback is the one place Studio Minimal uses color: green for the correct
+// option, red for a wrong pick (same emerald/rose as the mastery dots), each with an icon.
+const RESULT_CORRECT = "bg-emerald-50 border-emerald-500 text-emerald-900 font-medium";
+const RESULT_WRONG = "bg-rose-50 border-rose-400 text-rose-800";
 
 export type { QuizQuestion } from "../types";
 
@@ -726,7 +732,7 @@ export function QuizPanel({
                 </div>
 
                 <p className="text-[15.5px] font-medium text-zinc-950 leading-relaxed">
-                  {q.prompt}
+                  <MathText text={q.prompt} />
                 </p>
 
                 {q.type === "mcq" && q.options && (
@@ -749,16 +755,17 @@ export function QuizPanel({
                             isRevealed ? "cursor-default" : "cursor-pointer"
                           } ${
                             isRevealed && isCorrect
-                              ? "bg-zinc-950 border-zinc-950 text-white font-medium"
+                              ? RESULT_CORRECT
                               : isPicked && isRevealed && !isCorrect
-                                ? "bg-zinc-200 border-zinc-400 text-zinc-700 line-through"
+                                ? RESULT_WRONG
                                 : isRevealed
                                   ? "bg-white border-zinc-200 text-zinc-500"
                                   : "bg-white border-zinc-200 hover:border-zinc-400 text-zinc-800"
                           }`}
                         >
-                          <span>{opt}</span>
-                          {isRevealed && isCorrect && <Check size={15} />}
+                          <MathText text={opt} />
+                          {isRevealed && isCorrect && <Check size={15} className="shrink-0" />}
+                          {isRevealed && isPicked && !isCorrect && <X size={15} className="shrink-0" />}
                         </button>
                       );
                     })}
@@ -794,9 +801,9 @@ export function QuizPanel({
                             isRevealed ? "cursor-default" : "cursor-pointer"
                           } ${
                             isRevealed && isCorrect
-                              ? "bg-zinc-950 border-zinc-950 text-white font-medium"
+                              ? RESULT_CORRECT
                               : isRevealed && picked && !isCorrect
-                                ? "bg-zinc-200 border-zinc-400 text-zinc-700 line-through"
+                                ? RESULT_WRONG
                                 : isRevealed
                                   ? "bg-white border-zinc-200 text-zinc-500"
                                   : picked
@@ -812,7 +819,7 @@ export function QuizPanel({
                             >
                               {picked && <Check size={12} />}
                             </span>
-                            {opt}
+                            <MathText text={opt} />
                           </span>
                           {isRevealed && isCorrect && !picked && (
                             <span className="text-[11px] font-mono">{zh ? "漏選" : "missed"}</span>
@@ -864,14 +871,14 @@ export function QuizPanel({
                               className={`w-full px-3.5 py-2 rounded-xl border text-sm focus:outline-none ${
                                 isRevealed
                                   ? isCorrect
-                                    ? "bg-zinc-950 text-white border-zinc-950"
-                                    : "bg-zinc-100 text-zinc-700 border-zinc-400"
+                                    ? RESULT_CORRECT
+                                    : RESULT_WRONG
                                   : "bg-white border-zinc-200 focus:border-zinc-900 text-zinc-900"
                               }`}
                             />
                             {isRevealed && !isCorrect && (
                               <div className="text-xs font-mono text-zinc-600">
-                                → <strong className="text-zinc-950">{expected}</strong>
+                                → <strong className="text-emerald-800"><MathText text={expected} /></strong>
                               </div>
                             )}
                           </div>
@@ -918,9 +925,9 @@ export function QuizPanel({
                             isRevealed ? "cursor-default" : "cursor-pointer"
                           } ${
                             isRevealed && isCorrect
-                              ? "bg-zinc-950 border-zinc-950 text-white"
+                              ? RESULT_CORRECT
                               : isPicked && isRevealed && !isCorrect
-                                ? "bg-zinc-200 border-zinc-400 text-zinc-600 line-through"
+                                ? RESULT_WRONG
                                 : isRevealed
                                   ? "bg-white border-zinc-200 text-zinc-500"
                                   : "bg-white border-zinc-200 hover:border-zinc-400 text-zinc-800"
@@ -1106,7 +1113,7 @@ export function QuizPanel({
                       </ul>
                     )}
                     {q.explanation && (
-                      <p className="text-zinc-500 leading-relaxed">{q.explanation}</p>
+                      <p className="text-zinc-500 leading-relaxed"><MathText text={q.explanation} /></p>
                     )}
 
                     {/* Binary Self-Check for all Free-Text types when not AI-graded */}
@@ -1129,7 +1136,7 @@ export function QuizPanel({
                                 selfCheckLocked ? "cursor-default" : "cursor-pointer"
                               } ${
                                 pendingOutcomes[idx]?.is_correct === true
-                                  ? "bg-zinc-950 text-white border-zinc-950"
+                                  ? RESULT_CORRECT
                                   : selfCheckLocked
                                     ? "bg-zinc-50 text-zinc-400 border-zinc-200"
                                     : "bg-white text-zinc-700 border-zinc-200 hover:border-zinc-500"
@@ -1148,7 +1155,7 @@ export function QuizPanel({
                                 selfCheckLocked ? "cursor-default" : "cursor-pointer"
                               } ${
                                 pendingOutcomes[idx]?.is_correct === false
-                                  ? "bg-zinc-950 text-white border-zinc-950"
+                                  ? RESULT_WRONG
                                   : selfCheckLocked
                                     ? "bg-zinc-50 text-zinc-400 border-zinc-200"
                                     : "bg-white text-zinc-700 border-zinc-200 hover:border-zinc-500"

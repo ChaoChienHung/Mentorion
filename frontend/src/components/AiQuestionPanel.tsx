@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { MathText } from "./MathText";
 import { Check, ClipboardCopy, Loader2, Lock, Sparkles, Wand2 } from "lucide-react";
 import type { Note, QuizQuestion } from "../types";
 import { MENTORION_LANGUAGES, type MentorionLang } from "../i18n";
@@ -328,13 +329,13 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
                   <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-medium text-zinc-700">{typeLabel(q.type)}</span>
                   {q.difficulty ? <span className="font-mono">{q.difficulty}★</span> : null}
                 </div>
-                <p className="text-zinc-900">{q.prompt}</p>
+                <p className="text-zinc-900"><MathText text={q.prompt} /></p>
                 {q.options && (
                   <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-600">
                     {q.options.map((o) => (
                       <li key={o} className={String(q.answer) === o ? "font-semibold text-emerald-700" : ""}>
                         {String(q.answer) === o && <Check size={11} className="inline mr-0.5" />}
-                        {o}
+                        <MathText text={o} />
                       </li>
                     ))}
                   </ul>
@@ -343,7 +344,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
                 {!q.options && !q.blanks && q.answer !== undefined && q.answer !== null && (
                   <p className="text-xs text-emerald-700">{zh ? "答案：" : "Answer: "}{String(q.answer)}</p>
                 )}
-                {q.explanation && <p className="text-xs text-zinc-500">{q.explanation}</p>}
+                {q.explanation && <p className="text-xs text-zinc-500"><MathText text={q.explanation} /></p>}
               </li>
             ))}
           </ol>

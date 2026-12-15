@@ -22,7 +22,8 @@ function formatWikiLink(rawInner: string): string {
   return `<span class="inline-block px-1.5 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-zinc-800 text-[0.9em] font-medium">${escapeHtml(cleaned)}</span>`;
 }
 
-function renderInline(text: string): string {
+/** Inline Mentorion Markdown (KaTeX `$...$`, code, emphasis, links, wikilinks) for one line of text. */
+export function renderInlineMarkdown(text: string): string {
   const placeholders: string[] = [];
 
   let working = text.replace(/`([^`]+)`/g, (_m, code: string) => {
@@ -267,7 +268,7 @@ export function renderMentorionMarkdown(md: string): string {
         headers
           .map(
             (h, idx) =>
-              `<th style="text-align:${aligns[idx] || "left"}">${renderInline(h)}</th>`,
+              `<th style="text-align:${aligns[idx] || "left"}">${renderInlineMarkdown(h)}</th>`,
           )
           .join("") +
         "</tr></thead>";
@@ -280,7 +281,7 @@ export function renderMentorionMarkdown(md: string): string {
               headers
                 .map(
                   (_h, idx) =>
-                    `<td style="text-align:${aligns[idx] || "left"}">${renderInline(row[idx] ?? "")}</td>`,
+                    `<td style="text-align:${aligns[idx] || "left"}">${renderInlineMarkdown(row[idx] ?? "")}</td>`,
                 )
                 .join("") +
               "</tr>",
@@ -295,7 +296,7 @@ export function renderMentorionMarkdown(md: string): string {
     if (hMatch) {
       closeList();
       const level = hMatch[1].length;
-      out.push(`<h${level}>${renderInline(hMatch[2])}</h${level}>`);
+      out.push(`<h${level}>${renderInlineMarkdown(hMatch[2])}</h${level}>`);
       continue;
     }
 
@@ -307,7 +308,7 @@ export function renderMentorionMarkdown(md: string): string {
 
     if (trimmed.startsWith("> ")) {
       closeList();
-      out.push(`<blockquote>${renderInline(trimmed.slice(2))}</blockquote>`);
+      out.push(`<blockquote>${renderInlineMarkdown(trimmed.slice(2))}</blockquote>`);
       continue;
     }
 
@@ -320,7 +321,7 @@ export function renderMentorionMarkdown(md: string): string {
       }
       const indentLevel = Math.min(3, Math.floor(ulMatch[1].length / 2));
       const styleAttr = indentLevel > 0 ? ` style="margin-left:${indentLevel * 20}px;list-style-type:circle"` : "";
-      out.push(`<li${styleAttr}>${renderInline(ulMatch[2])}</li>`);
+      out.push(`<li${styleAttr}>${renderInlineMarkdown(ulMatch[2])}</li>`);
       continue;
     }
 
@@ -334,19 +335,19 @@ export function renderMentorionMarkdown(md: string): string {
       }
       const indentLevel = Math.min(3, Math.floor(olMatch[1].length / 2));
       const styleAttr = indentLevel > 0 ? ` style="margin-left:${indentLevel * 20}px"` : "";
-      out.push(`<li${styleAttr}>${renderInline(olMatch[3])}</li>`);
+      out.push(`<li${styleAttr}>${renderInlineMarkdown(olMatch[3])}</li>`);
       continue;
     }
 
     // Indented continuation line inside an active list item (e.g., FAQ answer line under "1. Question")
     if (listType && /^\s{2,}/.test(line) && out.length > 0 && out[out.length - 1].endsWith("</li>")) {
       const prev = out.pop()!;
-      out.push(prev.slice(0, -5) + `<div class="mt-1.5 font-normal text-zinc-600">${renderInline(trimmed)}</div></li>`);
+      out.push(prev.slice(0, -5) + `<div class="mt-1.5 font-normal text-zinc-600">${renderInlineMarkdown(trimmed)}</div></li>`);
       continue;
     }
 
     closeList();
-    out.push(`<p>${renderInline(trimmed)}</p>`);
+    out.push(`<p>${renderInlineMarkdown(trimmed)}</p>`);
   }
 
   closeList();

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { MathText } from "./MathText";
 import {
   Check,
   ChevronDown,
@@ -885,7 +886,7 @@ export function AiNoteComposerPanel({
                         </span>
                         {q.difficulty ? <span className="font-mono">{q.difficulty}★</span> : null}
                       </div>
-                      <p className="text-zinc-900">{q.prompt}</p>
+                      <p className="text-zinc-900"><MathText text={q.prompt} /></p>
                       {q.options && (
                         <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-600">
                           {q.options.map((opt) => {
@@ -899,7 +900,7 @@ export function AiNoteComposerPanel({
                                 className={isCorrect ? "font-semibold text-emerald-700" : ""}
                               >
                                 {isCorrect && <Check size={11} className="inline mr-0.5" />}
-                                {opt}
+                                <MathText text={opt} />
                               </li>
                             );
                           })}
@@ -923,7 +924,7 @@ export function AiNoteComposerPanel({
                           {q.reference_points.join(" · ")}
                         </p>
                       )}
-                      {q.explanation && <p className="text-xs text-zinc-500">{q.explanation}</p>}
+                      {q.explanation && <p className="text-xs text-zinc-500"><MathText text={q.explanation} /></p>}
                     </li>
                   );
                 })}
