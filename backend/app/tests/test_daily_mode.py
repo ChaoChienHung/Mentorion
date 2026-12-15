@@ -380,3 +380,116 @@ def test_uncomplete_revision_after_clear_completed_still_rolls_back_sm2(api):
         assert note.last_reviewed_at is not None
     finally:
         db.close()
+
+
+def test_stats_today_study_load_weights_and_actual_completion_date(api):
+    """Study Load sums New (+2), Revision (+1), Practice (+1) by actual completion date."""
+    client, SessionLocal = api
+    db = SessionLocal()
+    try:
+        note = DBNote(
+            user_id=1,
+            title="Study Load Seed",
+            content="Body",
+            category="CS",
+            type="new",
+            pattern="C",
+            created_at="2026-12-10T00:00:00",
+            first_date="2026-12-10",
+            ease_factor=2.5,
+            interval_days=1,
+            repetitions=1,
+        )
+        db.add(note)
+        db.commit()
+        db.refresh(note)
+
+        # Past-scheduled (overdue) tasks completed on TODAY (2026-12-13) count toward today's load;
+        # completions recorded yesterday (2026-12-12) must NOT be included in todayStudyLoad.
+        db.add_all([
+            DBStudyCompletion(
+                user_id=1,
+                note_id=note.id,
+                task_type="new",
+                scheduled_date="2026-12-10",
+                completed_at="2026-12-13T09:00:00",
+                category="CS",
+                duration_minutes=45,
+            ),
+            DBStudyCompletion(
+                user_id=1,
+                note_id=note.id,
+                task_type="revision",
+                scheduled_date="2026-12-11",
+                completed_at="2026-12-13T10:00:00",
+                category="CS",
+                duration_minutes=20,
+            ),
+            DBStudyCompletion(
+                user_id=1,
+                note_id=note.id,
+                task_type="practice",
+                scheduled_date="2026-12-13",
+                completed_at="2026-12-13T11:00:00",
+                category="CS",
+                duration_minutes=30,
+            ),
+            DBStudyCompletion(
+                user_id=1,
+                note_id=note.id,
+                task_type="new",
+                scheduled_date="2026-12-12",
+                completed_at="2026-12-12T18:00:00",
+                category="CS",
+                duration_minutes=45,
+            ),
+        ])
+        db.commit()
+    finally:
+        db.close()
+
+    stats = client.get("/api/stats").json()
+    assert stats["todayStudyLoad"] == {
+        "points": 4,  # 1*2 + 1*1 + 1*1
+        "newCount": 1,
+        "revisionCount": 1,
+        "practiceCount": 1,
+    }
+    assert stats["activityHeatmap"]["2026-12-13"]["points"] == 4
+    assert stats["activityHeatmap"]["2026-12-12"]["points"] == 2
+
+
+def test_stats_today_study_load_survives_clear_completed_and_reverts_on_uncomplete(api, monkeypatch):
+    client, _ = api
+    real_today = datetime.now().date()
+    today_str = real_today.isoformat()
+    monkeypatch.setattr(task_routes, "_local_today", lambda: real_today)
+
+    created = client.post(
+        "/api/notes",
+        json={"title": "Load Lifecycle", "type": "new", "pattern": "C", "first_date": today_str},
+    ).json()
+    note_id = created["id"]
+    t_new = next(t["id"] for t in client.get("/api/tasks").json() if t["note_id"] == note_id)
+
+    assert client.post(f"/api/tasks/{t_new}/complete", json={"rating": 4}).status_code == 200
+    assert client.post("/api/tasks/practice-log", json={"note_id": note_id, "scheduled_date": today_str}).status_code == 201
+
+    stats1 = client.get("/api/stats").json()
+    assert stats1["todayStudyLoad"] == {"points": 3, "newCount": 1, "revisionCount": 0, "practiceCount": 1}
+
+    # Clear completed removes completed tasks from Calendar, but Study Load stays intact
+    assert client.post("/api/tasks/clear-completed").status_code == 200
+    stats2 = client.get("/api/stats").json()
+    assert stats2["todayStudyLoad"] == {"points": 3, "newCount": 1, "revisionCount": 0, "practiceCount": 1}
+
+    # Complete spawned revision -> +1 pt
+    t_rev = next(t["id"] for t in client.get("/api/tasks").json() if t["note_id"] == note_id and t["is_completed"] == 0)
+    assert client.post(f"/api/tasks/{t_rev}/complete", json={"rating": 4}).status_code == 200
+    stats3 = client.get("/api/stats").json()
+    assert stats3["todayStudyLoad"] == {"points": 4, "newCount": 1, "revisionCount": 1, "practiceCount": 1}
+
+    # Uncomplete revision -> reverts -1 pt cleanly
+    assert client.post(f"/api/tasks/{t_rev}/uncomplete").status_code == 200
+    stats4 = client.get("/api/stats").json()
+    assert stats4["todayStudyLoad"] == {"points": 3, "newCount": 1, "revisionCount": 0, "practiceCount": 1}

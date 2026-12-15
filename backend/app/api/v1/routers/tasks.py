@@ -38,6 +38,7 @@ from .helpers import (
     _sync_study_completions_for_user,
     _utc_now_iso,
     add_days,
+    study_load_points,
 )
 
 router = APIRouter()
@@ -662,7 +663,7 @@ def log_completed_practice_task(
     db: Session = Depends(get_db),
     current_user: DBUser = Depends(get_current_user_optional),
 ):
-    """Records a completed standalone or interleaved Practice task (0.5 pt) on Calendar without altering revision schedules."""
+    """Records a completed standalone or interleaved Practice task (+1 pt Study Load) on Calendar without altering revision schedules."""
     target_date = (payload.scheduled_date or "").strip() or datetime.now().strftime("%Y-%m-%d")
     now_iso = datetime.now().isoformat()
 
@@ -945,13 +946,16 @@ def get_stats(
             .all()
         )
 
-    today_str = datetime.now().strftime("%Y-%m-%d")
-    today_dt = datetime.strptime(today_str, "%Y-%m-%d").date()
+    today_dt = _local_today()
+    today_str = today_dt.isoformat()
     heatmap_start_str = (today_dt - timedelta(days=364)).strftime("%Y-%m-%d")
 
     completed_new = 0
     completed_revision = 0
     completed_practice = 0
+    today_load_new = 0
+    today_load_revision = 0
+    today_load_practice = 0
     overdue_count = 0
     today_due_rev_completed = 0
     today_due_rev_pending = 0
@@ -974,35 +978,40 @@ def get_stats(
         cat_entry["completed"] += 1
         cat_entry["timeSpentMinutes"] += int(c.duration_minutes or 0)
 
+        act_date = str(c.completed_at or "")[:10] or c.scheduled_date
+
         if c.note_id is not None:
             completed_tasks_by_note[c.note_id] = completed_tasks_by_note.get(c.note_id, 0) + 1
         if c.task_type == "new":
             completed_new += 1
+            if act_date == today_str:
+                today_load_new += 1
             if c.note_id is not None:
                 completed_new_by_note[c.note_id] = completed_new_by_note.get(c.note_id, 0) + 1
         elif c.task_type == "revision":
             completed_revision += 1
-            comp_day = str(c.completed_at or "")[:10]
-            if comp_day == today_str or (not comp_day and c.scheduled_date == today_str):
+            if act_date == today_str:
+                today_load_revision += 1
                 today_due_rev_completed += 1
         elif c.task_type == "practice":
             completed_practice += 1
+            if act_date == today_str:
+                today_load_practice += 1
             if c.note_id is not None:
                 completed_practice_by_note[c.note_id] = (
                     completed_practice_by_note.get(c.note_id, 0) + 1
                 )
 
-        act_date = str(c.completed_at or "")[:10] or c.scheduled_date
+        pts = study_load_points(c.task_type)
         if len(act_date) == 10 and heatmap_start_str <= act_date <= today_str:
             hm_entry = activity_by_date.setdefault(
-                act_date, {"tasks": 0, "questions": 0, "points": 0.0, "total": 0}
+                act_date, {"tasks": 0, "questions": 0, "points": 0, "total": 0}
             )
-            pts = 1.0 if c.task_type in ("new", "revision") else (0.5 if c.task_type == "practice" else 0.0)
             hm_entry["tasks"] += 1
-            hm_entry["points"] = round(hm_entry["points"] + pts, 1)
+            hm_entry["points"] += pts
             hm_entry["total"] += 1
 
-        sched_pt = 1.0 if c.task_type == "new" else (0.5 if c.task_type == "practice" else 0.0)
+        sched_pt = float(pts)
         dp = daily_points_agg.setdefault(
             c.scheduled_date, {"scheduled_points": 0.0, "completed_points": 0.0}
         )
@@ -1027,7 +1036,7 @@ def get_stats(
             if t.is_archived == 0 and t.scheduled_date <= today_str:
                 today_due_rev_pending += 1
 
-        sched_pt = 1.0 if t.type == "new" else (0.5 if t.type == "practice" else 0.0)
+        sched_pt = float(study_load_points(t.type))
         dp = daily_points_agg.setdefault(
             t.scheduled_date, {"scheduled_points": 0.0, "completed_points": 0.0}
         )
@@ -1134,6 +1143,14 @@ def get_stats(
         "overdueCount": overdue_count,
         "todayDueRevisionsCompleted": today_due_rev_completed,
         "todayDueRevisionsTotal": today_due_rev_completed + today_due_rev_pending,
+        "todayStudyLoad": {
+            "points": today_load_new * study_load_points("new")
+            + today_load_revision * study_load_points("revision")
+            + today_load_practice * study_load_points("practice"),
+            "newCount": today_load_new,
+            "revisionCount": today_load_revision,
+            "practiceCount": today_load_practice,
+        },
         "deficitPoints": round(deficit_points, 1),
         "dailyPoints": [
             {

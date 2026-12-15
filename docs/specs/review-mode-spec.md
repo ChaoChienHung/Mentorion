@@ -8,7 +8,7 @@
 
 | 層級 | 權責 | 資料來源 | 核心規則 |
 | --- | --- | --- | --- |
-| **任務層（Task-Level Schedule）** | 決定某篇筆記「何時」該出現在 Calendar 複習 | `notes`、`tasks`、`review_logs`（SQLite） | Pattern A（`2ⁿ`）、Pattern B（`3ⁿ`）、Pattern C（SM-2）；每篇筆記最多一筆未完成 Revision；`≥ 365` 天畢業；`Practice` 為單次 0.5 pt 不改排程 |
+| **任務層（Task-Level Schedule）** | 決定某篇筆記「何時」該出現在 Calendar 複習 | `notes`、`tasks`、`review_logs`（SQLite） | Pattern A（`2ⁿ`）、Pattern B（`3ⁿ`）、Pattern C（SM-2）；每篇筆記最多一筆未完成 Revision；`≥ 365` 天畢業；`Practice` 為單次 +1 pt 不改排程 |
 | **單題層（Question-Level Mastery & Pool）** | 決定進入測驗時「抽哪些題目、怎麼排序」 | `questions.json` + `question_mastery` / `question_attempts`（SQLite） | 題目不綁定筆記的 `2ⁿ / 3ⁿ` pattern；純對 `+1` / 錯 `-1`（`0–5`）；按提交批次寫入；依 `last_practiced_at` 與熟練度過濾／排序當日可複習題目池 |
 
 ---
@@ -43,7 +43,7 @@
 ### 2.3 單一待辦 Revision 與 Note 生命週期不變量
 
 - **單一待辦 Revision**：每篇筆記同時最多僅能有一筆未完成、未封存的非 `practice` 任務（重複透過 `/api/tasks/from-note` 建立將回傳 `409 Conflict`）。
-- **獨立 Practice**：同一筆記可擁有多筆 `practice` 任務（單次 `0.5 pt`），完成 `practice` 絕不衍生下一筆 `revision`。
+- **獨立 Practice**：同一筆記可擁有多筆 `practice` 任務（單次 `+1 pt`），完成 `practice` 絕不衍生下一筆 `revision`。
 - **Note 綁定生命週期與不可變完成帳本（`study_completions`）**：啟用 SQLite `PRAGMA foreign_keys=ON`，刪除筆記（`DELETE /api/notes/{id}` 或 `DELETE /api/library/notes/{note_id}`）或刪除任務（`DELETE /api/tasks/{id}`）會連帶清除待辦與行事曆 `tasks` 列，但已完成紀錄已獨立保存於 `study_completions` 帳本（`task_id`、`note_id` 採 `ondelete="SET NULL"`）；「清除已完成（`POST /api/tasks/clear-completed`）」亦直接硬刪除已完成的 `tasks` 列，**統計數據、熱力圖與每日學習模式欠債一律維持不變**。只有明確執行「取消完成（`POST /api/tasks/{id}/uncomplete`）」才會撤銷對應的 `study_completions` 紀錄並扣回統計。手動執行 `POST /api/schema-sync/import` 同步資料來源時，若偵測到該目錄下先前匯入的外部檔案已被刪除，會同步終止該筆記未完成的 `Revision` 任務並清空 `next_review_date`（保留已完成統計）。
 - **畢業後重開新輪次**：已達 `>= 365` 天畢業的筆記可透過 `POST /api/tasks/from-note` 重新建立新一輪排程（自動將 `repetitions / interval_days / ease_factor` 歸零從階段 `0` 開始），同時保留過往 `DBReviewLog` 畢業紀錄使 `completedSeries` 統計不回跌。
 - **閱讀頁側欄整合**：閱讀頁側欄區分「優先複習任務（跨筆記所有待辦 Revision）」與「此筆記相關任務與練習（點擊直開 `RevisionCardModal`）」，並於筆記標題列與側欄拉柄標註待辦 Revision。
@@ -83,7 +83,7 @@
 - 依題庫現有題型複選開關。
 - 切換「隨機洗牌（Shuffle）」或「熟練度優先（Mastery-First）」。
 - 支援「混合抽取」（星數過濾 + `10 / 20 / 30 / 40 / 全部` 快捷題數與滑桿）或「依星數指定題數」（1★–5★ 各自配額）。
-- 若筆記當日已有到期／逾期 Revision，於閱讀頁點擊開始測驗會直接開啟該任務的 `RevisionCardModal`；否則以獨立測驗執行，提交結果後可選擇是否記錄一筆今日 `Practice`（+0.5 pt）。
+- 若筆記當日已有到期／逾期 Revision，於閱讀頁點擊開始測驗會直接開啟該任務的 `RevisionCardModal`；否則以獨立測驗執行，提交結果後可選擇是否記錄一筆今日 `Practice`（+1 pt）。
 
 ### 4.2 逐題綜合強化練習（Interleaved Recall）
 
@@ -93,7 +93,7 @@
   - 若該筆記目前綁定有 Revision 任務，題卡顯示其對應排程 Pattern（Pattern A `2ⁿ` / Pattern B `3ⁿ` / Pattern C `SM-2`）；若無 Revision 任務，則顯示 `SM-2`，題卡同時標註來源筆記名稱。
 - **結算與紀錄**：
   - 按「提交本次測驗結果」透過 `POST /api/questions/attempts/batch` 將作答批次寫入各題真正所屬筆記的 `question_attempts` 與 `question_mastery`，更新 Stats 完成題數與 1★–5★ 分佈。
-  - 提交後一鍵於 Calendar 寫入一筆今日已完成的 `Practice` 任務（`note_id: null`，標示為「綜合強化練習 · Interleaved Recall」，計入 `+0.5 pt`，且不污染筆記庫目錄或 `totalNotes`），不改動各筆記既有的 Revision 排程日期。
+  - 提交後一鍵於 Calendar 寫入一筆今日已完成的 `Practice` 任務（`note_id: null`，標示為「綜合強化練習 · Interleaved Recall」，計入 `+1 pt`，且不污染筆記庫目錄或 `totalNotes`），不改動各筆記既有的 Revision 排程日期。
 
 ### 4.3 集中題庫管理模式（Question Bank Manager）
 
@@ -104,7 +104,7 @@
 
 ### 4.4 雙軌目標、完成系列統計與多領域（Genre）篩選
 
-- **雙軌每日目標**：左側目標卡片拆分為兩軌——「新學與練習」（`New 1.0 + Practice 0.5`，每日目標 `5.0`）與「今日到期複習」（`todayDueRevisionsCompleted / todayDueRevisionsTotal`）。卡片下方的「累積欠債」來自每日學習模式（§4.5），只算 new task；`/api/stats` 的 `deficitPoints`（點數赤字）仍保留在 API，但 UI 不再顯示。
+- **今日學習量（Study Load）＋ 雙軌紀律**：左側卡片分為三個明確無衝突的欄位——「今日學習量（Study Load）」（由後端 `study_completions` 依**實際完成日 `completed_at`** 計算：`New +2 pt`、`Revision +1 pt`、`Practice +1 pt`，無寫死上限與假進度條，僅顯示總 `pt` 與 `X New · Y Rev · Z Prac` 構成）、「今日到期複習」（`todayDueRevisionsCompleted / todayDueRevisionsTotal`）與「累積欠債（Daily Study Mode 跨日 `new` 缺額）」；`/api/stats` 的 `deficitPoints` 仍保留在 API，但 UI 不再顯示。
 - **已完成系列（`completedSeries`）**：結合 `DBReviewLog` 的畢業紀錄與目前 `interval_days >= 365` 狀態累計，即使後續重開新一輪排程亦保留過往完成系列數。
 - **領域後綴（Genre Suffix）多選篩選**：從 `note.category` 路徑最後一段抽取領域名稱（例如 `Artificial Intelligence / Computer Vision` → `Computer Vision`），透過 `GET /api/stats?genres=...` 支援在統計頁多選切換單一或多個領域，並可於統計頁按「領域分佈」展開完整各領域對照表。
 

@@ -133,6 +133,13 @@ export interface GenreStat {
   questionsAnswered: number;
 }
 
+export interface TodayStudyLoad {
+  points: number;
+  newCount: number;
+  revisionCount: number;
+  practiceCount: number;
+}
+
 export interface StatsResponse {
   totalCompletedNew: number;
   totalCompletedRevision: number;
@@ -152,6 +159,7 @@ export interface StatsResponse {
   overdueCount: number;
   todayDueRevisionsCompleted?: number;
   todayDueRevisionsTotal?: number;
+  todayStudyLoad?: TodayStudyLoad;
   deficitPoints: number;
   dailyPoints: DailyPoints[];
 }

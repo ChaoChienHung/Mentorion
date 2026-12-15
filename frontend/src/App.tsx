@@ -520,26 +520,6 @@ export default function App() {
       .sort((a, b) => Number(a.is_completed) - Number(b.is_completed) || a.id - b.id);
   }, [tasks, selectedDateStr, hideCompleted]);
 
-  const todayPoints = useMemo(() => {
-    const todayStr = toLocalDateStr();
-    const todayTasksList = tasks.filter((tk) => tk.scheduled_date === todayStr);
-
-    let scheduled = 0;
-    let completed = 0;
-
-    todayTasksList.forEach((tk) => {
-      if (tk.type === "new") {
-        scheduled += 1.0;
-        if (tk.is_completed) completed += 1.0;
-      } else if (tk.type === "practice") {
-        scheduled += 0.5;
-        if (tk.is_completed) completed += 0.5;
-      }
-    });
-
-    return { scheduled, completed, percent: scheduled > 0 ? Math.round((completed / 5.0) * 100) : 0 };
-  }, [tasks]);
-
   const pendingTasksCount = useMemo(() => tasks.filter((tk) => !tk.is_completed).length, [tasks]);
 
   return (
@@ -714,20 +694,24 @@ export default function App() {
 
           <div className="pt-4 border-t border-zinc-800/80 my-4" />
 
-          {/* Dual-Track Daily Target widget */}
+          {/* Study Load + Due Revisions widget */}
           <div className="px-4 py-4 rounded-xl bg-zinc-900/75 border border-zinc-800/80 text-[13px] space-y-3.5">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-zinc-300">
-                <span className="font-medium">
-                  {lang === "zh-Hant" ? "新學與練習" : "New & Practice"}
+            <div
+              className="space-y-1"
+              title={
+                lang === "zh-Hant"
+                  ? "今日實際完成學習量：New +2 pt · Revision +1 pt · Practice +1 pt"
+                  : "Completed today: New +2 pt · Revision +1 pt · Practice +1 pt"
+              }
+            >
+              <div className="flex items-baseline justify-between gap-2 text-zinc-300">
+                <span className="font-medium">{t.studyLoad}</span>
+                <span className="font-mono text-lg leading-none text-white font-semibold tabular-nums">
+                  {stats?.todayStudyLoad?.points ?? 0} pt
                 </span>
-                <span className="font-mono text-white font-semibold">{todayPoints.completed} / 5.0</span>
               </div>
-              <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-white transition-all duration-300"
-                  style={{ width: `${Math.min(100, (todayPoints.completed / 5.0) * 100)}%` }}
-                />
+              <div className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                {stats?.todayStudyLoad?.newCount ?? 0} New · {stats?.todayStudyLoad?.revisionCount ?? 0} Rev · {stats?.todayStudyLoad?.practiceCount ?? 0} Prac
               </div>
             </div>
 

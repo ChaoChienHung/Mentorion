@@ -13,6 +13,12 @@ from ....db.models import (
 
 SM2_GRADUATION_INTERVAL_DAYS = 365
 INTERLEAVED_SYSTEM_DOC_ID = "__interleaved_recall__"
+STUDY_LOAD_WEIGHTS: dict[str, int] = {"new": 2, "revision": 1, "practice": 1}
+
+
+def study_load_points(task_type: str) -> int:
+    """Canonical Study Load point weight per completed study unit (SSOT)."""
+    return STUDY_LOAD_WEIGHTS.get(task_type, 0)
 
 
 def _utc_now_iso() -> str:

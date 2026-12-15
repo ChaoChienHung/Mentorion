@@ -124,15 +124,7 @@ export function CalendarScheduleView({
             const isSelected = selectedDateStr === dateStr;
             const isToday = dateStr === toLocalDateStr();
 
-            let dayPointsVal = 0;
-            dateTasks.forEach((t) => {
-              if (t.is_completed) {
-                if (t.type === "new") dayPointsVal += 1.0;
-                else if (t.type === "practice") dayPointsVal += 0.5;
-              }
-            });
-
-            const goalMet = dayPointsVal >= 5.0;
+            const allDone = dateTasks.length > 0 && dateTasks.every((t) => t.is_completed);
             const visibleDayTasks = hideCompleted ? dateTasks.filter((t) => !t.is_completed) : dateTasks;
             const hasTasks = visibleDayTasks.length > 0;
 
@@ -165,7 +157,7 @@ export function CalendarScheduleView({
                   {hasTasks && (
                     <span
                       className={`hidden sm:inline-block w-2 h-2 rounded-full shrink-0 ${
-                        goalMet ? "bg-zinc-950" : "bg-zinc-400"
+                        allDone ? "bg-zinc-950" : "bg-zinc-400"
                       }`}
                     />
                   )}

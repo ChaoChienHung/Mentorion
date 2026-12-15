@@ -140,7 +140,7 @@ export function StatsView({
           <p className="text-4xl font-semibold font-mono text-zinc-950">
             {displayStats?.totalCompletedNew || 0}
           </p>
-          <span className="text-xs text-zinc-400 block">1.0 pt</span>
+          <span className="text-xs text-zinc-400 block">2 pt</span>
         </div>
 
         <div className="bg-white rounded-2xl p-6 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
@@ -150,7 +150,7 @@ export function StatsView({
           <p className="text-4xl font-semibold font-mono text-zinc-950">
             {displayStats?.totalCompletedPractice || 0}
           </p>
-          <span className="text-xs text-zinc-400 block">0.5 pt</span>
+          <span className="text-xs text-zinc-400 block">1 pt</span>
         </div>
 
         <div className="bg-white rounded-2xl p-6 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">

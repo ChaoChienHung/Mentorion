@@ -3,9 +3,9 @@
 ## 快照（Snapshot）
 
 - Updated: 2026-12-15. Branch: `main`.
-- Stopping point: (1) 完成「AI 結構化整理」雙軌流程（`schemas/note_ai.py`、`domain/note_synthesizer.py`、`AiNoteComposerPanel.tsx`：支援 LLM API 直呼與四反引號 ````markdown Prompt Bridge、`->` 因果推導鏈、可選題目與獨立 `question_language`，原出題流程同步支援直接 append 與 Prompt 橋接）；(2) 完成 Soft Studio Minimal 介面元件（自研 portal `CustomDatePicker`、`CustomSelect`、`GenreFilterDropdown`）與 375px 手機版月曆格線修正；(3) 完成前後端重構與技術債清理：`routes.py`（3,601→19 行）拆為 7 個領域路由 + Schemas SSOT + Python/Pydantic/FastAPI 棄用清理；`App.tsx`（2,482→1,191 行）拆出 4 大視圖與 `React.lazy()` + 動態 `firebase` import（主 bundle `1,229.27 kB`→`264.36 kB`）、卸載 `bootstrap`、導入 `typescript-eslint`；(4) 已同步技術決策與取捨至 `docs/tech/refactor-log.md`、`docs/design/` 與 `docs/agents/provenance.md`。
-- 驗證狀態：`./venv/bin/python -m pytest backend/app/tests`（137 passed）、`npx tsc --noEmit`、`npm run lint`（0 errors）、`npm run build` 全部通過；即時瀏覽器互動檢查（桌面／375px）因本機未開啟 Chrome remote debugging（`DevToolsActivePort`）暫未執行。
-- Working tree: 已整理並準備提交本次功能／重構／文件同步變更；作者原有的 `REVIEW.md`、`TODO.md`、`tools/check_docs.py` 未更動、留於本地工作區。
+- Stopping point: (1) 完成「AI 結構化整理」雙軌流程、`Soft Studio Minimal` 介面元件與 375px 手機版月曆格線修正；(2) 完成前後端架構重構（`routes.py` 拆為 7 個領域路由 + Schemas SSOT；`App.tsx` 拆出 4 大視圖 + `React.lazy()` + 動態 `firebase` import + `typescript-eslint`）；(3) 完成分類 suffix 顯示、`mentorion.*` 原生 ID 命名空間隔離與外部 Vault 防撞守衛、僅限本機自建筆記的就地編輯（`PATCH /api/library/notes/{note_id}` + `is_editable`），以及後端 SSOT 的「**今日學習量（Study Load）**」（`New +2 pt`、`Revision +1 pt`、`Practice +1 pt`，取代寫死 `5.0 pt` 進度條並以實際完成日計算）。
+- 驗證狀態：`./venv/bin/python -m pytest backend/app/tests`（148 passed）、`npx tsc --noEmit`、`npm run lint`（0 errors）、`npm run build` 全部通過；即時瀏覽器互動檢查（桌面／375px）因本機未開啟 Chrome remote debugging（`DevToolsActivePort`）暫未執行。
+- Working tree: 已整理並推送本次更新；作者原有的 `REVIEW.md`、`TODO.md`、`tools/check_docs.py` 未更動、留於本地工作區。
 
 ## 進行中工作（In-progress work）
 

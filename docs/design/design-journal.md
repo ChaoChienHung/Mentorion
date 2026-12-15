@@ -14,3 +14,4 @@
 - **AI 結構化整理與雙向 Prompt 橋接**：筆記庫新增「AI 結構化整理」（支援直接 LLM API 呼叫或 4-backtick Prompt Bridge 供外部 LLM 生成後回填解析），可整理 `->` 因果邏輯鏈、獨立選擇筆記語言與題目語言並可選是否隨筆記產生／追加題目
 - **Soft Studio Minimal 介面元件庫與 375px 響應式修正**：自研 monochrome portal `CustomDatePicker`、`CustomSelect`、`GenreFilterDropdown`，統一柔和圓角與陰影層次，並重構 375px 手機版行事曆格線避免兩位數日期遭裁切
 - **前後端架構模組化與 Code Splitting**：後端 `routes.py` 拆分為 7 個領域路由 + Pydantic Schema SSOT，前端 `App.tsx` 拆分 4 大視圖並導入 `React.lazy()` 與動態 Firebase 載入（主 JS chunk 縮減約 78.5%）及 TypeScript ESLint 實質檢查
+- **安全隔離與工作流完善**：確立 `mentorion.*` 原生 ID 命名空間與外部 Vault 同步防撞守衛，開放僅限本機自建筆記的閱讀器就地編輯（外部 Vault 絕對唯讀），並統一由後端 `study_completions` 計算「今日學習量（Study Load：`New +2` / `Revision +1` / `Practice +1`）」取代寫死 `5.0 pt`

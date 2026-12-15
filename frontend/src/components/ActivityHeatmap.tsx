@@ -16,9 +16,9 @@ const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep"
 
 function getIntensityLevel(day?: ActivityHeatmapDay): 0 | 1 | 2 | 3 | 4 {
   if (!day || (day.total <= 0 && day.points <= 0)) return 0;
-  if (day.total >= 7 || day.points >= 5.0) return 4;
-  if (day.total >= 4 || day.points >= 3.0) return 3;
-  if (day.total >= 2 || day.points >= 1.5) return 2;
+  if (day.total >= 7 || day.points >= 8) return 4;
+  if (day.total >= 4 || day.points >= 5) return 3;
+  if (day.total >= 2 || day.points >= 2) return 2;
   return 1;
 }
 
@@ -98,8 +98,8 @@ export function ActivityHeatmap({
           </h4>
           <p className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider mt-0.5">
             {zh
-              ? "近一年每日完成任務與題目統計 · New/Revision = 1.0 pt | Practice = 0.5 pt"
-              : "Past 365 days · Tasks & Quiz Attempts · New/Revision = 1.0 pt | Practice = 0.5 pt"}
+              ? "近一年每日完成任務與題目統計 · New = 2 pt · Revision / Practice = 1 pt"
+              : "Past 365 days · Tasks & Quiz Attempts · New = 2 pt · Revision / Practice = 1 pt"}
           </p>
         </div>
 
