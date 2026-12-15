@@ -106,11 +106,11 @@ Request body（概念）：
 
 題目支援選填 1–5 星難度 `difficulty`（整數 `1 | 2 | 3 | 4 | 5`，並向下相容讀取舊字串 `beginner→2`、`medium→3`、`hard→4`）。手動新增可指定，AI 出題會被要求標示；舊題及未標示的題目保留為 null，不會自動推測分級。
 
-`POST /api/quiz/generate` 接受選填 `difficulty`（`1..5`）作為出題目標；回傳標籤由模型提供，並非保證符合目標。未提供時讓模型按題目判斷。
+`POST /api/quiz/generate` 接受選填 `difficulty`（`1..5`）作為出題目標，並支援 `avoid_duplicates`（預設 `true`，自動帶入該筆記最多 100 題既有題幹以避免重複出題）；回傳標籤由模型提供，並非保證符合目標。未提供時讓模型按題目判斷。
 
 ### Prompt Bridge（無 API Key 也能 AI 出題）
 
-- `POST /api/quiz/prompt`：`QuizPromptRequest`（`note_id?`、`title`、`content`、`count` 1–100、`question_types`、`language?`、`prompt_language?`、`difficulty?`、`related_concepts?`）→ `{ "prompt": str }`。`language` 是題目語言；`prompt_language`（`en`／`zh-Hant`，省略時跟 `language`，沒有對應版本則用英文）只決定 Prompt 說明文字的語言，要求回傳的 JSON 範例與欄位名稱在兩種語言下完全相同。出題規則與 `/api/quiz/generate` 共用（`quiz_engine._question_rules`，中英兩版文字在 `_RULES_TEXT`；Function Calling 固定用英文版），並帶入該筆記既有題目避免重複，但要求模型直接回覆 `{"questions": [...]}` JSON，而非呼叫 Function。內容空白回 `400`。
+- `POST /api/quiz/prompt`：`QuizPromptRequest`（`note_id?`、`title`、`content`、`count` 1–100、`question_types`、`language?`、`prompt_language?`、`difficulty?`、`related_concepts?`、`avoid_duplicates` 預設 `true`）→ `{ "prompt": str }`。`language` 是題目語言；`prompt_language`（`en`／`zh-Hant`，省略時跟 `language`，沒有對應版本則用英文）只決定 Prompt 說明文字的語言，要求回傳的 JSON 範例與欄位名稱在兩種語言下完全相同。出題規則與 `/api/quiz/generate` 共用（`quiz_engine._question_rules`，中英兩版文字在 `_RULES_TEXT`；Function Calling 固定用英文版）；當 `avoid_duplicates=true` 時會自動帶入該筆記最多 100 題既有題目避免重複或換句話說（設為 `false` 則不帶入，方便用不同題型重考同一批概念），但要求模型直接回覆 `{"questions": [...]}` JSON，而非呼叫 Function。內容空白回 `400`。
 - `POST /api/quiz/parse`：`QuizParseRequest`（`note_id?`、`text`、`save`）。`text` 是外部 LLM 的整段回答，可包在 ```` ```json ```` 區塊或前後有說明文字；接受 `{"questions": [...]}` 或直接的題目陣列；填空題除 `___` + `blanks` 外也接受 `{{答案}}` 標記。每題以 `QuizQuestionItem` 驗證（`source` 為 `llm`）。任何一題錯就整批拒絕：`422`，`{ detail: message, code: "validation_error", issues: [{ index, field, message }] }`（`index` 為 1 起算題號，`null` 表示整段回答）。`save=false` 只回傳預覽 `QuizParseResponse { questions }`；`save=true` 需 `note_id`（缺少 `400`、找不到 `404`），經 `append_questions_for_note` 去重後存入集中題庫，回傳 `{ questions: 新增的題目, added, skipped }`。
 
 ### 筆記 AI 結構化整理（Note Structuring + Prompt Bridge）

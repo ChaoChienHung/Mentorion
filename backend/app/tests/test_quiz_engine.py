@@ -198,3 +198,170 @@ def test_generation_request_validates_target_difficulty():
     for invalid in ("advanced", 0, 6, False):
         with pytest.raises(ValidationError):
             QuizGenerateRequest(title="Note", content="Content", difficulty=invalid)
+
+
+def test_dedup_block_supports_up_to_max_dedup_prompts():
+    from backend.app.domain.quiz_engine import MAX_DEDUP_PROMPTS, _dedup_block
+
+    assert MAX_DEDUP_PROMPTS == 100
+    prompts_45 = [f"Existing question #{i}" for i in range(1, 46)]
+    block_45 = _dedup_block(prompts_45, rules_lang="en")
+    assert "Existing question #31" in block_45
+    assert "Existing question #45" in block_45
+
+    prompts_120 = [f"Q#{i:03d}" for i in range(1, 121)]
+    block_120 = _dedup_block(prompts_120, rules_lang="zh-Hant")
+    assert "Q#100" in block_120
+    assert "Q#101" not in block_120
+
+
+def _isolated_quiz_client(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from backend.app.api.v1.dependencies import limiter
+    from backend.app.db.base import Base
+    from backend.app.db.dependency import get_db
+    from backend.app.db.models import Note as DBNote, User as DBUser
+    from backend.app.domain import question_bank as qb_domain
+    from backend.app.main import app
+
+    limiter.store.clear()
+    monkeypatch.setattr(qb_domain, "DEFAULT_QUESTION_BANK_PATH", tmp_path / "questions.json")
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db():
+        db = Session()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    db = Session()
+    try:
+        db.add(
+            DBUser(
+                username="local",
+                email="local@mentorion.app",
+                hashed_password="local",
+                is_active=True,
+                created_at="2026-12-15T00:00:00Z",
+            )
+        )
+        db.flush()
+        note = DBNote(
+            user_id=1,
+            source_doc_id="mentorion.dedup_test_1",
+            title="Dedup Note",
+            content="# Dedup\n\nSome content.",
+            category="AI / ML",
+            type="new",
+            pattern="C",
+            created_at="2026-12-15T00:00:00Z",
+            first_date="2026-12-15",
+            question_ids=[],
+        )
+        db.add(note)
+        db.commit()
+        db.refresh(note)
+        qs = validate_questions(
+            [
+                {"type": "true_false", "prompt": "Unique existing prompt A?", "answer": True},
+                {"type": "true_false", "prompt": "Unique existing prompt B?", "answer": False},
+            ],
+            "manual",
+        )
+        qb_domain.append_questions_for_note(db, note, qs)
+        note_id = note.id
+    finally:
+        db.close()
+    return TestClient(app), note_id, app
+
+
+def test_quiz_prompt_and_generate_avoid_duplicates_toggle(tmp_path, monkeypatch):
+    from backend.app.api.v1.routers import quiz as quiz_router
+
+    client, note_id, app = _isolated_quiz_client(tmp_path, monkeypatch)
+    try:
+        # 1. /api/quiz/prompt includes existing prompts by default (avoid_duplicates=True)
+        res_on = client.post(
+            "/api/quiz/prompt",
+            json={
+                "note_id": note_id,
+                "title": "Dedup Note",
+                "content": "# Dedup\n\nSome content.",
+                "count": 2,
+                "question_types": ["mcq"],
+                "prompt_language": "zh-Hant",
+            },
+        )
+        assert res_on.status_code == 200
+        prompt_on = res_on.json()["prompt"]
+        assert "已經出過的題目" in prompt_on
+        assert "Unique existing prompt A?" in prompt_on
+        assert "Unique existing prompt B?" in prompt_on
+
+        # 2. /api/quiz/prompt omits existing prompts when avoid_duplicates=False
+        res_off = client.post(
+            "/api/quiz/prompt",
+            json={
+                "note_id": note_id,
+                "title": "Dedup Note",
+                "content": "# Dedup\n\nSome content.",
+                "count": 2,
+                "question_types": ["mcq"],
+                "prompt_language": "zh-Hant",
+                "avoid_duplicates": False,
+            },
+        )
+        assert res_off.status_code == 200
+        prompt_off = res_off.json()["prompt"]
+        assert "Unique existing prompt A?" not in prompt_off
+        assert "已經出過的題目" not in prompt_off
+
+        # 3. /api/quiz/generate respects avoid_duplicates=True vs False
+        captured_existing = []
+
+        def fake_generate(**kwargs):
+            captured_existing.append(list(kwargs.get("existing_prompts", [])))
+            return validate_questions(
+                [{"type": "true_false", "prompt": f"Generated #{len(captured_existing)}?", "answer": True}],
+                "llm",
+            )
+
+        monkeypatch.setattr(quiz_router, "generate_questions_via_function_calling", fake_generate)
+
+        g1 = client.post(
+            "/api/quiz/generate",
+            json={
+                "note_id": note_id,
+                "title": "Dedup Note",
+                "content": "# Dedup\n\nSome content.",
+                "count": 1,
+                "question_types": ["true_false"],
+            },
+        )
+        assert g1.status_code == 200
+        assert captured_existing[0] == ["Unique existing prompt A?", "Unique existing prompt B?"]
+
+        g2 = client.post(
+            "/api/quiz/generate",
+            json={
+                "note_id": note_id,
+                "title": "Dedup Note",
+                "content": "# Dedup\n\nSome content.",
+                "count": 1,
+                "question_types": ["true_false"],
+                "avoid_duplicates": False,
+            },
+        )
+        assert g2.status_code == 200
+        assert captured_existing[1] == []
+    finally:
+        app.dependency_overrides.clear()

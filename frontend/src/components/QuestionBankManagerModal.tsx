@@ -577,6 +577,7 @@ export function QuestionBankManagerModal({
               llmAvailable={llmAvailable}
               defaultType="mcq"
               difficulty=""
+              existingQuestionCount={questions.length}
               onCreated={() => {
                 void loadQuestions();
                 onChanged();

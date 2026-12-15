@@ -17,3 +17,12 @@ export function getQuestionTypeLabel(id: string, lang: MentorionLang): string {
   if (!meta) return id;
   return lang === "zh-Hant" ? meta.zh : meta.en;
 }
+
+export function parseDigitCount(raw: string, min: number, max: number, fallback: number): number {
+  const asciiDigits = raw
+    .replace(/[\uFF10-\uFF19]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/\D/g, "");
+  const parsed = Number.parseInt(asciiDigits, 10);
+  if (Number.isNaN(parsed)) return fallback;
+  return Math.max(min, Math.min(max, parsed));
+}

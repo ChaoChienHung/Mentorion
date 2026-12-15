@@ -206,6 +206,7 @@ class QuizGenerateRequest(BaseModel):
     )
     language: Optional[str] = None
     related_concepts: List[RelatedConceptContext] = Field(default_factory=list)
+    avoid_duplicates: bool = True
 
 
 class QuizResponse(BaseModel):
@@ -250,6 +251,7 @@ class QuizPromptRequest(BaseModel):
     # Language of the prompt's own instructions (defaults to `language`, else English). JSON shape is the same.
     prompt_language: Optional[Literal["en", "zh-Hant"]] = None
     difficulty: Optional[QuestionDifficulty] = None
+    avoid_duplicates: bool = True
 
 
 class QuizPromptResponse(BaseModel):

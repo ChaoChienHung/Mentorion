@@ -216,7 +216,7 @@ def generate_quiz_questions(
         db_note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
     elif payload.source_doc_id:
         db_note = db.query(DBNote).filter(DBNote.source_doc_id == payload.source_doc_id).first()
-    if db_note:
+    if db_note and payload.avoid_duplicates:
         existing_prompts = [q.prompt for q in get_questions_for_note(db, db_note)]
 
     try:
@@ -250,7 +250,7 @@ def build_quiz_prompt(
     if not payload.content.strip():
         raise HTTPException(status_code=400, detail="Note content cannot be empty.")
     existing_prompts: list[str] = []
-    if payload.note_id is not None:
+    if payload.avoid_duplicates and payload.note_id is not None:
         db_note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
         if db_note:
             existing_prompts = [q.prompt for q in get_questions_for_note(db, db_note)]

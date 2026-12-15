@@ -186,7 +186,7 @@ export function EditorialReaderView({
     });
   }, [notes, searchQuery, sortBy, nextReviewDateByNote]);
 
-  // Priority pending review tasks (Revision/New only, sorted earliest first)
+  // Priority pending review tasks due today or earlier (Revision/New only, sorted earliest first)
   const todayStr = toLocalDateStr();
   const priorityTasks = useMemo(() => {
     const noteIds = new Set(notes.map((n) => n.id));
@@ -196,6 +196,7 @@ export function EditorialReaderView({
           !tk.is_completed &&
           !tk.is_archived &&
           tk.type !== "practice" &&
+          tk.scheduled_date <= todayStr &&
           noteIds.has(tk.note_id),
       )
       .sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date));
@@ -208,7 +209,7 @@ export function EditorialReaderView({
       if (deduped.length >= 6) break;
     }
     return deduped;
-  }, [tasks, notes]);
+  }, [tasks, notes, todayStr]);
 
   const activeIndex = sortedNotes.findIndex((n) => n.id === selectedId);
   const activeNote =
@@ -739,12 +740,12 @@ export function EditorialReaderView({
             </div>
             {priorityTasks.length === 0 ? (
               <p className="text-xs text-zinc-400">
-                {lang === "zh-Hant" ? "目前沒有待辦複習任務。" : "No pending review tasks."}
+                {lang === "zh-Hant" ? "目前沒有今日或逾期的待辦複習任務。" : "No due or overdue review tasks."}
               </p>
             ) : (
               <div className="space-y-1.5">
                 {priorityTasks.map((tk) => {
-                  const isDue = tk.scheduled_date <= todayStr;
+                  const isOverdue = tk.scheduled_date < todayStr;
                   const isCurrent = tk.note_id === activeNote.id;
                   return (
                     <button
@@ -769,17 +770,21 @@ export function EditorialReaderView({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="text-xs font-semibold truncate">{tk.note_title}</div>
-                        {isDue && (
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono shrink-0 ${
-                              isCurrent
-                                ? "bg-white text-zinc-950"
-                                : "bg-zinc-950 text-white"
-                            }`}
-                          >
-                            {lang === "zh-Hant" ? "到期" : "Due"}
-                          </span>
-                        )}
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono shrink-0 ${
+                            isCurrent
+                              ? "bg-white text-zinc-950"
+                              : "bg-zinc-950 text-white"
+                          }`}
+                        >
+                          {isOverdue
+                            ? lang === "zh-Hant"
+                              ? "逾期"
+                              : "Overdue"
+                            : lang === "zh-Hant"
+                              ? "今日"
+                              : "Today"}
+                        </span>
                       </div>
                       <div
                         className={`text-[11px] font-mono flex items-center gap-1 mt-0.5 ${

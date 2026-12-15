@@ -16,7 +16,7 @@ import type { QuizQuestion } from "../types";
 import { MENTORION_LANGUAGES, type MentorionLang } from "../i18n";
 import { renderMentorionMarkdown } from "../utils/markdown";
 import { readApiError, type ParseIssue } from "../utils/apiError";
-import { getQuestionTypeLabel, QUESTION_TYPE_META } from "../utils/questionMeta";
+import { getQuestionTypeLabel, parseDigitCount, QUESTION_TYPE_META } from "../utils/questionMeta";
 import { CustomSelect } from "./CustomSelect";
 import { CategoryCombobox, type CategoryOption } from "./CategoryCombobox";
 
@@ -96,10 +96,7 @@ export function AiNoteComposerPanel({
 
   const maxQuestionCount = workflowMode === "prompt" ? 100 : 50;
   const quickCounts = workflowMode === "prompt" ? [3, 5, 10, 15, 20] : [3, 5, 10, 20];
-  const parsedQuestionCount = Math.max(
-    1,
-    Math.min(maxQuestionCount, Number.parseInt(questionCountInput, 10) || 1),
-  );
+  const parsedQuestionCount = parseDigitCount(questionCountInput, 1, maxQuestionCount, 1);
 
   const promptFingerprint = useMemo(
     () =>
@@ -555,7 +552,8 @@ export function AiNoteComposerPanel({
                   inputMode="numeric"
                   aria-label={zh ? "自訂題數" : "Custom question count"}
                   value={questionCountInput}
-                  onChange={(e) => setQuestionCountInput(e.target.value.replace(/\D/g, ""))}
+                  onChange={(e) => setQuestionCountInput(e.target.value)}
+                  onFocus={(e) => e.currentTarget.select()}
                   onBlur={() => setQuestionCountInput(String(parsedQuestionCount))}
                   placeholder="1-100"
                   className="w-16 px-2.5 py-1 rounded-lg border border-zinc-200/90 bg-white text-xs font-mono text-zinc-900 focus:border-zinc-400 focus:outline-none shadow-[0_1px_2px_rgba(15,23,42,0.04)]"

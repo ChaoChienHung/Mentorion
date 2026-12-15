@@ -4,7 +4,7 @@ import { Check, ClipboardCopy, Loader2, Lock, Sparkles, Wand2 } from "lucide-rea
 import type { Note, QuizQuestion } from "../types";
 import { MENTORION_LANGUAGES, type MentorionLang } from "../i18n";
 import { readApiError, type ParseIssue } from "../utils/apiError";
-import { getQuestionTypeLabel, QUESTION_TYPE_META } from "../utils/questionMeta";
+import { getQuestionTypeLabel, parseDigitCount, QUESTION_TYPE_META } from "../utils/questionMeta";
 import { CustomSelect } from "./CustomSelect";
 
 type AiQuestionType = QuizQuestion["type"];
@@ -15,11 +15,14 @@ interface AiQuestionPanelProps {
   llmAvailable: boolean;
   defaultType: AiQuestionType;
   difficulty: "" | 1 | 2 | 3 | 4 | 5;
+  existingQuestionCount?: number;
   onCreated: () => void;
 }
 
 const inputClass =
   "w-full px-4 py-3 rounded-xl border border-zinc-200/90 bg-zinc-50/70 focus:bg-white focus:border-zinc-400 focus:outline-none text-sm leading-relaxed";
+
+const QUICK_COUNTS = [3, 5, 10, 15, 20];
 
 /**
  * 「AI 出題」的兩種方式：
@@ -27,15 +30,16 @@ const inputClass =
  * 2. Prompt Bridge：產生 Prompt（/api/quiz/prompt）貼到任何 LLM，回答貼回後由後端解析驗證（/api/quiz/parse），
  *    先預覽，確認後再存入題庫。
  */
-export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficulty, onCreated }: AiQuestionPanelProps) {
+export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficulty, existingQuestionCount, onCreated }: AiQuestionPanelProps) {
   const zh = lang === "zh-Hant";
   const [types, setTypes] = useState<AiQuestionType[]>([defaultType]);
   const [countInput, setCountInput] = useState("3");
-  const parsedPromptCount = Math.max(1, Math.min(100, Number.parseInt(countInput, 10) || 1));
-  const parsedApiCount = Math.max(1, Math.min(10, Number.parseInt(countInput, 10) || 1));
+  const parsedPromptCount = parseDigitCount(countInput, 1, 100, 1);
+  const parsedApiCount = parseDigitCount(countInput, 1, 10, 1);
   // 題目語言（LLM API 與 Prompt 都用）與 Prompt 說明文字的語言；預設都跟介面語言。JSON 格式不受影響。
   const [questionLang, setQuestionLang] = useState<MentorionLang>(lang);
   const [promptLang, setPromptLang] = useState<MentorionLang>(lang);
+  const [avoidDuplicates, setAvoidDuplicates] = useState(true);
   const [busy, setBusy] = useState<"" | "api" | "prompt" | "parse" | "save">("");
   const [prompt, setPrompt] = useState<string | null>(null);
   const [reply, setReply] = useState("");
@@ -52,6 +56,9 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
     setIssues([]);
   };
 
+  const existingCount = existingQuestionCount ?? note.question_ids?.length ?? 0;
+  const includedCount = Math.min(existingCount, 100);
+
   const request = {
     note_id: note.id,
     title: note.title,
@@ -60,6 +67,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
     question_types: types,
     difficulty: difficulty || undefined,
     language: questionLang,
+    avoid_duplicates: avoidDuplicates,
   };
 
   const post = async (url: string, body: unknown) => {
@@ -180,18 +188,39 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
       </div>
 
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-        <label className="flex items-center gap-3 text-xs font-semibold tracking-wide text-zinc-500">
-          {zh ? "題數" : "Count"}
+        <div className="flex flex-wrap items-center gap-2 text-xs font-semibold tracking-wide text-zinc-500">
+          <span>{zh ? "題數" : "Count"}</span>
+          <div className="inline-flex items-center gap-1">
+            {QUICK_COUNTS.map((c) => {
+              const active = countInput.trim() === String(c);
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setCountInput(String(c))}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-mono border transition-all cursor-pointer ${
+                    active
+                      ? "bg-zinc-900 text-white border-zinc-900 shadow-xs"
+                      : "bg-white text-zinc-600 border-zinc-200/80 hover:border-zinc-300 hover:bg-zinc-50"
+                  }`}
+                >
+                  {c}
+                </button>
+              );
+            })}
+          </div>
           <input
             type="text"
             inputMode="numeric"
+            aria-label={zh ? "題數" : "Count"}
             value={countInput}
-            onChange={(e) => setCountInput(e.target.value.replace(/\D/g, ""))}
+            onChange={(e) => setCountInput(e.target.value)}
+            onFocus={(e) => e.currentTarget.select()}
             onBlur={() => setCountInput(String(parsedPromptCount))}
             placeholder="1-100"
-            className="w-20 px-3 py-1.5 rounded-xl border border-zinc-200/90 bg-white text-sm font-mono text-zinc-900 focus:border-zinc-400 focus:outline-none shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+            className="w-16 px-2.5 py-1 rounded-lg border border-zinc-200/90 bg-white text-xs font-mono text-zinc-900 focus:border-zinc-400 focus:outline-none shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
           />
-        </label>
+        </div>
         <div className="flex items-center gap-2.5 text-xs font-semibold tracking-wide text-zinc-500">
           <span>{zh ? "題目語言" : "Question language"}</span>
           <CustomSelect
@@ -218,6 +247,37 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
           />
         </div>
       </div>
+
+      <button
+        type="button"
+        role="checkbox"
+        aria-checked={avoidDuplicates}
+        onClick={() => setAvoidDuplicates((prev) => !prev)}
+        className="w-full flex items-start gap-3 rounded-xl border border-zinc-200/80 bg-white hover:border-zinc-300 px-3.5 py-2.5 text-left transition-all cursor-pointer"
+      >
+        <span
+          aria-hidden="true"
+          className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+            avoidDuplicates ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-300 bg-white text-transparent"
+          }`}
+        >
+          <Check size={11} strokeWidth={3} />
+        </span>
+        <span className="min-w-0 flex-1 space-y-0.5">
+          <span className="block text-xs font-medium text-zinc-900">
+            {zh ? "避免重複或類似題目" : "Avoid duplicate or similar questions"}
+          </span>
+          <span className="block text-[11px] text-zinc-500">
+            {existingCount > 0
+              ? zh
+                ? `自動將本篇既有 ${includedCount}${existingCount > 100 ? ` / ${existingCount}` : ""} 題寫入 Prompt，避免重複或換句話說`
+                : `Includes ${includedCount}${existingCount > 100 ? ` / ${existingCount}` : ""} existing question(s) in the prompt to avoid repeats or paraphrases`
+              : zh
+                ? "本篇目前尚無既有題目（未來累積題目後會自動帶入）"
+                : "No existing questions on this note yet (future questions will be included automatically)"}
+          </span>
+        </span>
+      </button>
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative group">

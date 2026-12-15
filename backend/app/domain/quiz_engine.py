@@ -260,10 +260,13 @@ def _related_concepts_block(related_concepts: Sequence[Any]) -> str:
     )
 
 
+MAX_DEDUP_PROMPTS = 100
+
+
 def _dedup_block(existing_prompts: Sequence[str], rules_lang: Optional[str] = "en") -> str:
     if not existing_prompts:
         return ""
-    listed = "\n".join(f"- {p}" for p in existing_prompts[:30])
+    listed = "\n".join(f"- {p}" for p in existing_prompts[:MAX_DEDUP_PROMPTS])
     return _rules_text(rules_lang)["dedup"] + f"{listed}\n"
 
 
