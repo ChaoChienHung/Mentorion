@@ -69,6 +69,10 @@ function normalizeDifficultyValue(diff?: number | null): "" | 1 | 2 | 3 | 4 | 5 
   return "";
 }
 
+
+// Options are not fixed at four; this only keeps the manual editor usable.
+const MAX_OPTIONS = 12;
+
 export function ManualQuestionComposer({
   note,
   lang = "zh-Hant",
@@ -277,7 +281,7 @@ export function ManualQuestionComposer({
   };
 
   const handleAddMcqOption = () => {
-    if (mcqOptions.length >= 6) return;
+    if (mcqOptions.length >= MAX_OPTIONS) return;
     setMcqOptions((prev) => [...prev, ""]);
   };
 
@@ -619,7 +623,7 @@ export function ManualQuestionComposer({
                   ? "選項（點擊圓點設為正解）"
                   : "Options (mark correct)"}
             </label>
-            {mcqOptions.length < 6 && (
+            {mcqOptions.length < MAX_OPTIONS && (
               <button
                 type="button"
                 onClick={handleAddMcqOption}

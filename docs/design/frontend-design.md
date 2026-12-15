@@ -95,3 +95,5 @@
 
 - **測驗文字共用 `MathText` 行內 KaTeX 與作答回饋綠紅語意色**：
   - **取捨**：題目、選項、解析原本以純文字輸出，題庫中的 `C_1 = U_1 × I_1` 等公式無法排版。改由 `frontend/src/components/MathText.tsx` 共用 `utils/markdown.ts` 的 `renderInlineMarkdown`（行內 `$...$` → KaTeX），不另起渲染管線；出題規則（`quiz_engine._question_rules` 的 `math`）同步要求 LLM 以 `$...$` 撰寫公式。作答回饋是 Studio Minimal 黑白灰色系的刻意例外：只有「答對＝emerald、答錯＝rose」兩種語意色（`QuizPanel` 的 `RESULT_CORRECT`／`RESULT_WRONG`，與熟練度圓點一致），並附 ✓／✗ 圖示，不靠顏色單獨傳達；題庫中是非題正解顯示為在地化的「正確／錯誤」。`QuestionBankManagerModal` 改以 Portal 掛到 `<body>`，避免從 `RevisionCardModal` 開啟時被外層容器裁切。
+- **題庫雙維度篩選（題型 × 難度）與不固定選項數**：
+  - **取捨**：題庫原本只有單選的題型 chip，題目一多就得逐題捲動。改為 `QuestionBankManagerModal` 內共用的 `FilterRow`：「題型」與「難度（★1–5，無標記歸為「未標」）」兩列各自可複選、附題數，空集合即「全部」，兩列之間取交集，並與文字搜尋疊加；全選自動回到「全部」以免狀態分叉。選項數不再固定 4 個：出題規則與 Prompt Bridge 範例改為「至少 2 個、依題目需要決定」，解析器本就接受任意長度的 `options`（`test_parser_keeps_any_number_of_options` 鎖定），手動出題上限放寬為 12 個（`MAX_OPTIONS`）以維持編輯器可用性。

@@ -40,7 +40,9 @@ export function QuestionBankManagerModal({
   const [view, setView] = useState<"list" | "create" | "edit" | "ai">("list");
   const [editingQuestion, setEditingQuestion] = useState<QuizQuestion | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [typeFilter, setTypeFilter] = useState<string>("all");
+  // Empty set = no filter on that dimension. Difficulty 0 stands for "unlabelled".
+  const [typeFilter, setTypeFilter] = useState<ReadonlySet<string>>(() => new Set());
+  const [diffFilter, setDiffFilter] = useState<ReadonlySet<number>>(() => new Set());
   const [deletingQuestion, setDeletingQuestion] = useState<QuizQuestion | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [unlinkingId, setUnlinkingId] = useState<string | null>(null);
@@ -97,15 +99,27 @@ export function QuestionBankManagerModal({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [view, deletingQuestion, onClose]);
 
-  const availableTypes = useMemo(() => {
-    const present = Array.from(new Set(questions.map((q) => q.type)));
-    return ["all", ...present];
+  const typeCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const q of questions) counts.set(q.type, (counts.get(q.type) ?? 0) + 1);
+    return counts;
+  }, [questions]);
+
+  const diffCounts = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const q of questions) {
+      const d = difficultyOf(q);
+      counts.set(d, (counts.get(d) ?? 0) + 1);
+    }
+    // Stars ascending, unlabelled (0) last.
+    return new Map([...counts].sort(([a], [b]) => (a || 9) - (b || 9)));
   }, [questions]);
 
   const filteredQuestions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return questions.filter((item) => {
-      if (typeFilter !== "all" && item.type !== typeFilter) return false;
+      if (typeFilter.size > 0 && !typeFilter.has(item.type)) return false;
+      if (diffFilter.size > 0 && !diffFilter.has(difficultyOf(item))) return false;
       if (!q) return true;
       return (
         item.prompt.toLowerCase().includes(q) ||
@@ -116,7 +130,7 @@ export function QuestionBankManagerModal({
         (item.reference_points || []).some((r) => r.toLowerCase().includes(q))
       );
     });
-  }, [questions, searchQuery, typeFilter]);
+  }, [questions, searchQuery, typeFilter, diffFilter]);
 
   const confirmDelete = async () => {
     if (!deletingQuestion?.id || deleteBusy) return;
@@ -308,25 +322,51 @@ export function QuestionBankManagerModal({
                     className="w-full pl-9 pr-4 py-2 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-xs text-zinc-900"
                   />
                 </div>
-                {availableTypes.length > 1 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {availableTypes.map((tp) => (
-                      <button
-                        key={tp}
-                        type="button"
-                        onClick={() => setTypeFilter(tp)}
-                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
-                          typeFilter === tp
-                            ? "bg-zinc-950 text-white border-zinc-950"
-                            : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-500"
-                        }`}
-                      >
-                        {getTypeLabel(tp)}
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
+
+              {questions.length > 0 && (
+                <div className="space-y-2">
+                  <FilterRow
+                    label={zh ? "題型" : "Type"}
+                    allLabel={zh ? "全部" : "All"}
+                    total={questions.length}
+                    entries={[...typeCounts].map(([tp, n]) => ({ key: tp, label: getTypeLabel(tp), count: n }))}
+                    selected={typeFilter}
+                    onChange={setTypeFilter}
+                  />
+                  <FilterRow
+                    label={zh ? "難度" : "Difficulty"}
+                    allLabel={zh ? "全部" : "All"}
+                    total={questions.length}
+                    entries={[...diffCounts].map(([d, n]) => ({
+                      key: d,
+                      label: d === 0 ? (zh ? "未標" : "Unrated") : "★".repeat(d),
+                      count: n,
+                    }))}
+                    selected={diffFilter}
+                    onChange={setDiffFilter}
+                  />
+                  {(typeFilter.size > 0 || diffFilter.size > 0) && (
+                    <div className="flex items-center gap-2 text-[11px] text-zinc-500">
+                      <span>
+                        {zh
+                          ? `顯示 ${filteredQuestions.length} / ${questions.length} 題`
+                          : `Showing ${filteredQuestions.length} of ${questions.length}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTypeFilter(new Set());
+                          setDiffFilter(new Set());
+                        }}
+                        className="underline underline-offset-2 hover:text-zinc-900 cursor-pointer"
+                      >
+                        {zh ? "清除篩選" : "Clear filters"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Question List */}
               {loading ? (
@@ -588,5 +628,66 @@ export function QuestionBankManagerModal({
       />
     </div>,
     document.body,
+  );
+}
+
+/** 1-5 stars, or 0 when the question has no valid difficulty label. */
+function difficultyOf(q: QuizQuestion): number {
+  return typeof q.difficulty === "number" && q.difficulty >= 1 && q.difficulty <= 5 ? q.difficulty : 0;
+}
+
+interface FilterEntry<K> {
+  key: K;
+  label: string;
+  count: number;
+}
+
+/** One labelled row of toggle chips; an empty selection means "all". */
+function FilterRow<K extends string | number>({
+  label,
+  allLabel,
+  total,
+  entries,
+  selected,
+  onChange,
+}: {
+  label: string;
+  allLabel: string;
+  total: number;
+  entries: FilterEntry<K>[];
+  selected: ReadonlySet<K>;
+  onChange: (next: ReadonlySet<K>) => void;
+}) {
+  const chip = (active: boolean) =>
+    `px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+      active ? "bg-zinc-950 text-white border-zinc-950" : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-500"
+    }`;
+  const toggle = (key: K) => {
+    const next = new Set(selected);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    // Selecting every value is the same as no filter.
+    onChange(next.size === entries.length ? new Set() : next);
+  };
+  return (
+    <div className="flex items-start gap-2">
+      <span className="shrink-0 w-10 pt-1.5 text-[11px] font-semibold text-zinc-500">{label}</span>
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label={label}>
+        <button type="button" aria-pressed={selected.size === 0} onClick={() => onChange(new Set())} className={chip(selected.size === 0)}>
+          {allLabel} <span className="opacity-60 font-mono">{total}</span>
+        </button>
+        {entries.map((e) => (
+          <button
+            key={String(e.key)}
+            type="button"
+            aria-pressed={selected.has(e.key)}
+            onClick={() => toggle(e.key)}
+            className={chip(selected.has(e.key))}
+          >
+            {e.label} <span className="opacity-60 font-mono">{e.count}</span>
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }

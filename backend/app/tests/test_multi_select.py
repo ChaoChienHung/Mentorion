@@ -1,4 +1,5 @@
 """Multiple-answer (multi_select) questions: schema, LLM/Prompt Bridge parsing, manual creation."""
+import json
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
@@ -6,6 +7,7 @@ from backend.app.schemas.quiz import MultiSelectQuestion, QuizQuestionItem
 from backend.app.domain.quiz_engine import (
     build_bridge_prompt,
     parse_pasted_questions,
+    _question_rules,
     validate_questions,
 )
 
@@ -149,3 +151,25 @@ def _run_export(client, sample_note_id):
     assert client.get(f"/api/notes/{sample_note_id}/questions/export?format=apkg").status_code == 422
     missing = client.get("/api/notes/999999/questions/export")
     assert missing.status_code == 404 and missing.json()["code"] == "not_found"
+
+
+def test_parser_keeps_any_number_of_options():
+    """Option counts are not fixed at four: 2, 7 and 8 options all survive parsing intact."""
+    seven = [f"opt {i}" for i in range(7)]
+    eight = [f"choice {i}" for i in range(8)]
+    text = json.dumps({"questions": [
+        {"type": "mcq", "prompt": "p1", "options": ["yes", "no"], "answer": "no", "explanation": "e"},
+        {"type": "mcq", "prompt": "p2", "options": seven, "answer": "opt 6", "explanation": "e"},
+        {"type": "multi_select", "prompt": "p3", "options": eight, "answers": ["choice 0", "choice 7"], "explanation": "e"},
+    ]})
+    questions, issues = parse_pasted_questions(text)
+    assert not issues
+    assert [len(q.options) for q in questions] == [2, 7, 8]
+    assert questions[1].answer == "opt 6"
+    assert questions[2].answers == ["choice 0", "choice 7"]
+
+
+def test_rules_do_not_fix_option_count():
+    for lang in ("en", "zh-Hant"):
+        rules = _question_rules(5, ["mcq", "multi_select"], None, None, rules_lang=lang)
+        assert "2-5" not in rules and "3-6" not in rules and "2–5" not in rules and "3–6" not in rules

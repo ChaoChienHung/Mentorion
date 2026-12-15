@@ -55,7 +55,7 @@ QUIZ_FUNCTION_DECLARATION = types.FunctionDeclaration(
                         "options": {
                             "type": "ARRAY",
                             "items": {"type": "STRING"},
-                            "description": "Required for mcq and multi_select: 2 to 6 answer choices.",
+                            "description": "Required for mcq and multi_select: at least 2 answer choices, as many as the question needs (not fixed at 4).",
                         },
                         "blanks": {
                             "type": "ARRAY",
@@ -172,8 +172,8 @@ _RULES_TEXT: Dict[str, Dict[str, str]] = {
     "en": {
         "intro": "You are an expert spaced-repetition tutor. Generate {count} high-signal active-recall questions from the study note below.\n",
         "types": "Allowed question types: [{types}].\n",
-        "mcq": "- For `mcq`, choose an appropriate number of options (2-5) and ensure `answer` matches one option verbatim.\n",
-        "multi": "- For `multi_select`, give 3-6 options and list EVERY correct option verbatim in `answers` (one or more; e.g. all synonyms of a word). Say in the prompt that more than one may be correct.\n",
+        "mcq": "- For `mcq`, there is no fixed number of options: give as many as the question needs (at least 2; do not default to 4) and ensure `answer` matches one option verbatim.\n",
+        "multi": "- For `multi_select`, there is no fixed number of options either (at least 2, as many as the concept needs); list EVERY correct option verbatim in `answers` (one or more; e.g. all synonyms of a word). Say in the prompt that more than one may be correct.\n",
         "blank": "- For `fill_in_blank`, use `___` for each blank in `prompt` and provide the exact ordered answers in `blanks`.\n",
         "essay": "- For `short_essay` or `essay`, provide clear `reference_points` and `rubric` criteria.\n",
         "levels": "- Assign each question an integer difficulty from 1 to 5 (1=basic recall, 2=elementary, 3=application, 4=analysis, 5=hard synthesis).\n",
@@ -190,8 +190,8 @@ _RULES_TEXT: Dict[str, Dict[str, str]] = {
     "zh-Hant": {
         "intro": "你是一位專精間隔重複學習的導師。請根據下方的學習筆記，出 {count} 題高品質的主動回想題目。\n",
         "types": "允許的題型：[{types}]。\n",
-        "mcq": "- `mcq`（選擇題）：選項數量 2–5 個，`answer` 必須與其中一個選項一字不差。\n",
-        "multi": "- `multi_select`（多選題）：選項 3–6 個，`answers` 列出所有正確選項（一個或多個，例如某詞的所有同義詞），每個都要與選項一字不差；題目中要註明可能不只一個正確答案。\n",
+        "mcq": "- `mcq`（選擇題）：選項數量不固定，依題目需要決定（至少 2 個，不必預設 4 個），`answer` 必須與其中一個選項一字不差。\n",
+        "multi": "- `multi_select`（多選題）：選項數量同樣不固定（至少 2 個，依概念需要決定），`answers` 列出所有正確選項（一個或多個，例如某詞的所有同義詞），每個都要與選項一字不差；題目中要註明可能不只一個正確答案。\n",
         "blank": "- `fill_in_blank`（填空題）：在 `prompt` 中每個空格用 `___` 表示，並在 `blanks` 依序列出每格的正確答案。\n",
         "essay": "- `short_essay` 或 `essay`（申論題）：提供清楚的 `reference_points`（參考要點）與 `rubric`（評分標準）。\n",
         "levels": "- 每題標上 1–5 的整數難度（1=基本記憶、2=基礎、3=應用、4=分析、5=高難度綜合）。\n",
@@ -473,8 +473,8 @@ def grade_essay_via_function_calling(
 # ---------------------------------------------------------------------------
 
 _BRIDGE_EXAMPLES: Dict[str, Dict[str, Any]] = {
-    "mcq": {"type": "mcq", "difficulty": 3, "prompt": "...", "options": ["...", "...", "...", "..."], "answer": "(one option, verbatim)", "explanation": "..."},
-    "multi_select": {"type": "multi_select", "difficulty": 3, "prompt": "... (select all that apply)", "options": ["...", "...", "...", "..."], "answers": ["(every correct option, verbatim)"], "explanation": "..."},
+    "mcq": {"type": "mcq", "difficulty": 3, "prompt": "...", "options": ["...", "...", "(as many options as the question needs)"], "answer": "(one option, verbatim)", "explanation": "..."},
+    "multi_select": {"type": "multi_select", "difficulty": 3, "prompt": "... (select all that apply)", "options": ["...", "...", "(as many options as the question needs)"], "answers": ["(every correct option, verbatim)"], "explanation": "..."},
     "fill_in_blank": {"type": "fill_in_blank", "difficulty": 2, "prompt": "... ___ ...", "blanks": ["(answer for each ___, in order)"], "explanation": "..."},
     "true_false": {"type": "true_false", "difficulty": 2, "prompt": "...", "answer": True, "explanation": "..."},
     "short_answer": {"type": "short_answer", "difficulty": 3, "prompt": "...", "answer": "...", "rubric": ["..."], "explanation": "..."},
