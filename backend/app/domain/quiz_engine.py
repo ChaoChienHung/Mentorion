@@ -11,7 +11,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from ..core.ai_client import create_gemini_client
 from ..core.config import settings
-from ..core.llm import ToolSpec, require_active_provider
+from ..core.llm import BaseLLMProvider, ToolSpec, require_active_provider
 from ..schemas.quiz import (
     EssayGradeResponse,
     QuestionSource,
@@ -614,4 +614,133 @@ def parse_pasted_questions(text: str) -> tuple[List[QuizQuestionItem], List[Dict
                     field = "answer"
                 issues.append({"index": i + 1, "field": field, "message": message})
     return questions, issues
+
+
+def build_question_explain_prompt(
+    *,
+    title: str,
+    content: str = "",
+    question_type: QuestionType,
+    prompt: str,
+    options: Sequence[str] = (),
+    correct_answer: str = "",
+    user_answer: str = "",
+    is_correct: Optional[bool] = None,
+    existing_explanation: str = "",
+    followup_question: str = "",
+    language: Optional[str] = "zh-Hant",
+) -> str:
+    """Build a detailed, tutor-style explanation prompt for a specific answered question."""
+    zh = (language or "zh-Hant") == "zh-Hant"
+    clean_options = [str(o).strip() for o in options if str(o).strip()]
+    note_excerpt = (content or "").strip()[:8000]
+
+    if is_correct is True:
+        status_label = "答對（想確認背後原理或釐清細節）" if zh else "Correct (confirming understanding)"
+    elif is_correct is False:
+        status_label = "答錯（請重點指出誤區）" if zh else "Incorrect (highlight misconception)"
+    else:
+        status_label = "已完成作答 / 查看解析" if zh else "Answered / Reviewing"
+
+    options_block = (
+        "\n".join(f"{chr(65 + i)}. {opt}" for i, opt in enumerate(clean_options))
+        if clean_options
+        else ("（無固定選項）" if zh else "(no discrete options)")
+    )
+
+    if zh:
+        parts = [
+            "你是一位專精概念釐清與主動回想學習的 AI 導師。學生剛做完下方題目，請提供清楚、深入但好讀的解析。\n",
+            "## 回答要求",
+            "1. **正解成立原因**：用核心概念與因果鏈（可用 `A -> B -> C`）說清楚為什麼正確答案對；若有數學公式請用 LaTeX（`$...$` / `$$...$$`）。",
+            "2. **選項辨析／誤區拆解**：若有選項，逐一說明其餘干擾選項錯在哪裡；若學生答錯，特別針對學生的作答指出可能的混淆點。",
+            "3. **忠於筆記與事實**：結合下方筆記重點說明，不要捏造。",
+        ]
+        if followup_question.strip():
+            parts.append("4. **優先回應學生追問**：先或單獨用小節明確回答「學生追問」。")
+        parts.extend(
+            [
+                "5. 全程使用繁體中文（專有名詞可保留英文對照），以清楚的 Markdown 條列呈現。",
+                "",
+                "## 題目資訊",
+                f"- 題型：`{question_type}`",
+                f"- 題目：{prompt.strip()}",
+                f"- 選項：\n{options_block}",
+                f"- 正確答案／參考要點：{correct_answer.strip() or '（見解析）'}",
+                f"- 學生作答：{user_answer.strip() or '（未作答／直接看解答）'}（狀態：{status_label}）",
+            ]
+        )
+        if existing_explanation.strip():
+            parts.append(f"- 題庫既有簡短解析：{existing_explanation.strip()}")
+        if followup_question.strip():
+            parts.append(f"- **學生追問**：{followup_question.strip()}")
+        parts.extend(["", f"## 所屬筆記：{title.strip() or '學習筆記'}"])
+        parts.append(note_excerpt or "（本次未附帶筆記原文，請依題目與既有概念作答）")
+        return "\n".join(parts)
+
+    parts = [
+        "You are an expert study tutor. The learner just completed the question below—provide a clear, rigorous explanation.\n",
+        "## Instructions",
+        "1. **Why the correct answer holds**: Explain the core concept and causal chain (`A -> B -> C` where helpful). Format math in LaTeX (`$...$` / `$$...$$`).",
+        "2. **Distractors & misconception**: If options exist, explain why each distractor fails; if the learner answered incorrectly, directly diagnose the likely misconception behind their answer.",
+        "3. **Grounded & accurate**: Connect back to the note context and never fabricate facts.",
+    ]
+    if followup_question.strip():
+        parts.append("4. **Address the learner's follow-up directly**: Give a clear, dedicated answer to their specific follow-up question.")
+    parts.extend(
+        [
+            "5. Respond strictly in English using clean Markdown bullets.",
+            "",
+            "## Question Context",
+            f"- Type: `{question_type}`",
+            f"- Prompt: {prompt.strip()}",
+            f"- Options:\n{options_block}",
+            f"- Correct Answer / Key Points: {correct_answer.strip() or '(see explanation)'}",
+            f"- Learner's Answer: {user_answer.strip() or '(none / revealed directly)'} (Status: {status_label})",
+        ]
+    )
+    if existing_explanation.strip():
+        parts.append(f"- Existing brief explanation: {existing_explanation.strip()}")
+    if followup_question.strip():
+        parts.append(f"- **Learner Follow-up**: {followup_question.strip()}")
+    parts.extend(["", f"## Source Note: {title.strip() or 'Study Note'}"])
+    parts.append(note_excerpt or "(Note body omitted; rely on question context and domain knowledge.)")
+    return "\n".join(parts)
+
+
+def explain_question_via_llm(
+    *,
+    title: str,
+    content: str = "",
+    question_type: QuestionType,
+    prompt: str,
+    options: Sequence[str] = (),
+    correct_answer: str = "",
+    user_answer: str = "",
+    is_correct: Optional[bool] = None,
+    existing_explanation: str = "",
+    followup_question: str = "",
+    language: Optional[str] = "zh-Hant",
+    provider: Optional[BaseLLMProvider] = None,
+    model: Optional[str] = None,
+) -> str:
+    """Invoke the active LLM provider (`BaseLLMProvider`) to generate a detailed explanation for one question."""
+    active_provider = provider or require_active_provider()
+    explain_prompt = build_question_explain_prompt(
+        title=title,
+        content=content,
+        question_type=question_type,
+        prompt=prompt,
+        options=options,
+        correct_answer=correct_answer,
+        user_answer=user_answer,
+        is_correct=is_correct,
+        existing_explanation=existing_explanation,
+        followup_question=followup_question,
+        language=language,
+    )
+    text = active_provider.generate_text(prompt=explain_prompt, temperature=0.3, model=model).strip()
+    if not text:
+        raise RuntimeError("LLM returned an empty explanation.")
+    return text
 

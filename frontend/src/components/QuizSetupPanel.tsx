@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Minus, Play, Plus, Shuffle, Target } from "lucide-react";
 import type { MentorionLang } from "../i18n";
 import type { QuestionMasteryItem, QuizQuestion } from "../types";
@@ -62,24 +62,19 @@ export function QuizSetupPanel({
     return TYPE_ORDER.filter((t) => present.has(t));
   }, [questions]);
 
-  const [enabledTypes, setEnabledTypes] = useState<QuizQuestion["type"][]>(() => {
+  const [rawEnabledTypes, setRawEnabledTypes] = useState<QuizQuestion["type"][] | null>(null);
+
+  const enabledTypes = useMemo(() => {
     const defaults = availableTypes.filter((t) =>
       ["mcq", "multi_select", "true_false", "fill_in_blank"].includes(t),
     );
-    return defaults.length > 0 ? defaults : availableTypes;
-  });
-
-  // Re-sync enabledTypes when a different question bank loads
-  useEffect(() => {
-    setEnabledTypes((curr) => {
-      const stillValid = curr.filter((t) => availableTypes.includes(t));
-      if (stillValid.length > 0) return stillValid;
-      const defaults = availableTypes.filter((t) =>
-        ["mcq", "multi_select", "true_false", "fill_in_blank"].includes(t),
-      );
-      return defaults.length > 0 ? defaults : availableTypes;
-    });
-  }, [availableTypes]);
+    const fallback = defaults.length > 0 ? defaults : availableTypes;
+    if (rawEnabledTypes === null) return fallback;
+    const stillValid = rawEnabledTypes.filter((t) => availableTypes.includes(t));
+    // Preserve intentional "all unchecked" (`[]`), while re-defaulting if prior picks vanished on a new bank.
+    if (rawEnabledTypes.length > 0 && stillValid.length === 0) return fallback;
+    return stillValid;
+  }, [rawEnabledTypes, availableTypes]);
 
   const [orderMode, setOrderMode] = useState<QuizOrderMode>("shuffle");
   const [selectionMode, setSelectionMode] = useState<QuizDifficultySelectionMode>("mixed");
@@ -115,7 +110,7 @@ export function QuizSetupPanel({
 
   const [enabledStars, setEnabledStars] = useState<StarBucketKey[]>([1, 2, 3, 4, 5, 0]);
   const [totalCount, setTotalCount] = useState<number>(10);
-  const [starQuotas, setStarQuotas] = useState<Record<StarBucketKey, number>>({
+  const [rawStarQuotas, setStarQuotas] = useState<Record<StarBucketKey, number>>({
     0: 0,
     1: 0,
     2: 0,
@@ -124,21 +119,13 @@ export function QuizSetupPanel({
     5: 0,
   });
 
-  // Clamp starQuotas whenever starCounts change
-  useEffect(() => {
-    setStarQuotas((prev) => {
-      let changed = false;
-      const next = { ...prev };
-      for (const k of STAR_KEYS) {
-        const clamped = Math.min(prev[k] || 0, starCounts[k]);
-        if (clamped !== prev[k]) {
-          next[k] = clamped;
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [starCounts]);
+  const starQuotas = useMemo(() => {
+    const clamped: Record<StarBucketKey, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    for (const k of STAR_KEYS) {
+      clamped[k] = Math.min(rawStarQuotas[k] || 0, starCounts[k]);
+    }
+    return clamped;
+  }, [rawStarQuotas, starCounts]);
 
   const mixedPoolCount = useMemo(
     () =>
@@ -160,9 +147,10 @@ export function QuizSetupPanel({
   const effectiveCount = selectionMode === "mixed" ? clampedMixedCount : perStarTotal;
 
   const toggleType = (typeId: QuizQuestion["type"]) => {
-    setEnabledTypes((prev) =>
-      prev.includes(typeId) ? prev.filter((t) => t !== typeId) : [...prev, typeId],
-    );
+    setRawEnabledTypes((prev) => {
+      const base = prev ?? enabledTypes;
+      return base.includes(typeId) ? base.filter((t) => t !== typeId) : [...base, typeId];
+    });
   };
 
   const toggleStar = (star: StarBucketKey) => {

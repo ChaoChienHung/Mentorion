@@ -58,14 +58,14 @@
 - 難度支援 `1–5` 顆星整數（`1`–`5`）；向下相容舊字串（`beginner → 2★`、`medium → 3★`、`hard → 4★`），未標記題目保留為 `null`。
 - 每次建立測驗時，所有 `mcq` 題目的選項陣列皆透過 Fisher–Yates 洗牌，使正確與干擾選項位置不固定。
 
-### 3.2 單題熟練度啟發式與批次寫入
+### 3.2 單題熟練度啟發式與逐題即時寫入
 
 - 單題熟練度記錄於 SQLite `question_mastery` 與 `question_attempts`（絕不寫入唯讀外部 vault 或污染 `questions.json`）。
 - **純對錯啟發式（`0–5`）**：
   - 答對（選擇／是非／填空正確、簡答／開放／申論題 AI 判定 `is_correct == true`，或無 LLM 時／直接查看答案後自評「答對」）：`mastery_score = min(5, mastery_score + 1)`。
   - 答錯（或 AI 判定 `is_correct == false`、自由作答自評「未熟」）：`mastery_score = max(0, mastery_score - 1)`。
   - 題卡標題列以彩色圓點呈現目前熟練度（灰 `未練過`、紅 `不熟 1–2/5`、黃 `模糊 3/5`、綠 `精熟 4–5/5`）。
-- **按提交才入帳**：作答期間僅在前端暫存結果並預覽豆豆變化，按下「提交本次測驗結果」才呼叫 `POST /api/questions/attempts/batch` 原子寫入 `question_attempts`、更新 `question_mastery` 與 Stats 統計（未提交離開會跳防呆提醒）。
+- **逐題即時入帳，任務整輪才結算**：每解完一題（鎖定作答結果或自由題自我檢核／AI 批改完成後）前端即立刻呼叫 `POST /api/questions/attempt` 寫入 `question_attempts`、更新 `question_mastery` 與題卡熟練度圓點（若單題儲存失敗，於結束時再透過 `POST /api/questions/attempts/batch` 補送，不重複入帳）；即使中途切回筆記查閱也不會遺失已作答題目的熟練度，而整輪複習任務評價（SM-2）或 `Practice` 任務紀錄仍於按下「完成本次測驗」後才結算。
 
 ### 3.3 單題可複習題目池與排序（不綁定任務 Pattern）
 
@@ -92,7 +92,7 @@
   - 呼叫 `POST /api/quiz/pool` 彙整選定筆記的題目與單題熟練度，依 `last_practiced_at` + `mastery_score` 過濾出當日可複習的題目池，合併後洗牌或依熟練度優先排序。
   - 若該筆記目前綁定有 Revision 任務，題卡顯示其對應排程 Pattern（Pattern A `2ⁿ` / Pattern B `3ⁿ` / Pattern C `SM-2`）；若無 Revision 任務，則顯示 `SM-2`，題卡同時標註來源筆記名稱。
 - **結算與紀錄**：
-  - 按「提交本次測驗結果」透過 `POST /api/questions/attempts/batch` 將作答批次寫入各題真正所屬筆記的 `question_attempts` 與 `question_mastery`，更新 Stats 完成題數與 1★–5★ 分佈。
+  - 作答期間每題已透過 `POST /api/questions/attempt` 即時更新各題真正所屬筆記的 `question_attempts` 與 `question_mastery`；按「完成本次測驗」後彙整本輪準確率與 Stats 分佈（僅對尚未入帳的題目以 `attempts/batch` 補送），整輪結束後才將任務計為完成。
   - 提交後一鍵於 Calendar 寫入一筆今日已完成的 `Practice` 任務（`note_id: null`，標示為「綜合強化練習 · Interleaved Recall」，計入 `+1 pt`，且不污染筆記庫目錄或 `totalNotes`），不改動各筆記既有的 Revision 排程日期。
 
 ### 4.3 集中題庫管理模式（Question Bank Manager）

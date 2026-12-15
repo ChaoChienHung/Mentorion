@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MathText } from "./MathText";
 import { Check, CheckCircle2, Loader2, Lock, Send, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import type { Note, QuestionMasteryItem, QuizQuestion } from "../types";
@@ -6,6 +6,8 @@ import type { MentorionLang } from "../i18n";
 import { toLocalDateStr } from "../utils/date";
 import { isMultiSelectCorrect } from "../utils/quizSelection";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
+import { QuestionExplainDrawer } from "./QuestionExplainDrawer";
+import { QuestionRemediateDrawer } from "./QuestionRemediateDrawer";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 
 // Answer feedback is the one place Studio Minimal uses color: green for the correct
@@ -142,14 +144,16 @@ export function QuizPanel({
   const [gradingIdx, setGradingIdx] = useState<number | null>(null);
   const [socraticByIdx, setSocraticByIdx] = useState<Record<number, SocraticState>>({});
   const [socraticLoadingIdx, setSocraticLoadingIdx] = useState<number | null>(null);
-  const [remediatingIdx, setRemediatingIdx] = useState<number | null>(null);
+  const [activeToolByIdx, setActiveToolByIdx] = useState<Record<number, "explain" | "remediate" | null>>({});
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [llmAvailable, setLlmAvailable] = useState<boolean>(true);
 
   const [pendingOutcomes, setPendingOutcomes] = useState<Record<number, { is_correct: boolean }>>({});
+  const [savedIndices, setSavedIndices] = useState<Record<number, boolean>>({});
+  const savedIdxRef = useRef<Set<number>>(new Set());
+  const savingIdxRef = useRef<Set<number>>(new Set());
   const [submittingSession, setSubmittingSession] = useState(false);
   const [sessionSubmitted, setSessionSubmitted] = useState(false);
-  const [pendingLeaveAction, setPendingLeaveAction] = useState<null | "close" | "setup">(null);
   const [loggingPractice, setLoggingPractice] = useState(false);
   const [practiceLogged, setPracticeLogged] = useState(false);
 
@@ -194,9 +198,12 @@ export function QuizPanel({
     setFibDrafts({});
     setEssayGrades({});
     setSocraticByIdx({});
+    setActiveToolByIdx({});
     setPendingOutcomes({});
+    setSavedIndices({});
+    savedIdxRef.current.clear();
+    savingIdxRef.current.clear();
     setSessionSubmitted(false);
-    setPendingLeaveAction(null);
     setPracticeLogged(false);
   };
 
@@ -261,9 +268,29 @@ export function QuizPanel({
     void loadQuestions(false);
   }, [initialQuestions, loadQuestions]);
 
-  const recordAttempt = (
+  const buildAttemptPayload = (
     idx: number,
-    _q: QuizQuestion,
+    q: QuizQuestion,
+    isCorrect: boolean,
+    masteryRating?: number,
+  ) => {
+    const qid = q.id || `temp_${q.owner_note_id ?? note.id}_${idx}`;
+    return {
+      note_id: q.owner_note_id ?? note.id,
+      question_id: qid,
+      difficulty_stars:
+        typeof q.difficulty === "number" && q.difficulty >= 1 && q.difficulty <= 5
+          ? Math.round(q.difficulty)
+          : null,
+      is_correct: isCorrect,
+      ...(typeof masteryRating === "number" ? { mastery_rating: masteryRating } : {}),
+      mode,
+    };
+  };
+
+  const recordAttempt = async (
+    idx: number,
+    q: QuizQuestion,
     opts: { is_correct?: boolean; mastery_rating?: number },
   ) => {
     let resolvedCorrect: boolean | null = null;
@@ -274,12 +301,44 @@ export function QuizPanel({
     }
     if (resolvedCorrect === null) return;
     setPendingOutcomes((prev) => ({ ...prev, [idx]: { is_correct: resolvedCorrect } }));
+
+    if (savedIdxRef.current.has(idx) || savingIdxRef.current.has(idx)) return;
+    savingIdxRef.current.add(idx);
+    const payload = buildAttemptPayload(idx, q, resolvedCorrect, opts.mastery_rating);
+
+    try {
+      const res = await fetch("/api/questions/attempt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || "Failed to save question attempt");
+      }
+      const data = await res.json();
+      savedIdxRef.current.add(idx);
+      setSavedIndices((prev) => ({ ...prev, [idx]: true }));
+      setMasteryMap((prev) => ({
+        ...prev,
+        [payload.question_id]: {
+          mastery_score: Number(data.mastery_score ?? 0),
+          attempts: Number(data.attempts ?? 1),
+          correct_count: Number(data.correct_count ?? (resolvedCorrect ? 1 : 0)),
+          last_practiced_at: data.last_practiced_at ?? null,
+          next_review_date: data.next_review_date ?? null,
+        },
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      savingIdxRef.current.delete(idx);
+    }
   };
 
   const handleRequestLeave = (target: "close" | "setup") => {
     if (stage === "quiz" && Object.keys(pendingOutcomes).length > 0 && !sessionSubmitted) {
-      setPendingLeaveAction(target);
-      return;
+      void onStatsChanged?.();
     }
     if (target === "setup") {
       setStage("setup");
@@ -303,39 +362,41 @@ export function QuizPanel({
       accuracyPct >= 90 ? 5 : accuracyPct >= 75 ? 4 : accuracyPct >= 55 ? 3 : accuracyPct >= 35 ? 2 : 1;
 
     try {
-      const items = entries.map(([rawIdx, outcome]) => {
-        const idx = Number(rawIdx);
-        const q = displayedQuestions[idx];
-        const qid = q?.id || `temp_${q?.owner_note_id ?? note.id}_${idx}`;
-        return {
-          note_id: q?.owner_note_id ?? note.id,
-          question_id: qid,
-          difficulty_stars:
-            typeof q?.difficulty === "number" && q.difficulty >= 1 && q.difficulty <= 5
-              ? Math.round(q.difficulty)
-              : null,
-          is_correct: outcome.is_correct,
-          mode,
-        };
-      });
+      // Only flush items not already saved per-question (e.g. after a transient error) to avoid double-counting.
+      const unsavedEntries = entries.filter(([rawIdx]) => !savedIdxRef.current.has(Number(rawIdx)));
+      if (unsavedEntries.length > 0) {
+        const items = unsavedEntries.map(([rawIdx, outcome]) => {
+          const idx = Number(rawIdx);
+          const q = displayedQuestions[idx];
+          return buildAttemptPayload(idx, q, outcome.is_correct);
+        });
 
-      const res = await fetch("/api/questions/attempts/batch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items }),
-      });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.detail || "Failed to submit quiz results");
+        const res = await fetch("/api/questions/attempts/batch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ items }),
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || "Failed to submit quiz results");
+        }
+        const data = await res.json();
+        for (const [rawIdx] of unsavedEntries) {
+          const idx = Number(rawIdx);
+          savedIdxRef.current.add(idx);
+        }
+        setSavedIndices((prev) => {
+          const next = { ...prev };
+          for (const [rawIdx] of unsavedEntries) next[Number(rawIdx)] = true;
+          return next;
+        });
+        if (data && data.mastery) {
+          setMasteryMap((prev) => ({
+            ...prev,
+            ...(data.mastery as Record<string, QuestionMasteryItem>),
+          }));
+        }
       }
-      const data = await res.json();
-      if (data && data.mastery) {
-        setMasteryMap((prev) => ({
-          ...prev,
-          ...(data.mastery as Record<string, QuestionMasteryItem>),
-        }));
-      }
-      setPendingLeaveAction(null);
       setSessionSubmitted(true);
       onSessionSubmitted?.({
         answered: answeredCount,
@@ -443,35 +504,6 @@ export function QuizPanel({
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSocraticLoadingIdx(null);
-    }
-  };
-
-  const handleRemediate = async (idx: number, q: QuizQuestion, userAnswer: string, gapNotes = "") => {
-    setRemediatingIdx(idx);
-    setError(null);
-    try {
-      const res = await fetch("/api/coach/remediate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          note_id: note.id,
-          missed_prompt: q.prompt,
-          user_answer: userAnswer,
-          gap_notes: gapNotes,
-          count: 2,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Failed to generate remediation questions");
-      const added = (data.added_questions || []) as QuizQuestion[];
-      if (added.length > 0) {
-        setQuestions((prev) => [...prev, ...added]);
-        setSessionQuestions((prev) => [...prev, ...added]);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setRemediatingIdx(null);
     }
   };
 
@@ -605,42 +637,6 @@ export function QuizPanel({
         />
       )}
 
-      {/* Unsaved Quiz Warning Banner */}
-      {pendingLeaveAction && (
-        <div className="rounded-xl border border-zinc-900 bg-zinc-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <span className="font-medium text-zinc-900">
-            {zh
-              ? `尚有 ${Object.keys(pendingOutcomes).length} 題未提交，離開將不記錄本次作答。`
-              : `You have ${Object.keys(pendingOutcomes).length} unsubmitted answer(s); leaving will discard them.`}
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setPendingLeaveAction(null)}
-              className="px-3 py-1.5 rounded-lg bg-zinc-950 text-white font-medium cursor-pointer"
-            >
-              {zh ? "繼續作答" : "Keep Answering"}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const target = pendingLeaveAction;
-                setPendingLeaveAction(null);
-                resetSessionInteractions();
-                if (target === "setup") {
-                  setStage("setup");
-                } else {
-                  onClose();
-                }
-              }}
-              className="px-3 py-1.5 rounded-lg border border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 font-medium cursor-pointer"
-            >
-              {zh ? "捨棄並離開" : "Discard & Leave"}
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* UNIFIED STAGE B: ACTIVE QUIZ QUESTIONS */}
       {stage === "quiz" && displayedQuestions.length > 0 && (
         <div className="space-y-4">
@@ -666,11 +662,11 @@ export function QuizPanel({
             const isFreeText =
               q.type === "short_answer" || q.type === "open" || isEssay;
             const grade = essayGrades[idx];
-            const qid = q.id || `temp_${note.id}_${idx}`;
+            const qid = q.id || `temp_${q.owner_note_id ?? note.id}_${idx}`;
             const qMastery = masteryMap[qid];
             const pendingOutcome = pendingOutcomes[idx];
             const displayScore =
-              pendingOutcome && !sessionSubmitted
+              pendingOutcome && !savedIndices[idx] && !sessionSubmitted
                 ? pendingOutcome.is_correct
                   ? Math.min(5, (qMastery?.mastery_score ?? 0) + 1)
                   : Math.max(0, (qMastery?.mastery_score ?? 0) - 1)
@@ -740,32 +736,43 @@ export function QuizPanel({
                     {q.options.map((opt) => {
                       const isPicked = chosen === opt;
                       const isCorrect = opt === String(q.answer);
+                      const optionClasses = `w-full flex items-center justify-between px-4 py-3 rounded-xl border text-left text-[14px] transition-colors ${
+                        isRevealed ? "select-text cursor-text" : "cursor-pointer"
+                      } ${
+                        isRevealed && isCorrect
+                          ? RESULT_CORRECT
+                          : isPicked && isRevealed && !isCorrect
+                            ? RESULT_WRONG
+                            : isRevealed
+                              ? "bg-white border-zinc-200 text-zinc-500"
+                              : "bg-white border-zinc-200 hover:border-zinc-400 text-zinc-800"
+                      }`;
+                      const inner = (
+                        <>
+                          <MathText text={opt} />
+                          {isRevealed && isCorrect && <Check size={15} className="shrink-0" />}
+                          {isRevealed && isPicked && !isCorrect && <X size={15} className="shrink-0" />}
+                        </>
+                      );
+                      if (isRevealed) {
+                        return (
+                          <div key={opt} className={optionClasses}>
+                            {inner}
+                          </div>
+                        );
+                      }
                       return (
                         <button
                           key={opt}
                           type="button"
-                          disabled={isRevealed}
                           onClick={() => {
-                            if (isRevealed) return;
                             setSelectedAnswers((prev) => ({ ...prev, [idx]: opt }));
                             setRevealed((prev) => ({ ...prev, [idx]: true }));
                             void recordAttempt(idx, q, { is_correct: isCorrect });
                           }}
-                          className={`w-full flex items-center justify-between px-4 py-3 rounded-xl border text-left text-[14px] transition-colors ${
-                            isRevealed ? "cursor-default" : "cursor-pointer"
-                          } ${
-                            isRevealed && isCorrect
-                              ? RESULT_CORRECT
-                              : isPicked && isRevealed && !isCorrect
-                                ? RESULT_WRONG
-                                : isRevealed
-                                  ? "bg-white border-zinc-200 text-zinc-500"
-                                  : "bg-white border-zinc-200 hover:border-zinc-400 text-zinc-800"
-                          }`}
+                          className={optionClasses}
                         >
-                          <MathText text={opt} />
-                          {isRevealed && isCorrect && <Check size={15} className="shrink-0" />}
-                          {isRevealed && isPicked && !isCorrect && <X size={15} className="shrink-0" />}
+                          {inner}
                         </button>
                       );
                     })}
@@ -780,37 +787,21 @@ export function QuizPanel({
                     {q.options.map((opt) => {
                       const picked = (multiDrafts[idx] || []).includes(opt);
                       const isCorrect = (q.answers || []).includes(opt);
-                      return (
-                        <button
-                          key={opt}
-                          type="button"
-                          role="checkbox"
-                          aria-checked={picked}
-                          disabled={isRevealed}
-                          onClick={() => {
-                            if (isRevealed) return;
-                            setMultiDrafts((prev) => {
-                              const cur = prev[idx] || [];
-                              return {
-                                ...prev,
-                                [idx]: cur.includes(opt) ? cur.filter((o) => o !== opt) : [...cur, opt],
-                              };
-                            });
-                          }}
-                          className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-left text-[14px] transition-colors ${
-                            isRevealed ? "cursor-default" : "cursor-pointer"
-                          } ${
-                            isRevealed && isCorrect
-                              ? RESULT_CORRECT
-                              : isRevealed && picked && !isCorrect
-                                ? RESULT_WRONG
-                                : isRevealed
-                                  ? "bg-white border-zinc-200 text-zinc-500"
-                                  : picked
-                                    ? "bg-zinc-100 border-zinc-900 text-zinc-950"
-                                    : "bg-white border-zinc-200 hover:border-zinc-400 text-zinc-800"
-                          }`}
-                        >
+                      const optionClasses = `w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-left text-[14px] transition-colors ${
+                        isRevealed ? "select-text cursor-text" : "cursor-pointer"
+                      } ${
+                        isRevealed && isCorrect
+                          ? RESULT_CORRECT
+                          : isRevealed && picked && !isCorrect
+                            ? RESULT_WRONG
+                            : isRevealed
+                              ? "bg-white border-zinc-200 text-zinc-500"
+                              : picked
+                                ? "bg-zinc-100 border-zinc-900 text-zinc-950"
+                                : "bg-white border-zinc-200 hover:border-zinc-400 text-zinc-800"
+                      }`;
+                      const inner = (
+                        <>
                           <span className="flex items-center gap-3">
                             <span
                               className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
@@ -822,8 +813,35 @@ export function QuizPanel({
                             <MathText text={opt} />
                           </span>
                           {isRevealed && isCorrect && !picked && (
-                            <span className="text-[11px] font-mono">{zh ? "漏選" : "missed"}</span>
+                            <span className="text-[11px] font-mono shrink-0">{zh ? "漏選" : "missed"}</span>
                           )}
+                        </>
+                      );
+                      if (isRevealed) {
+                        return (
+                          <div key={opt} className={optionClasses}>
+                            {inner}
+                          </div>
+                        );
+                      }
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          role="checkbox"
+                          aria-checked={picked}
+                          onClick={() => {
+                            setMultiDrafts((prev) => {
+                              const cur = prev[idx] || [];
+                              return {
+                                ...prev,
+                                [idx]: cur.includes(opt) ? cur.filter((o) => o !== opt) : [...cur, opt],
+                              };
+                            });
+                          }}
+                          className={optionClasses}
+                        >
+                          {inner}
                         </button>
                       );
                     })}
@@ -910,30 +928,37 @@ export function QuizPanel({
                     {(["true", "false"] as const).map((val) => {
                       const isCorrect = String(q.answer) === val;
                       const isPicked = chosen === val;
+                      const optionClasses = `px-5 py-2.5 rounded-xl border text-sm font-medium transition-colors ${
+                        isRevealed ? "select-text cursor-text" : "cursor-pointer"
+                      } ${
+                        isRevealed && isCorrect
+                          ? RESULT_CORRECT
+                          : isPicked && isRevealed && !isCorrect
+                            ? RESULT_WRONG
+                            : isRevealed
+                              ? "bg-white border-zinc-200 text-zinc-500"
+                              : "bg-white border-zinc-200 hover:border-zinc-400 text-zinc-800"
+                      }`;
+                      const label = val === "true" ? (zh ? "正確" : "True") : zh ? "錯誤" : "False";
+                      if (isRevealed) {
+                        return (
+                          <div key={val} className={optionClasses}>
+                            {label}
+                          </div>
+                        );
+                      }
                       return (
                         <button
                           key={val}
                           type="button"
-                          disabled={isRevealed}
                           onClick={() => {
-                            if (isRevealed) return;
                             setSelectedAnswers((prev) => ({ ...prev, [idx]: val }));
                             setRevealed((prev) => ({ ...prev, [idx]: true }));
                             void recordAttempt(idx, q, { is_correct: isCorrect });
                           }}
-                          className={`px-5 py-2.5 rounded-xl border text-sm font-medium transition-colors ${
-                            isRevealed ? "cursor-default" : "cursor-pointer"
-                          } ${
-                            isRevealed && isCorrect
-                              ? RESULT_CORRECT
-                              : isPicked && isRevealed && !isCorrect
-                                ? RESULT_WRONG
-                                : isRevealed
-                                  ? "bg-white border-zinc-200 text-zinc-500"
-                                  : "bg-white border-zinc-200 hover:border-zinc-400 text-zinc-800"
-                          }`}
+                          className={optionClasses}
                         >
-                          {val === "true" ? (zh ? "正確" : "True") : zh ? "錯誤" : "False"}
+                          {label}
                         </button>
                       );
                     })}
@@ -1168,35 +1193,95 @@ export function QuizPanel({
                       );
                     })()}
 
-                    {((q.type === "mcq" && chosen && chosen !== String(q.answer)) ||
-                      (q.type === "multi_select" && chosen && !isMultiSelectCorrect(multiDrafts[idx] || [], q.answers)) ||
-                      (q.type === "true_false" && chosen && chosen !== String(q.answer)) ||
-                      (grade && grade.score <= 2)) && (
-                      <div className="pt-1">
-                        <button
-                          type="button"
-                          disabled={!llmAvailable || remediatingIdx === idx}
-                          onClick={() =>
-                            void handleRemediate(
-                              idx,
-                              q,
-                              isEssay ? essayDrafts[idx] || "" : chosen || "",
-                              grade ? grade.corrections.join("; ") : "",
-                            )
-                          }
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-900 bg-white hover:bg-zinc-950 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed text-zinc-900 text-xs font-medium transition-colors cursor-pointer"
-                        >
-                          {remediatingIdx === idx ? (
-                            <Loader2 size={13} className="animate-spin" />
-                          ) : !llmAvailable ? (
-                            <Lock size={13} />
-                          ) : (
-                            <Sparkles size={13} />
+                    {(() => {
+                      const canRemediate =
+                        (q.type === "mcq" && Boolean(chosen) && chosen !== String(q.answer)) ||
+                        (q.type === "multi_select" &&
+                          Boolean(chosen) &&
+                          !isMultiSelectCorrect(multiDrafts[idx] || [], q.answers)) ||
+                        (q.type === "true_false" && Boolean(chosen) && chosen !== String(q.answer)) ||
+                        pendingOutcomes[idx]?.is_correct === false ||
+                        Boolean(grade && grade.score <= 2);
+                      const activeTool = activeToolByIdx[idx] ?? null;
+                      const resolvedUserAnswer =
+                        q.type === "fill_in_blank"
+                          ? (fibDrafts[idx] || []).join(" / ")
+                          : isFreeText
+                            ? essayDrafts[idx] || ""
+                            : chosen || "";
+                      const toggleTool = (tool: "explain" | "remediate") =>
+                        setActiveToolByIdx((prev) => ({
+                          ...prev,
+                          [idx]: prev[idx] === tool ? null : tool,
+                        }));
+                      const closeTool = () =>
+                        setActiveToolByIdx((prev) => ({ ...prev, [idx]: null }));
+
+                      return (
+                        <div className="space-y-2.5 pt-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              aria-expanded={activeTool === "explain"}
+                              onClick={() => toggleTool("explain")}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                                activeTool === "explain"
+                                  ? "bg-zinc-900 text-white border-zinc-900 shadow-xs"
+                                  : "border-zinc-200/90 bg-white hover:border-zinc-400 text-zinc-700 hover:text-zinc-950"
+                              }`}
+                            >
+                              <Sparkles size={12} />
+                              <span>{zh ? "AI 深度解析" : "AI Explain"}</span>
+                            </button>
+                            {canRemediate && (
+                              <button
+                                type="button"
+                                aria-expanded={activeTool === "remediate"}
+                                onClick={() => toggleTool("remediate")}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                                  activeTool === "remediate"
+                                    ? "bg-zinc-900 text-white border-zinc-900 shadow-xs"
+                                    : "border-zinc-200/90 bg-white hover:border-zinc-400 text-zinc-700 hover:text-zinc-950"
+                                }`}
+                              >
+                                <Sparkles size={12} />
+                                <span>{zh ? "AI 補強出題" : "Generate Follow-up"}</span>
+                              </button>
+                            )}
+                          </div>
+
+                          <QuestionExplainDrawer
+                            key={q.id || `${idx}-${q.prompt.slice(0, 24)}`}
+                            open={activeTool === "explain"}
+                            onClose={closeTool}
+                            note={note}
+                            question={q}
+                            lang={lang}
+                            llmAvailable={llmAvailable}
+                            userAnswer={resolvedUserAnswer}
+                            isCorrect={pendingOutcomes[idx]?.is_correct ?? null}
+                          />
+
+                          {canRemediate && (
+                            <QuestionRemediateDrawer
+                              key={`rem-${q.id || idx}`}
+                              open={activeTool === "remediate"}
+                              onClose={closeTool}
+                              noteId={q.owner_note_id ?? note.id}
+                              missedPrompt={q.prompt}
+                              userAnswer={resolvedUserAnswer}
+                              gapNotes={grade ? grade.corrections.join("; ") : ""}
+                              lang={lang}
+                              llmAvailable={llmAvailable}
+                              onAddedQuestions={(added) => {
+                                setQuestions((prev) => [...prev, ...added]);
+                                setSessionQuestions((prev) => [...prev, ...added]);
+                              }}
+                            />
                           )}
-                          <span>{zh ? "AI 補強出題" : "Generate Follow-up"}</span>
-                        </button>
-                      </div>
-                    )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
               </div>
@@ -1220,8 +1305,8 @@ export function QuizPanel({
                 <div className="pt-4 border-t border-zinc-200 flex flex-wrap items-center justify-between gap-3">
                   <div className="text-xs font-mono text-zinc-500">
                     {zh
-                      ? `進度 ${answeredCount} / ${totalCount}`
-                      : `${answeredCount} / ${totalCount} answered`}
+                      ? `進度 ${answeredCount} / ${totalCount} · 題目熟練度已即時儲存`
+                      : `${answeredCount} / ${totalCount} answered · mastery saved per question`}
                   </div>
                   <button
                     type="button"
@@ -1235,7 +1320,7 @@ export function QuizPanel({
                       <CheckCircle2 size={14} />
                     )}
                     <span>
-                      {zh ? "提交測驗" : "Submit"}
+                      {zh ? "完成本次測驗" : "Finish Session"}
                     </span>
                   </button>
                 </div>
@@ -1268,7 +1353,7 @@ export function QuizPanel({
                 {/* Question mastery dot strip */}
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   {displayedQuestions.map((dq, qIdx) => {
-                    const dqId = dq.id || `temp_${note.id}_${qIdx}`;
+                    const dqId = dq.id || `temp_${dq.owner_note_id ?? note.id}_${qIdx}`;
                     const dqMeta = getMasteryDotMeta(masteryMap[dqId]?.mastery_score, zh);
                     return (
                       <span

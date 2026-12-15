@@ -35,7 +35,12 @@ class RemediateRequest(BaseModel):
     missed_prompt: str
     user_answer: str = ""
     gap_notes: str = ""
-    count: int = Field(default=2, ge=1, le=5)
+    count: int = Field(default=2, ge=1, le=10)
+    language: Optional[str] = "zh-Hant"
+
+
+class RemediatePromptResponse(BaseModel):
+    prompt: str
 
 
 class RemediateResponse(BaseModel):

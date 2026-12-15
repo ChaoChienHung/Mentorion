@@ -1,24 +1,4 @@
-# ----
-# TODO
-# ----
-"""
-This Agent intentionally encapsulates provider-specific logic (Gemini schemas,
-prompts, retries, and parsing) to avoid premature abstraction while workflows
-and models are still evolving.
-
-Consider refactoring when one or more of the following become true:
-- Multiple LLM providers (e.g. OpenAI + Gemini) are used in production
-- Similar extraction / QA logic is duplicated across agents
-- Retry, backoff, or error-handling policies need to be shared or customized
-- Prompt or schema logic stabilizes and changes less frequently
-
-Possible refactor directions:
-- Extract provider-specific generation into a thin adapter (e.g. GeminiAdapter)
-- Move retry/backoff policy into a reusable utility or decorator
-- Separate orchestration (Agent) from execution (Extractor / QAGenerator)
-
-Until then, keeping logic consolidated here favors iteration speed and clarity.
-"""
+"""Note structuring agent routed through `backend/app/core/llm/` (`BaseLLMProvider`)."""
 
 import json
 import time

@@ -51,36 +51,36 @@ export function InterleavedPracticeView({
     return ids;
   }, [notesWithQuestions, activeRevisionByNote, todayStr]);
 
-  const [selectedNoteIds, setSelectedNoteIds] = useState<number[]>(() =>
-    dueNoteIds.length > 0 ? dueNoteIds : notesWithQuestions.slice(0, 3).map((n) => n.id),
-  );
+  const [rawSelectedNoteIds, setSelectedNoteIds] = useState<number[] | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [stage, setStage] = useState<"setup" | "quiz">("setup");
 
-  const [poolQuestions, setPoolQuestions] = useState<QuizQuestion[]>([]);
-  const [poolMastery, setPoolMastery] = useState<Record<string, QuestionMasteryItem>>({});
-  const [loadingPool, setLoadingPool] = useState(false);
-  const [poolError, setPoolError] = useState<string | null>(null);
+  const [poolState, setPoolState] = useState<{
+    key: string;
+    questions: QuizQuestion[];
+    mastery: Record<string, QuestionMasteryItem>;
+    error: string | null;
+  }>({ key: "", questions: [], mastery: {}, error: null });
+  const [loadedKey, setLoadedKey] = useState("");
   const [activeSessionQuestions, setActiveSessionQuestions] = useState<QuizQuestion[]>([]);
 
-  // Keep selectedNoteIds valid if notes change
-  useEffect(() => {
+  const selectedNoteIds = useMemo(() => {
+    const defaultIds =
+      dueNoteIds.length > 0 ? dueNoteIds : notesWithQuestions.slice(0, 3).map((n) => n.id);
+    if (rawSelectedNoteIds === null) return defaultIds;
     const validIds = new Set(notesWithQuestions.map((n) => n.id));
-    setSelectedNoteIds((curr) => {
-      const filtered = curr.filter((id) => validIds.has(id));
-      if (filtered.length > 0) return filtered;
-      return dueNoteIds.length > 0 ? dueNoteIds : notesWithQuestions.slice(0, 3).map((n) => n.id);
-    });
-  }, [notesWithQuestions, dueNoteIds]);
+    return rawSelectedNoteIds.filter((id) => validIds.has(id));
+  }, [rawSelectedNoteIds, notesWithQuestions, dueNoteIds]);
+
+  const selectionKey = selectedNoteIds.join(",");
+  const loadingPool = selectedNoteIds.length > 0 && loadedKey !== selectionKey;
+  const poolQuestions = selectedNoteIds.length > 0 && poolState.key === selectionKey ? poolState.questions : [];
+  const poolMastery = selectedNoteIds.length > 0 && poolState.key === selectionKey ? poolState.mastery : {};
+  const poolError = selectedNoteIds.length > 0 && poolState.key === selectionKey ? poolState.error : null;
 
   useEffect(() => {
-    if (selectedNoteIds.length === 0) {
-      setPoolQuestions([]);
-      return;
-    }
+    if (selectedNoteIds.length === 0) return;
     let cancelled = false;
-    setLoadingPool(true);
-    setPoolError(null);
     fetch("/api/quiz/pool", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -93,19 +93,28 @@ export function InterleavedPracticeView({
       })
       .then((data) => {
         if (cancelled) return;
-        setPoolQuestions((data.questions || []) as QuizQuestion[]);
-        setPoolMastery((data.mastery || {}) as Record<string, QuestionMasteryItem>);
+        setPoolState({
+          key: selectionKey,
+          questions: (data.questions || []) as QuizQuestion[],
+          mastery: (data.mastery || {}) as Record<string, QuestionMasteryItem>,
+          error: null,
+        });
+        setLoadedKey(selectionKey);
       })
       .catch((err) => {
-        if (!cancelled) setPoolError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingPool(false);
+        if (cancelled) return;
+        setPoolState({
+          key: selectionKey,
+          questions: [],
+          mastery: {},
+          error: err instanceof Error ? err.message : String(err),
+        });
+        setLoadedKey(selectionKey);
       });
     return () => {
       cancelled = true;
     };
-  }, [selectedNoteIds]);
+  }, [selectedNoteIds, selectionKey]);
 
   const filteredNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -122,9 +131,10 @@ export function InterleavedPracticeView({
   }, [notesWithQuestions, searchQuery, dueNoteIds]);
 
   const toggleNoteId = (id: number) => {
-    setSelectedNoteIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    );
+    setSelectedNoteIds((prev) => {
+      const base = prev ?? selectedNoteIds;
+      return base.includes(id) ? base.filter((item) => item !== id) : [...base, id];
+    });
   };
 
   const placeholderNote: Note = useMemo(

@@ -409,3 +409,143 @@ def test_question_rules_multi_select_and_legacy_difficulty():
     )
     assert "Target difficulty" not in en_none
     assert "Target difficulties" not in en_none
+
+
+def test_question_explain_prompt_and_llm_endpoints(tmp_path, monkeypatch):
+    from backend.app.core.llm.base import BaseLLMProvider, LLMNotConfiguredError, ProviderCapabilities
+    from backend.app.domain import quiz_engine as qe
+
+    client, note_id, app = _isolated_quiz_client(tmp_path, monkeypatch)
+    try:
+        # 1. /api/quiz/explain-prompt works with note_id fallback & no API key
+        p_res = client.post(
+            "/api/quiz/explain-prompt",
+            json={
+                "note_id": note_id,
+                "title": "Dedup Note",
+                "content": "",
+                "question_type": "mcq",
+                "prompt": "Which statement holds?",
+                "options": ["Option A", "Option B"],
+                "correct_answer": "Option A",
+                "user_answer": "Option B",
+                "is_correct": False,
+                "existing_explanation": "A is true by definition.",
+                "followup_question": "Why is Option B wrong?",
+                "language": "zh-Hant",
+            },
+        )
+        assert p_res.status_code == 200
+        prompt_text = p_res.json()["prompt"]
+        assert "Option A" in prompt_text and "Option B" in prompt_text
+        assert "Why is Option B wrong?" in prompt_text
+        assert "Some content." in prompt_text  # loaded via note_id fallback
+
+        # 2. /api/quiz/explain calls BaseLLMProvider.generate_text
+        captured = []
+
+        class _FakeProvider(BaseLLMProvider):
+            provider_id = "mock"
+            display_name = "Mock"
+            capabilities = ProviderCapabilities()
+
+            def is_configured(self) -> bool:
+                return True
+
+            def get_model_name(self, override=None) -> str:
+                return "mock-model"
+
+            def call_tool(self, *args, **kwargs):
+                raise AssertionError("not used")
+
+            def generate_text(self, prompt: str, temperature: float = 0.3, model=None) -> str:
+                captured.append(prompt)
+                return "## 深度解析\n\n- Option A 成立，Option B 違反前提。"
+
+        monkeypatch.setattr(qe, "require_active_provider", lambda: _FakeProvider())
+        e_res = client.post(
+            "/api/quiz/explain",
+            json={
+                "note_id": note_id,
+                "title": "Dedup Note",
+                "content": "",
+                "question_type": "mcq",
+                "prompt": "Which statement holds?",
+                "options": ["Option A", "Option B"],
+                "correct_answer": "Option A",
+                "user_answer": "Option B",
+                "is_correct": False,
+                "language": "zh-Hant",
+            },
+        )
+        assert e_res.status_code == 200
+        assert "Option A 成立" in e_res.json()["explanation"]
+        assert len(captured) == 1 and "Some content." in captured[0]
+
+        # 3. Missing API key returns 503
+        def _raise_missing():
+            raise LLMNotConfiguredError("No LLM key configured.")
+
+        monkeypatch.setattr(qe, "require_active_provider", _raise_missing)
+        err_res = client.post(
+            "/api/quiz/explain",
+            json={
+                "title": "Dedup Note",
+                "content": "Body",
+                "question_type": "true_false",
+                "prompt": "Is X true?",
+            },
+        )
+        assert err_res.status_code == 503
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_coach_remediate_prompt_bridge_and_parse_roundtrip(tmp_path, monkeypatch):
+    client, note_id, app = _isolated_quiz_client(tmp_path, monkeypatch)
+    try:
+        res = client.post(
+            "/api/coach/remediate-prompt",
+            json={
+                "note_id": note_id,
+                "missed_prompt": "Why does variance stabilize?",
+                "user_answer": "Wrong choice",
+                "gap_notes": "Denominator factor",
+                "count": 2,
+                "language": "zh-Hant",
+            },
+        )
+        assert res.status_code == 200
+        prompt_text = res.json()["prompt"]
+        assert "Why does variance stabilize?" in prompt_text
+        assert "Wrong choice" in prompt_text
+        assert "Denominator factor" in prompt_text
+        assert "Unique existing prompt A?" in prompt_text
+        assert '"questions"' in prompt_text
+
+        # Simulated external LLM reply can be parsed and saved directly to the same note
+        save_res = client.post(
+            "/api/quiz/parse",
+            json={
+                "note_id": note_id,
+                "save": True,
+                "text": json.dumps(
+                    {
+                        "questions": [
+                            {
+                                "type": "short_answer",
+                                "difficulty": 3,
+                                "prompt": "Explain the denominator role in stabilization.",
+                                "answer": "Dividing by sqrt(d_k) keeps dot-product variance at 1.",
+                                "explanation": "Prevents softmax saturation.",
+                            }
+                        ]
+                    },
+                    ensure_ascii=False,
+                ),
+            },
+        )
+        assert save_res.status_code == 200
+        assert save_res.json()["added"] == 1
+    finally:
+        app.dependency_overrides.clear()

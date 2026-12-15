@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { CalendarCheck, Loader2, Settings2, X } from "lucide-react";
 import type { MentorionLang } from "../i18n";
 import type { DailyModeSettings, DailyModeStatus } from "../types";
@@ -213,24 +213,32 @@ interface SettingsModalProps {
 }
 
 export function DailyModeSettingsModal({ open, status, lang, onClose, onSave }: SettingsModalProps) {
+  if (!open || !status) return null;
+  const resetKey = `${status.settings.enabled}|${status.settings.start_date}|${status.settings.end_date ?? ""}|${status.settings.daily_target}`;
+  return (
+    <DailyModeSettingsForm
+      key={resetKey}
+      status={status}
+      lang={lang}
+      onClose={onClose}
+      onSave={onSave}
+    />
+  );
+}
+
+function DailyModeSettingsForm({
+  status,
+  lang,
+  onClose,
+  onSave,
+}: Omit<SettingsModalProps, "open"> & { status: DailyModeStatus }) {
   const t = COPY[lang];
-  const [enabled, setEnabled] = useState(false);
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
-  const [target, setTarget] = useState(5);
+  const [enabled, setEnabled] = useState(status.settings.enabled);
+  const [startDate, setStartDate] = useState(status.settings.start_date);
+  const [endDate, setEndDate] = useState(status.settings.end_date ?? "");
+  const [target, setTarget] = useState(status.settings.daily_target);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open || !status) return;
-    setEnabled(status.settings.enabled);
-    setStartDate(status.settings.start_date);
-    setEndDate(status.settings.end_date ?? "");
-    setTarget(status.settings.daily_target);
-    setError(null);
-  }, [open, status]);
-
-  if (!open) return null;
 
   const endBeforeStart = Boolean(endDate && startDate && endDate < startDate);
   const targetValid = Number.isInteger(target) && target >= 1 && target <= 50;

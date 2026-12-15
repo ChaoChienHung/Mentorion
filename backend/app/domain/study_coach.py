@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -7,8 +8,6 @@ from google.genai import types
 
 from ..core.ai_client import create_gemini_client
 from ..core.config import settings
-from ..core.llm import ToolSpec, require_active_provider
-from ..core.llm import ToolSpec, require_active_provider
 from ..core.llm import ToolSpec, require_active_provider
 from ..schemas.coach import (
     LeechNoteItem,
@@ -19,7 +18,13 @@ from ..schemas.coach import (
     WeeklyDiagnosisResponse,
 )
 from ..schemas.quiz import BloomLevel, QuizQuestionItem
-from .quiz_engine import QUIZ_FUNCTION_DECLARATION, validate_questions
+from .quiz_engine import (
+    _BRIDGE_EXAMPLES,
+    _dedup_block,
+    _question_rules,
+    QUIZ_FUNCTION_DECLARATION,
+    validate_questions,
+)
 
 
 # 1. Smart Rescheduler Tool
@@ -269,12 +274,7 @@ def generate_remediation_via_fc(
     client: Any = None,
     model: Optional[str] = None,
 ) -> Tuple[str, List[QuizQuestionItem]]:
-    dedup_block = (
-        "\nExisting questions to AVOID duplicating:\n"
-        + "\n".join(f"- {p}" for p in existing_prompts[:25])
-        if existing_prompts
-        else ""
-    )
+    dedup_block = _dedup_block(existing_prompts, rules_lang="en")
     prompt = (
         f"You are Mentorion's weak-spot remediation mentor.\n"
         f"The learner struggled on this question for note '{title}':\n"
@@ -297,6 +297,72 @@ def generate_remediation_via_fc(
     qs = validate_questions(args.get("questions") or [], "llm")
     target_gap = gap_notes or f"Targeted remediation for: {missed_prompt[:80]}"
     return target_gap, qs
+
+
+def build_remediation_bridge_prompt(
+    *,
+    title: str,
+    content: str,
+    missed_prompt: str,
+    user_answer: str = "",
+    gap_notes: str = "",
+    existing_prompts: Sequence[str] = (),
+    count: int = 2,
+    language: Optional[str] = "zh-Hant",
+) -> str:
+    """Prompt Bridge: builds a copyable weak-spot remediation prompt yielding JSON accepted by /api/quiz/parse."""
+    rules_lang = "zh-Hant" if (language or "zh-Hant") == "zh-Hant" else "en"
+    zh = rules_lang == "zh-Hant"
+    q_types = ("mcq", "short_answer", "short_essay")
+    rules = _question_rules(
+        count=count,
+        question_types=q_types,
+        language=rules_lang,
+        difficulty=None,
+        rules_lang=rules_lang,
+    )
+    example = {"questions": [_BRIDGE_EXAMPLES[t] for t in q_types]}
+    dedup = _dedup_block(existing_prompts, rules_lang=rules_lang)
+
+    if zh:
+        header = (
+            "你是一位專精錯題診斷與弱點補強的 Mentorion 導師。\n"
+            f"學生在學習筆記「{title}」時，於下方題目答錯或感到卡關：\n"
+            f"- 錯題／卡關題目：{missed_prompt.strip()}\n"
+            f"- 學生作答：{user_answer.strip() or '（空白／未把握）'}\n"
+            f"- 診斷知識缺口：{gap_notes.strip() or '核心概念混淆或前提誤用'}\n\n"
+            f"請針對這個具體缺口，設計 {count} 題鷹架引導題或反例辨析題（可從 `mcq`、`short_answer`、`short_essay` 中搭配），幫助學生徹底釐清並彌補漏洞。\n\n"
+        )
+        json_intro = (
+            "請嚴格遵守以下出題與輸出規範（欄位名稱與 `type` 值維持英文，只回覆一個 JSON 物件以便匯入題庫）：\n"
+        )
+        note_header = f"\n所屬筆記《{title}》原文：\n"
+    else:
+        header = (
+            "You are Mentorion's weak-spot remediation mentor.\n"
+            f"The learner struggled on this question for note '{title}':\n"
+            f"- Missed Question: {missed_prompt.strip()}\n"
+            f"- Learner's Answer: {user_answer.strip() or '(blank / uncertain)'}\n"
+            f"- Identified Gap: {gap_notes.strip() or 'Concept confusion or misapplied premise'}\n\n"
+            f"Generate {count} targeted scaffolding or counter-example remediation questions "
+            "(mixing `mcq`, `short_answer`, or `short_essay`) to close this specific gap.\n\n"
+        )
+        json_intro = (
+            "Follow these exact generation & JSON output rules (keep field names and `type` values in English; reply with ONE JSON object only so Mentorion can parse it directly):\n"
+        )
+        note_header = f"\nSource Note '{title}' content:\n"
+
+    return (
+        header
+        + json_intro
+        + rules
+        + "\n```json\n"
+        + json.dumps(example, ensure_ascii=False, indent=2)
+        + "\n```\n"
+        + dedup
+        + note_header
+        + (content or "")[:10000]
+    )
 
 
 def audit_question_bank_via_fc(

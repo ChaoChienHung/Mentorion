@@ -326,3 +326,27 @@ class QuestionAttemptRequest(BaseModel):
 class BatchQuestionAttemptsRequest(BaseModel):
     items: List[QuestionAttemptRequest] = Field(default_factory=list)
 
+
+class QuestionExplainRequest(BaseModel):
+    """Build an AI explanation prompt or directly explain an answered quiz question."""
+    note_id: Optional[int] = None
+    title: str
+    content: str = ""
+    question_type: QuestionType
+    prompt: str = Field(..., min_length=1)
+    options: List[str] = Field(default_factory=list)
+    correct_answer: str = ""
+    user_answer: str = ""
+    is_correct: Optional[bool] = None
+    existing_explanation: str = ""
+    followup_question: str = ""
+    language: Optional[str] = "zh-Hant"
+
+
+class QuestionExplainPromptResponse(BaseModel):
+    prompt: str
+
+
+class QuestionExplainResponse(BaseModel):
+    explanation: str
+

@@ -9,6 +9,7 @@ from fastapi.responses import Response
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from ....core.llm import LLMNotConfiguredError
 from ....db.dependency import get_db
 from ....db.models import (
     Note as DBNote,
@@ -31,6 +32,8 @@ from ....domain.question_bank import (
 from ....domain.question_export import to_csv, to_markdown
 from ....domain.quiz_engine import (
     build_bridge_prompt,
+    build_question_explain_prompt,
+    explain_question_via_llm,
     generate_questions_via_function_calling,
     grade_essay_via_function_calling,
     load_inline_schema_questions,
@@ -44,6 +47,9 @@ from ....schemas.quiz import (
     EssayGradeResponse,
     ManualQuestionRequest,
     QuestionAttemptRequest,
+    QuestionExplainPromptResponse,
+    QuestionExplainRequest,
+    QuestionExplainResponse,
     QuestionPayloadBase,
     QuestionSource,
     QuizGenerateRequest,
@@ -269,6 +275,69 @@ def build_quiz_prompt(
             related_concepts=payload.related_concepts,
         )
     )
+
+
+def _resolve_explain_context(payload: QuestionExplainRequest, db: Session) -> tuple[str, str]:
+    title = payload.title.strip()
+    content = payload.content
+    if payload.note_id is not None and (not content.strip() or not title):
+        db_note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
+        if db_note:
+            if not title:
+                title = db_note.title
+            if not content.strip():
+                content = db_note.content or ""
+    return title or "Study Note", content
+
+
+@router.post("/quiz/explain-prompt", response_model=QuestionExplainPromptResponse)
+def build_quiz_question_explain_prompt(
+    payload: QuestionExplainRequest,
+    db: Session = Depends(get_db),
+):
+    """Prompt Bridge: builds a copyable explanation prompt for an answered quiz question."""
+    title, content = _resolve_explain_context(payload, db)
+    return QuestionExplainPromptResponse(
+        prompt=build_question_explain_prompt(
+            title=title,
+            content=content,
+            question_type=payload.question_type,
+            prompt=payload.prompt,
+            options=payload.options,
+            correct_answer=payload.correct_answer,
+            user_answer=payload.user_answer,
+            is_correct=payload.is_correct,
+            existing_explanation=payload.existing_explanation,
+            followup_question=payload.followup_question,
+            language=payload.language,
+        )
+    )
+
+
+@router.post("/quiz/explain", response_model=QuestionExplainResponse)
+def explain_quiz_question(
+    payload: QuestionExplainRequest,
+    db: Session = Depends(get_db),
+):
+    """Uses the active LLM provider (`BaseLLMProvider`) to generate a detailed explanation for a quiz question."""
+    title, content = _resolve_explain_context(payload, db)
+    try:
+        explanation = explain_question_via_llm(
+            title=title,
+            content=content,
+            question_type=payload.question_type,
+            prompt=payload.prompt,
+            options=payload.options,
+            correct_answer=payload.correct_answer,
+            user_answer=payload.user_answer,
+            is_correct=payload.is_correct,
+            existing_explanation=payload.existing_explanation,
+            followup_question=payload.followup_question,
+            language=payload.language,
+        )
+    except (LLMNotConfiguredError, RuntimeError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    return QuestionExplainResponse(explanation=explanation)
 
 
 @router.post("/quiz/parse", response_model=QuizParseResponse)

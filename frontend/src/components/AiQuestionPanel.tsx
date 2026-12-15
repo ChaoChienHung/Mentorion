@@ -5,14 +5,13 @@ import type { Note, QuizQuestion } from "../types";
 import { MENTORION_LANGUAGES, type MentorionLang } from "../i18n";
 import { readApiError, type ParseIssue } from "../utils/apiError";
 import {
-  DIFFICULTY_STARS,
   getQuestionTypeLabel,
   parseDigitCount,
   QUESTION_TYPE_META,
-  toggleDifficultyStar,
   type DifficultyStar,
 } from "../utils/questionMeta";
 import { CustomSelect } from "./CustomSelect";
+import { DifficultyPicker } from "./DifficultyPicker";
 
 type AiQuestionType = QuizQuestion["type"];
 
@@ -256,41 +255,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-xs font-semibold tracking-wide text-zinc-500 mr-1">
-          {zh ? "難度" : "Difficulty"}
-        </span>
-        <button
-          type="button"
-          aria-pressed={targetDifficulties.length === 0}
-          onClick={() => setTargetDifficulties([])}
-          className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-all cursor-pointer ${
-            targetDifficulties.length === 0
-              ? "bg-zinc-900 text-white border-zinc-900 shadow-xs"
-              : "bg-white text-zinc-600 border-zinc-200/80 hover:border-zinc-300 hover:bg-zinc-50"
-          }`}
-        >
-          {zh ? "不限" : "Any"}
-        </button>
-        {DIFFICULTY_STARS.map((star) => {
-          const active = targetDifficulties.includes(star);
-          return (
-            <button
-              key={star}
-              type="button"
-              aria-pressed={active}
-              onClick={() => setTargetDifficulties((cur) => toggleDifficultyStar(cur, star))}
-              className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-all cursor-pointer ${
-                active
-                  ? "bg-zinc-900 text-white border-zinc-900 shadow-xs"
-                  : "bg-white text-zinc-600 border-zinc-200/80 hover:border-zinc-300 hover:bg-zinc-50"
-              }`}
-            >
-              {star}★
-            </button>
-          );
-        })}
-      </div>
+      <DifficultyPicker lang={lang} value={targetDifficulties} onChange={setTargetDifficulties} />
 
       <button
         type="button"

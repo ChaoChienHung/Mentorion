@@ -14,6 +14,7 @@ from ....domain.question_bank import (
 )
 from ....domain.study_coach import (
     audit_question_bank_via_fc,
+    build_remediation_bridge_prompt,
     diagnose_study_health_via_fc,
     generate_remediation_via_fc,
     plan_reschedule_via_fc,
@@ -23,6 +24,7 @@ from ....schemas.coach import (
     ApplyCramTasksRequest,
     QuestionAuditRequest,
     QuestionAuditResponse,
+    RemediatePromptResponse,
     RemediateRequest,
     RemediateResponse,
     RescheduleApplyRequest,
@@ -86,6 +88,30 @@ def coach_apply_reschedule(
         updated += 1
     db.commit()
     return {"ok": True, "updated": updated}
+
+
+@router.post("/coach/remediate-prompt", response_model=RemediatePromptResponse)
+def coach_remediate_weak_spot_prompt(
+    payload: RemediateRequest,
+    db: Session = Depends(get_db),
+):
+    """Prompt Bridge: builds a copyable weak-spot remediation prompt yielding JSON accepted by /api/quiz/parse."""
+    note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found")
+    existing_prompts = [q.prompt for q in get_questions_for_note(db, note)]
+    return RemediatePromptResponse(
+        prompt=build_remediation_bridge_prompt(
+            title=note.title,
+            content=note.content or "",
+            missed_prompt=payload.missed_prompt,
+            user_answer=payload.user_answer,
+            gap_notes=payload.gap_notes,
+            existing_prompts=existing_prompts,
+            count=payload.count,
+            language=payload.language,
+        )
+    )
 
 
 @router.post("/coach/remediate", response_model=RemediateResponse)
