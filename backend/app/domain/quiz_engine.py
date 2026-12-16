@@ -231,7 +231,7 @@ _RULES_TEXT: Dict[str, Dict[str, str]] = {
             "  - Poor fit (keep the number fixed, no variables): facts where the number itself is what must be remembered, such as a definition, a constant (the speed of light), a date, a standard threshold (p < 0.05), or a value stated in the note.\n"
             "  - Pick ranges that keep every option distinct and the arithmetic sensible (no division by zero, no negative lengths). Most questions should NOT use variables.\n"
         ),
-        "blank": "- For `fill_in_blank`, use `___` for each blank in `prompt` and provide the exact ordered answers in `blanks`.\n",
+        "blank": "- For `fill_in_blank`, use `___` for each blank in `prompt` and provide the exact ordered answers in `blanks`. Put `___` only in plain text, never inside `$...$` math (not even in `\\text{}`): to blank part of a formula, close the math before the blank, e.g. `$L = \\alpha L_{easy} + (1 - \\alpha) \\cdot$ ___`, or blank the term's name in words instead.\n",
         "essay": "- For `short_essay` or `essay`, provide clear `reference_points` and `rubric` criteria.\n",
         "levels": "- Assign each question an integer difficulty from 1 to 5 (1=basic recall, 2=elementary, 3=application, 4=analysis, 5=hard synthesis).\n",
         "target": "Target difficulty: {difficulty} star(s) out of 5. Design every question for this level; label its actual 1-5 integer difficulty.\n",
@@ -263,7 +263,7 @@ _RULES_TEXT: Dict[str, Dict[str, str]] = {
             "  - 不適合（數字保持固定，不加變數）：數字本身就是要記住的事實，例如定義、物理常數（光速）、年份、慣用門檻（p < 0.05），或筆記中明確寫出的數值。\n"
             "  - 範圍要選得讓每個選項都不會算出相同結果、算式也合理（不會除以零、長度不會變負數）。大多數題目不需要用變數。\n"
         ),
-        "blank": "- `fill_in_blank`（填空題）：在 `prompt` 中每個空格用 `___` 表示，並在 `blanks` 依序列出每格的正確答案。\n",
+        "blank": "- `fill_in_blank`（填空題）：在 `prompt` 中每個空格用 `___` 表示，並在 `blanks` 依序列出每格的正確答案。`___` 只能放在一般文字裡，不可放進 `$...$` 公式（包括 `\\text{}` 裡）：要挖掉公式的一部分時，先把公式在空格前結束，例如 `$L = \\alpha L_{easy} + (1 - \\alpha) \\cdot$ ___`，或改成挖掉該項的文字名稱。\n",
         "essay": "- `short_essay` 或 `essay`（申論題）：提供清楚的 `reference_points`（參考要點）與 `rubric`（評分標準）。\n",
         "levels": "- 每題標上 1–5 的整數難度（1=基本記憶、2=基礎、3=應用、4=分析、5=高難度綜合）。\n",
         "target": "目標難度：5 顆星中的 {difficulty} 顆。每題都依此難度設計，並標上實際的 1–5 整數難度。\n",

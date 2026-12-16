@@ -75,6 +75,15 @@ function replaceInlineMath(text: string, onMath: (expr: string) => string): stri
 }
 
 /** Inline Mentorion Markdown (KaTeX `$...$`, code, emphasis, links, wikilinks) for one line of text. */
+// A fill-in blank (`___`) inside math is invalid LaTeX (`_` is a subscript, and not allowed in \text{}),
+// so KaTeX would show the raw source in red. Draw it as an underlined gap instead.
+const MATH_BLANK = "\\underline{\\hspace{2.5em}}";
+export function mathBlanks(expr: string): string {
+  return expr
+    .replace(/\\(?:text|textrm|mathrm|textit)\{\s*_{3,}\s*\}/g, MATH_BLANK)
+    .replace(/_{3,}/g, MATH_BLANK);
+}
+
 export function renderInlineMarkdown(text: string): string {
   const placeholders: string[] = [];
 
@@ -84,7 +93,7 @@ export function renderInlineMarkdown(text: string): string {
   });
 
   working = replaceInlineMath(working, (expr) => {
-    const rendered = katex.renderToString(expr, {
+    const rendered = katex.renderToString(mathBlanks(expr), {
       displayMode: false,
       throwOnError: false,
     });
@@ -316,7 +325,7 @@ export function renderMentorionMarkdown(md: string): string {
       closeAllLists();
       const expr = trimmed.slice(2, -2).trim();
       out.push(
-        `<div class="my-4 overflow-x-auto">${katex.renderToString(expr, { displayMode: true, throwOnError: false })}</div>`,
+        `<div class="my-4 overflow-x-auto">${katex.renderToString(mathBlanks(expr), { displayMode: true, throwOnError: false })}</div>`,
       );
       continue;
     }
@@ -324,7 +333,7 @@ export function renderMentorionMarkdown(md: string): string {
       closeAllLists();
       if (inMath) {
         out.push(
-          `<div class="my-4 overflow-x-auto">${katex.renderToString(mathLines.join("\n"), { displayMode: true, throwOnError: false })}</div>`,
+          `<div class="my-4 overflow-x-auto">${katex.renderToString(mathBlanks(mathLines.join("\n")), { displayMode: true, throwOnError: false })}</div>`,
         );
         mathLines = [];
         inMath = false;
@@ -447,7 +456,7 @@ export function renderMentorionMarkdown(md: string): string {
   }
   if (inMath && mathLines.length > 0) {
     out.push(
-      `<div class="my-4 overflow-x-auto">${katex.renderToString(mathLines.join("\n"), { displayMode: true, throwOnError: false })}</div>`,
+      `<div class="my-4 overflow-x-auto">${katex.renderToString(mathBlanks(mathLines.join("\n")), { displayMode: true, throwOnError: false })}</div>`,
     );
   }
   return out.join("\n");

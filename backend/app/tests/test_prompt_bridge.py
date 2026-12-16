@@ -69,6 +69,12 @@ def test_option_rules_only_when_choice_types_requested():
     assert "partially correct" not in no_choice
 
 
+def test_blank_rule_keeps_blanks_out_of_math():
+    # A `___` inside `$...$` breaks KaTeX, so the fill-in rule says to keep blanks in plain text.
+    assert "never inside `$...$` math" in build_bridge_prompt("t", "c", 1, ["fill_in_blank"], language="en")
+    assert "不可放進 `$...$` 公式" in build_bridge_prompt("t", "c", 1, ["fill_in_blank"], language="zh-Hant")
+
+
 def test_extract_json_text_strips_fences_and_chatter():
     assert extract_json_text('Sure!\n```json\n{"a": 1}\n```\nBye') == '{"a": 1}'
     assert extract_json_text('Result: [{"a": 1}] done') == '[{"a": 1}]'
