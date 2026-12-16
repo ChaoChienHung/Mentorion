@@ -16,7 +16,7 @@
 | 架構與邊界（分層、可組合工具組 `~/.mentorion/runtime.json`） | `backend/app/`、`frontend/` | [specs/architecture-spec.md](specs/architecture-spec.md)、[rules/collaboration-rules.md](rules/collaboration-rules.md)；設計理由見 [design/backend-design.md](design/backend-design.md)、[design/frontend-design.md](design/frontend-design.md)；前端元件模式見 [tech/ui-component-patterns.md](tech/ui-component-patterns.md) |
 | 後端 API 與 Schema（OpenAPI 契約、資料模型、自訂 JSON schema） | `backend/app/api/`、`backend/app/schemas/`、`schemas/` | [api.md](api.md)、[guide/custom-schema-guide.md](guide/custom-schema-guide.md)、`schemas/*.json` |
 | AI 導師與 LLM Providers（`BaseLLMProvider`、`/api/llm/status` 能力鎖定、`/api/llm/model`、出題 schema） | `backend/app/core/llm/`、`backend/app/domain/` | [guide/llm-api-guide.md](guide/llm-api-guide.md)、`backend/app/schemas/quiz.py` |
-| 複習與排程 UX（SM-2 後端排程、Review Mode、每日學習模式、Calendar / Review Journal） | `backend/app/`、`frontend/src/` | [specs/review-mode-spec.md](specs/review-mode-spec.md)、[design/review-journal-design.md](design/review-journal-design.md) |
+| 複習與排程 UX（SM-2 後端排程、Review Mode、每日學習模式、Calendar / Review Journal） | `backend/app/`、`frontend/src/` | [specs/review-mode-spec.md](specs/review-mode-spec.md)、[design/review-journal-design.md](design/review-journal-design.md)、[guide/user-guide.md](guide/user-guide.md) |
 | Agent 工程規範與文件 | repo root、`docs/agents/` | `docs/agents/`（[guardrails.md](agents/guardrails.md)、[provenance.md](agents/provenance.md)、[evals.md](agents/evals.md)、[workflows.md](agents/workflows.md)）；重構紀錄見 [tech/refactor-log.md](tech/refactor-log.md)；里程碑見 [design/design-journal.md](design/design-journal.md) |
 
 > 待搬移：`api.md` 暫留在 `docs/` 根目錄；預定搬到 `specs/api-spec.md`，屆時刪除 `doc-map.md` 轉址頁。見 `HANDOFF.md`。

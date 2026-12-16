@@ -26,6 +26,14 @@
 - [ ] **P2** Frontend `firebase` 13 升級（`npm audit` 剩下的 4 個 high）
   - **Context:** 2026-12-14 已跑 `npm audit fix`（23 → 4）；剩下的都在 firebase 12 的相依（`@firebase/firestore`、`@grpc/grpc-js`），要 major 升級。
   - **Acceptance:** 升到 firebase 13 後 Google 登入仍可用；`npm audit` 無 high；`npm run lint && npm run build` 通過。
+- [ ] **P2** Question Bank 10 萬題規模化（Scaling to 100k questions）
+  - **Context:** 以每日學習模式 5 tasks × 50 題 × 365 天估算（~9.1 萬題/年），目前 `GET /api/questions` 全表載入與 Pydantic 驗證在 ~5k–10k 題開始變慢，且 `.in_(ids)` 未分塊在 32,766 題會撞上 SQLite `SQLITE_MAX_VARIABLE_NUMBER` 上限。
+  - [ ] **Phase 1（基礎線：後端分頁 + 消滅 N+1 + SQLite 調校）**
+    - **Scope:** `GET /api/questions` 支援 `limit`/`offset` 並將篩選、排序、facets 下推 SQL（只對當頁跑 Pydantic 組裝），前端 `QuestionBankView` 改向後端拉下一頁；修掉 `/api/quiz/pool` 與 `batch_update_questions` 的 N+1；所有 `.in_(ids)` 分塊（每批 500）；`session.py` 預設關閉 `echo=True` 並開啟 SQLite WAL、補 `question_mastery(user_id, question_id)` 複合索引。
+    - **Acceptance:** 分頁、篩選、排序、facets 與批次操作（含 >1,000 IDs）有單元測試覆蓋且行為不退化；`GET /api/questions` 不再全表載入與驗證所有題目。
+  - [ ] **Phase 2（破萬題後：全文搜尋、去重與前端清單記憶體控制）**
+    - **Scope:** SQLite FTS5 全文搜尋取代 Python 端全文掃描；獨立題去重加入 `prompt_hash` 精確比對並縮小 Jaccard 候選範圍；前端長列表改虛擬捲動或分頁器避免累積大量 DOM/KaTeX 節點。
+    - **Acceptance:** 搜尋與去重不再全表載入 Python 記憶體；補上對應測試與效能基準驗證（目標 10 萬題維持流暢）。
 - [ ] **P3** 進階複習統計可視化
   - **Scope:** 遺忘曲線、SM-2 間隔分布、弱項分類熱圖。
   - **Acceptance:** 統計資料由後端聚合，前端只負責呈現。

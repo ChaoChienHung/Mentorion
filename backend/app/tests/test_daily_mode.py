@@ -5,7 +5,10 @@ from pydantic import ValidationError
 
 from backend.app.api.v1.routers import tasks as task_routes
 from backend.app.db.models import Note as DBNote, StudyCompletion as DBStudyCompletion, Task as DBTask, User as DBUser
-from backend.app.domain.daily_mode import compute_daily_mode_status
+from backend.app.domain.daily_mode import (
+    compute_daily_mode_status,
+    daily_mode_points_for_completion,
+)
 from backend.app.main import app
 from backend.app.schemas.daily_mode import DailyModeSettings
 from backend.app.tests.test_task_scheduling import _make_test_client
@@ -88,7 +91,16 @@ def test_settings_validation():
         DailyModeSettings(enabled=True, start_date=date(2026, 12, 10), end_date=date(2026, 12, 9))
     with pytest.raises(ValidationError):
         DailyModeSettings(enabled=True, start_date=date(2026, 12, 10), daily_target=0)
-    assert DailyModeSettings(start_date=TODAY).daily_target == 5
+    assert DailyModeSettings(start_date=TODAY).daily_target == 10
+
+
+def test_daily_mode_points_for_completion_rules():
+    assert daily_mode_points_for_completion("new", 0) == 2
+    assert daily_mode_points_for_completion("practice", 25) == 1
+    assert daily_mode_points_for_completion("practice", 40) == 1
+    assert daily_mode_points_for_completion("practice", 24) == 0
+    assert daily_mode_points_for_completion("practice", 0) == 0
+    assert daily_mode_points_for_completion("revision", 50) == 0
 
 
 # ---------- API ----------
@@ -151,13 +163,13 @@ def _seed_tasks(SessionLocal, specs):
         db.close()
 
 
-def test_api_defaults_to_off_with_target_five(api):
+def test_api_defaults_to_off_with_target_ten(api):
     client, _ = api
     res = client.get("/api/daily-mode")
     assert res.status_code == 200
     body = res.json()
     assert body["phase"] == "off"
-    assert body["settings"]["daily_target"] == 5
+    assert body["settings"]["daily_target"] == 10
     assert body["settings"]["start_date"] == "2026-12-13"
     assert body["settings"]["end_date"] is None
 
@@ -170,27 +182,29 @@ def test_api_counts_tasks_completed_before_enabling_and_excludes_revisions(api):
             ("new", "2026-12-11", True),
             ("new", "2026-12-11", True),
             ("new", "2026-12-11", False),  # not completed
-            ("revision", "2026-12-11", True),  # revisions never count
-            ("practice", "2026-12-11", True),  # practice never counts
+            ("revision", "2026-12-11", True),  # revisions never count (Core credit)
+            ("practice", "2026-12-11", True),  # 0 questions -> <25 -> Core credit
             ("new", "2026-12-09", True),  # before start_date
             ("new", "2026-12-13", True),
         ],
     )
-    # Enable the mode *after* the work above was done, backdated to 12/11.
+    # Enable the mode *after* the work above was done, backdated to 12/11 (target 10 pt/day).
     res = client.put(
         "/api/daily-mode",
-        json={"enabled": True, "start_date": "2026-12-11", "end_date": None, "daily_target": 5},
+        json={"enabled": True, "start_date": "2026-12-11", "end_date": None, "daily_target": 10},
     )
     assert res.status_code == 200
     body = res.json()
     assert body["phase"] == "active"
-    assert body["today_completed"] == 1
-    assert body["today_remaining"] == 4
-    # 12/11: 2 done -> 3 short; 12/12: 0 done -> 5 short
-    assert body["debt"] == 8
+    assert body["today_completed"] == 2
+    assert body["today_remaining"] == 8
+    assert body["today_new_count"] == 1
+    assert body["today_qualifying_practice_count"] == 0
+    # 12/11: 2 new (4 pt) -> 6 pt short; 12/12: 0 pt -> 10 pt short
+    assert body["debt"] == 16
     assert [(d["date"], d["shortfall"]) for d in body["debt_days"]] == [
-        ("2026-12-11", 3),
-        ("2026-12-12", 5),
+        ("2026-12-11", 6),
+        ("2026-12-12", 10),
     ]
     # Settings persist
     again = client.get("/api/daily-mode").json()
@@ -199,10 +213,10 @@ def test_api_counts_tasks_completed_before_enabling_and_excludes_revisions(api):
 
 def test_api_backfilling_a_past_day_reduces_that_days_debt(api):
     client, SessionLocal = api
-    client.put("/api/daily-mode", json={"enabled": True, "start_date": "2026-12-12", "daily_target": 2})
-    assert client.get("/api/daily-mode").json()["debt"] == 2
+    client.put("/api/daily-mode", json={"enabled": True, "start_date": "2026-12-12", "daily_target": 4})
+    assert client.get("/api/daily-mode").json()["debt"] == 4
     _seed_tasks(SessionLocal, [("new", "2026-12-12", True)])
-    assert client.get("/api/daily-mode").json()["debt"] == 1
+    assert client.get("/api/daily-mode").json()["debt"] == 2
 
 
 def test_api_debt_accumulates_across_days(api, monkeypatch):
@@ -211,8 +225,8 @@ def test_api_debt_accumulates_across_days(api, monkeypatch):
     assert client.get("/api/daily-mode").json()["debt"] == 0
     monkeypatch.setattr(task_routes, "_local_today", lambda: date(2026, 12, 15))
     body = client.get("/api/daily-mode").json()
-    assert body["debt"] == 10
-    assert body["today_remaining"] == 5
+    assert body["debt"] == 20
+    assert body["today_remaining"] == 10
 
 
 def test_api_rejects_end_before_start(api):
@@ -297,8 +311,8 @@ def test_clear_completed_hard_deletes_tasks_but_preserves_daily_mode_and_stats(a
         db.close()
 
     dm = client.get("/api/daily-mode").json()
-    assert dm["today_completed"] == 1
-    assert dm["today_remaining"] == 4
+    assert dm["today_completed"] == 2
+    assert dm["today_remaining"] == 3
     stats = client.get("/api/stats").json()
     assert stats["totalCompletedNew"] == 1
     notes = client.get("/api/notes").json()
@@ -315,7 +329,7 @@ def test_delete_completed_task_preserves_daily_mode_and_stats(api):
     del_res = client.delete(f"/api/tasks/{task_id}", params={"scope": "single"})
     assert del_res.status_code == 200
 
-    assert client.get("/api/daily-mode").json()["today_completed"] == 1
+    assert client.get("/api/daily-mode").json()["today_completed"] == 2
     assert client.get("/api/stats").json()["totalCompletedNew"] == 1
 
 
@@ -336,7 +350,7 @@ def test_delete_note_preserves_daily_mode_and_stats(api):
     finally:
         db.close()
 
-    assert client.get("/api/daily-mode").json()["today_completed"] == 1
+    assert client.get("/api/daily-mode").json()["today_completed"] == 2
     assert client.get("/api/stats").json()["totalCompletedNew"] == 1
 
 
@@ -346,7 +360,7 @@ def test_uncomplete_task_revokes_completion_in_daily_mode_and_stats(api):
     assert client.post("/api/notes", json={"title": "Undo Me", "type": "new", "first_date": "2026-12-13"}).status_code == 201
     task_id = next(t["id"] for t in client.get("/api/tasks").json() if t["note_title"] == "Undo Me")
     assert client.post(f"/api/tasks/{task_id}/complete", json={"rating": 4}).status_code == 200
-    assert client.get("/api/daily-mode").json()["today_completed"] == 1
+    assert client.get("/api/daily-mode").json()["today_completed"] == 2
 
     assert client.post(f"/api/tasks/{task_id}/uncomplete").status_code == 200
     assert client.get("/api/daily-mode").json()["today_completed"] == 0
@@ -451,9 +465,13 @@ def test_stats_today_study_load_weights_and_actual_completion_date(api):
     stats = client.get("/api/stats").json()
     assert stats["todayStudyLoad"] == {
         "points": 4,  # 1*2 + 1*1 + 1*1
+        "corePoints": 2,  # 1 revision + 1 short practice (<25)
+        "electivePoints": 2,  # 1 new
         "newCount": 1,
         "revisionCount": 1,
         "practiceCount": 1,
+        "corePracticeCount": 1,
+        "electivePracticeCount": 0,
     }
     assert stats["activityHeatmap"]["2026-12-13"]["points"] == 4
     assert stats["activityHeatmap"]["2026-12-12"]["points"] == 2
@@ -476,20 +494,94 @@ def test_stats_today_study_load_survives_clear_completed_and_reverts_on_uncomple
     assert client.post("/api/tasks/practice-log", json={"note_id": note_id, "scheduled_date": today_str}).status_code == 201
 
     stats1 = client.get("/api/stats").json()
-    assert stats1["todayStudyLoad"] == {"points": 3, "newCount": 1, "revisionCount": 0, "practiceCount": 1}
+    assert stats1["todayStudyLoad"] == {
+        "points": 3,
+        "corePoints": 1,
+        "electivePoints": 2,
+        "newCount": 1,
+        "revisionCount": 0,
+        "practiceCount": 1,
+        "corePracticeCount": 1,
+        "electivePracticeCount": 0,
+    }
 
     # Clear completed removes completed tasks from Calendar, but Study Load stays intact
     assert client.post("/api/tasks/clear-completed").status_code == 200
     stats2 = client.get("/api/stats").json()
-    assert stats2["todayStudyLoad"] == {"points": 3, "newCount": 1, "revisionCount": 0, "practiceCount": 1}
+    assert stats2["todayStudyLoad"] == stats1["todayStudyLoad"]
 
-    # Complete spawned revision -> +1 pt
+    # Complete spawned revision -> +1 Core pt
     t_rev = next(t["id"] for t in client.get("/api/tasks").json() if t["note_id"] == note_id and t["is_completed"] == 0)
     assert client.post(f"/api/tasks/{t_rev}/complete", json={"rating": 4}).status_code == 200
     stats3 = client.get("/api/stats").json()
-    assert stats3["todayStudyLoad"] == {"points": 4, "newCount": 1, "revisionCount": 1, "practiceCount": 1}
+    assert stats3["todayStudyLoad"] == {
+        "points": 4,
+        "corePoints": 2,
+        "electivePoints": 2,
+        "newCount": 1,
+        "revisionCount": 1,
+        "practiceCount": 1,
+        "corePracticeCount": 1,
+        "electivePracticeCount": 0,
+    }
 
-    # Uncomplete revision -> reverts -1 pt cleanly
+    # Uncomplete revision -> reverts -1 Core pt cleanly
     assert client.post(f"/api/tasks/{t_rev}/uncomplete").status_code == 200
     stats4 = client.get("/api/stats").json()
-    assert stats4["todayStudyLoad"] == {"points": 3, "newCount": 1, "revisionCount": 0, "practiceCount": 1}
+    assert stats4["todayStudyLoad"] == stats1["todayStudyLoad"]
+
+
+def test_dual_credit_practice_threshold_splits_core_and_elective(api, monkeypatch):
+    """Practice <25 questions earns Core +1 pt; Practice >=25 earns Elective/Daily Mode +1 pt."""
+    client, _ = api
+    real_today = datetime.now().date()
+    today_str = real_today.isoformat()
+    monkeypatch.setattr(task_routes, "_local_today", lambda: real_today)
+
+    client.put(
+        "/api/daily-mode",
+        json={"enabled": True, "start_date": today_str, "daily_target": 10},
+    )
+
+    # 1 short practice (24 questions) -> Core +1 pt, Daily Mode +0 pt
+    assert (
+        client.post(
+            "/api/tasks/practice-log",
+            json={"scheduled_date": today_str, "questions_answered": 24},
+        ).status_code
+        == 201
+    )
+    # 1 qualifying practice (25 questions) -> Elective +1 pt, Daily Mode +1 pt
+    assert (
+        client.post(
+            "/api/tasks/practice-log",
+            json={"scheduled_date": today_str, "questions_answered": 25},
+        ).status_code
+        == 201
+    )
+    # 1 completed new task -> Elective +2 pt, Daily Mode +2 pt
+    created = client.post(
+        "/api/notes",
+        json={"title": "Elective Note", "type": "new", "pattern": "C", "first_date": today_str},
+    ).json()
+    t_new = next(t["id"] for t in client.get("/api/tasks").json() if t["note_id"] == created["id"])
+    assert client.post(f"/api/tasks/{t_new}/complete", json={"rating": 4}).status_code == 200
+
+    dm = client.get("/api/daily-mode").json()
+    assert dm["today_completed"] == 3
+    assert dm["today_remaining"] == 7
+    assert dm["today_new_count"] == 1
+    assert dm["today_qualifying_practice_count"] == 1
+
+    load = client.get("/api/stats").json()["todayStudyLoad"]
+    assert load == {
+        "points": 4,
+        "corePoints": 1,
+        "electivePoints": 3,
+        "newCount": 1,
+        "revisionCount": 0,
+        "practiceCount": 2,
+        "corePracticeCount": 1,
+        "electivePracticeCount": 1,
+    }
+    assert load["points"] == load["corePoints"] + load["electivePoints"]

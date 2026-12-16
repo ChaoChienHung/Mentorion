@@ -3,9 +3,9 @@
 ## 快照（Snapshot）
 
 - Updated: 2026-12-16. Branch: `main`.
-- Stopping point: 題庫改存 SQLite（`questions` / `note_questions`，啟動時一次性匯入 `questions.json` 並改名 `.migrated`），新增不綁筆記的 `/api/questions*` 端點與主導覽「題庫」頁（`QuestionBankView`）；`UnlinkedQuestionsModal` 已移除。細節與驗收重點見 `REVIEW.md` 2026-12-16 項。
-- 驗證狀態：`pytest` 172 passed、`npx tsc --noEmit`、`npm run lint`、`npm run build` 通過；瀏覽器以 Vault 副本（scratchpad，:8010／:5180）桌面與 375px 操作過題庫主要流程。作者 Vault 已在執行中的 `--reload` 後端完成匯入（941 題，與備份逐欄比對無差異）。
-- Working tree: 題庫變更尚未 commit。
+- Stopping point: 完成兩項功能並記進 `REVIEW.md`：(1) 每日學習模式雙軌學分制（必修鞏固 `Rev +1` / `Prac<25 +1` vs 選修推進 `New +2` / `Prac>=25 +1`，預設 10 pt/日，`todayStudyLoad` 嚴格加總）；(2) 側邊欄底部 Info 使用手冊（`docs/guide/user-guide.md` SSOT）＋Tri-Track Help LLM（`/api/help/doc|ask|ask-prompt` 與 `HelpModal`）。另已將「Question Bank 10 萬題規模化（Phase 1 / Phase 2）」記進 `TODO.md`。
+- 驗證狀態：`pytest` 187 passed、`npx tsc --noEmit`、`npm run lint`、`npm run build`、`python3 tools/check_docs.py`（0 problem）皆通過；尚未在真實瀏覽器驗證新 UI 版面。
+- Working tree: 上述變更與先前提及的題庫變更尚未 commit。
 
 ## 進行中工作（In-progress work）
 

@@ -50,7 +50,13 @@ def _compute_task_duration_minutes(task: DBTask) -> int:
     return 0
 
 
-def _record_study_completion(db: Session, user_id: int, task: DBTask, note: DBNote) -> DBStudyCompletion:
+def _record_study_completion(
+    db: Session,
+    user_id: int,
+    task: DBTask,
+    note: DBNote,
+    questions_answered: int = 0,
+) -> DBStudyCompletion:
     """Idempotently record a completed task in the immutable study_completions ledger."""
     if task.id is not None:
         existing = db.query(DBStudyCompletion).filter(DBStudyCompletion.task_id == task.id).first()
@@ -67,6 +73,7 @@ def _record_study_completion(db: Session, user_id: int, task: DBTask, note: DBNo
         duration_minutes=_compute_task_duration_minutes(task),
         user_rating=task.user_rating,
         revision_number=int(task.revision_number or 0),
+        questions_answered=max(0, int(questions_answered or 0)),
     )
     db.add(entry)
     return entry

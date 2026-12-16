@@ -15,19 +15,19 @@ const COPY = {
     off: "未開啟",
     upcoming: (d: string) => `將於 ${d} 開始`,
     ended: (d: string) => `已於 ${d} 結束`,
-    today: "今日 New Task",
-    remainingToday: (n: number) => `今天還差 ${n} 個 new task`,
-    todayDone: "今天的 new task 已完成",
-    debtSummary: (n: number) => `累積欠債 ${n} 個`,
-    debtHint: "點日期，到「新增任務」把 new task 排到那一天並完成，就能補上。",
+    today: "選修推進學分",
+    remainingToday: (n: number) => `今天還差 ${n} pt 推進學分`,
+    todayDone: "今天的推進學分已達標",
+    debtSummary: (n: number) => `累積欠債 ${n} pt`,
+    debtHint: "點日期，到「新增任務」把 new task（+2 pt）排到那一天完成，或在該日完成 ≥25 題練習（+1 pt）補上。",
     addTask: "新增任務",
     settings: "設定",
     enable: "開啟每日學習模式",
-    enableHint: "每天要完成指定數量的 new task；沒完成的會累積成欠債。複習與練習不算。",
+    enableHint: "選修推進學分制：New +2 pt、單次完成 ≥25 題的 Practice +1 pt（預設每日 10 pt）。Revision 與 <25 題 Practice 歸入必修鞏固學分，不抵本目標。",
     startDate: "開始日期",
     endDate: "結束日期",
     noEnd: "不設結束日",
-    dailyTarget: "每日數量",
+    dailyTarget: "每日目標 (pt)",
     save: "儲存",
     cancel: "取消",
     more: (n: number) => `還有 ${n} 天`,
@@ -38,19 +38,19 @@ const COPY = {
     off: "Off",
     upcoming: (d: string) => `Starts ${d}`,
     ended: (d: string) => `Ended ${d}`,
-    today: "New tasks today",
-    remainingToday: (n: number) => `${n} new task${n === 1 ? "" : "s"} left today`,
-    todayDone: "Today's new tasks are done",
-    debtSummary: (n: number) => `${n} owed from past days`,
-    debtHint: "Pick a day to schedule a new task on it in New Task; completing it pays that day back.",
+    today: "Elective credits",
+    remainingToday: (n: number) => `${n} pt left today`,
+    todayDone: "Today's credit goal met",
+    debtSummary: (n: number) => `${n} pt owed`,
+    debtHint: "Pick a day to schedule a new task (+2 pt) or log a ≥25-question practice (+1 pt) on that date to pay it back.",
     addTask: "New Task",
     settings: "Settings",
     enable: "Enable Daily Study Mode",
-    enableHint: "Complete a set number of new tasks each day; any shortfall becomes debt. Revisions and practice don't count.",
+    enableHint: "Elective credit goal: New = +2 pt, Practice (≥25 questions) = +1 pt (default 10 pt/day). Revisions & short practice (<25) count as Core credits instead.",
     startDate: "Start date",
     endDate: "End date",
     noEnd: "No end date",
-    dailyTarget: "Per day",
+    dailyTarget: "Daily goal (pt)",
     save: "Save",
     cancel: "Cancel",
     more: (n: number) => `+${n} more days`,
@@ -114,12 +114,15 @@ export function DailyModeSidebarCard({ status, lang, onOpenSettings }: SidebarCa
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-zinc-300">
             <span>{t.today}</span>
-            <span className="font-mono text-white font-semibold">
-              {status.today_completed} / {status.today_target}
+            <span className="font-mono text-white font-semibold tabular-nums">
+              {status.today_completed} / {status.today_target} pt
             </span>
           </div>
           <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
             <div className="h-full bg-white transition-all duration-300" style={{ width: `${pct}%` }} />
+          </div>
+          <div className="text-[11px] font-mono text-zinc-500 tabular-nums">
+            {status.today_new_count ?? 0} New (×2) · {status.today_qualifying_practice_count ?? 0} Prac≥{status.practice_min_questions ?? 25} (×1)
           </div>
         </div>
       )}
@@ -191,10 +194,10 @@ export function DailyModeBanner({ status, lang, onScheduleOn }: BannerProps) {
                 key={day.date}
                 type="button"
                 onClick={() => onScheduleOn(day.date)}
-                title={`${day.date}: ${day.completed} / ${day.target}`}
+                title={`${day.date}: ${day.completed} / ${day.target} pt`}
                 className="px-2.5 py-1 rounded-lg bg-white border border-zinc-300 hover:border-zinc-900 text-xs font-mono text-zinc-800 transition-colors cursor-pointer"
               >
-                {shortDate(day.date)} −{day.shortfall}
+                {shortDate(day.date)} −{day.shortfall} pt
               </button>
             ))}
             {hidden > 0 && <span className="px-1 py-1 text-xs text-zinc-500">{t.more(hidden)}</span>}
@@ -244,7 +247,7 @@ function DailyModeSettingsForm({
   const [error, setError] = useState<string | null>(null);
 
   const endBeforeStart = Boolean(endDate && startDate && endDate < startDate);
-  const targetValid = Number.isInteger(target) && target >= 1 && target <= 50;
+  const targetValid = Number.isInteger(target) && target >= 1 && target <= 200;
   const canSave = Boolean(startDate) && !endBeforeStart && targetValid && !saving;
 
   const handleSave = async () => {
@@ -266,10 +269,10 @@ function DailyModeSettingsForm({
       notifySuccess(
         lang === "zh-Hant"
           ? enabled
-            ? `已設為每日 ${target} 個任務`
+            ? `已設為每日目標 ${target} pt`
             : "已關閉每日學習模式"
           : enabled
-            ? `Set to ${target} task(s) a day`
+            ? `Set daily goal to ${target} pt`
             : "Daily Study Mode turned off",
       );
       onClose();
@@ -368,7 +371,7 @@ function DailyModeSettingsForm({
               id="dm-target"
               type="number"
               min={1}
-              max={50}
+              max={200}
               value={Number.isNaN(target) ? "" : target}
               onChange={(e) => setTarget(e.target.valueAsNumber)}
               className={`${inputCls} sm:w-32`}

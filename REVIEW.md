@@ -2,6 +2,13 @@
 
 ## Awaiting review
 
+- [ ] 2026-12-16 每日學習模式雙軌學分制＋側邊欄 Info 使用手冊與 Tri-Track Help LLM
+  - **Delivered:**
+    - **雙軌學分制（Core vs. Elective Credits）**：`study_completions` 非破壞性新增 `questions_answered` 欄位（`main.py` `_ensure_sqlite_columns` 自動補欄），`POST /api/tasks/practice-log` 寫入結構化作答題數。每日學習模式（`schemas/daily_mode.py`、`domain/daily_mode.py`、`GET/PUT /api/daily-mode`）改為選修推進學分制：`New` `+2 pt`、`Practice (>= 25 題)` `+1 pt`，預設每日目標 `10 pt`（`1–200`）；`Revision` 與 `Practice (< 25 題)` 歸入必修／鞏固學分（各 `+1 pt`）。`GET /api/stats` 的 `todayStudyLoad` 回傳 `corePoints`、`electivePoints`、`corePracticeCount`、`electivePracticeCount`，總分 `points` 嚴格等於 `corePoints + electivePoints`。前端 `DailyModePanel` 與側邊欄「今日學習量」同步更新。
+    - **側邊欄 Info 使用手冊＋Tri-Track Help LLM**：新增單一真相來源 `docs/guide/user-guide.md`；後端新增 `schemas/help.py`、`domain/help_assistant.py`、`api/v1/routers/help.py`（`GET /api/help/doc`、`POST /api/help/ask-prompt`、`POST /api/help/ask`），Cloud API、Local LLM 與零金鑰 Prompt Bridge 共用同一份手冊與 prompt 模板。前端側邊欄底部新增 Info 按鈕與 `HelpModal`（桌面雙欄閱讀＋提問、手機雙分頁切換，依 `/api/llm/status` 自動能力鎖定並預設切至可用軌道）。
+  - **Evidence:** `pytest` 187 passed（更新 `test_daily_mode.py` 含 `test_daily_mode_points_for_completion_rules` 與 `test_dual_credit_practice_threshold_splits_core_and_elective`；新增 `test_help_assistant.py` 4 個涵蓋文件讀取、Prompt Bridge、Mock Local/Cloud LLM 與未設定 400）；`npx tsc --noEmit`、`npm run lint`、`npm run build`、`python3 tools/check_docs.py` 通過。尚未在真實瀏覽器開起來目視檢查桌面／手機版面與實際呼叫真實 LLM。
+  - **Review focus:** 既有用戶若 DB 裡已存有舊的 `daily_target = 5`，需手動在 Daily Mode 設定改成 `10 pt`（未自動乘 2 以免改動既有設定）；確認 `user-guide.md` 內容與措辭是否符合預期。
+
 - [ ] 2026-12-16 可變數字題目（參數化題目）
   - **Delivered:** 題目可帶選填 `variables`，文字裡用 `{{公式}}`；`core/question_variables.py` 以 AST 白名單求值（不用 `eval`），存檔時試算擋下壞公式，`/quiz/pool`、`/quiz/load`、`/quiz/generate` 每次代入新數字（`variable_values`），題庫與編輯畫面保留模板。出題規則加上用法說明與適合／不適合的例子（三條軌道共用），Function Calling 宣告加 `variables`。前端：手動出題加「可變數字（選填）」欄（`v = 40..120 step 10`、`t = 2, 3, 4`），填空題編輯器裡公式寫成 `{=公式}`；題庫列顯示「變數」標籤；參數化填空題的「算我答對」不再把數字存成別名。
   - **Evidence:** `pytest` 180 passed（新增 `test_question_variables.py` 7 個：求值白名單與拒絕 `__import__`／屬性存取／超大次方、數字格式、schema 陣列形式與各種壞模板、代入後答案在選項內、prompt 例子只在適合題型出現、API 存模板＋測驗回代入副本＋壞模板 422＋編輯移除變數、填空別名不寫入模板）。`tsc`、`lint`、`build` 通過。瀏覽器（Vault 副本，:8010／:5180）：在題庫新增速度題，練習時題目變成「時速 80 公里行駛 2 小時」、選項 160／82／40／320，選 160 判對、解析顯示「80 × 2 = 160」；30 次抽樣 `t` 平均分布；填空題 `{=a} + {=b} = {{{=a+b}}}` 能載入並原樣存回。修了新增後「可變數字」欄沒清空。**沒有**用真的 LLM 出題看它會不會適度使用變數；手機版只確認版面沒壞，沒看到題庫列上的新標籤。

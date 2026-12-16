@@ -5,6 +5,7 @@ import {
   Calendar as CalendarIcon,
   Database,
   FolderSync,
+  Info,
   ListChecks,
   Loader2,
   Lock,
@@ -22,6 +23,7 @@ import {
   DailyModeSettingsModal,
   DailyModeSidebarCard,
 } from "./components/DailyModePanel";
+import { HelpModal } from "./components/HelpModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { MENTORION_COPY, type MentorionLang } from "./i18n";
 import type {
@@ -117,6 +119,7 @@ export default function App() {
     localStorage.getItem("mentorion-lang") === "en" ? "en" : "zh-Hant",
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [llmAvailable, setLlmAvailable] = useState<boolean>(false);
   const t = MENTORION_COPY[lang];
 
@@ -726,11 +729,11 @@ export default function App() {
           {/* Study Load + Due Revisions widget */}
           <div className="px-4 py-4 rounded-xl bg-zinc-900/75 border border-zinc-800/80 text-[13px] space-y-3.5">
             <div
-              className="space-y-1"
+              className="space-y-1.5"
               title={
                 lang === "zh-Hant"
-                  ? "今日實際完成學習量：New +2 pt · Revision +1 pt · Practice +1 pt"
-                  : "Completed today: New +2 pt · Revision +1 pt · Practice +1 pt"
+                  ? "今日總學習量 = 必修鞏固（Rev +1 / Prac<25 +1）+ 選修推進（New +2 / Prac≥25 +1）"
+                  : "Total Study Load = Core (Rev +1, Prac<25 +1) + Elective (New +2, Prac≥25 +1)"
               }
             >
               <div className="flex items-baseline justify-between gap-2 text-zinc-300">
@@ -739,7 +742,15 @@ export default function App() {
                   {stats?.todayStudyLoad?.points ?? 0} pt
                 </span>
               </div>
-              <div className="text-[11px] font-mono text-zinc-400 tabular-nums">
+              <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400 tabular-nums">
+                <span>
+                  {lang === "zh-Hant" ? "必修" : "Core"} {stats?.todayStudyLoad?.corePoints ?? 0} pt
+                </span>
+                <span>
+                  {lang === "zh-Hant" ? "推進" : "Elective"} {stats?.todayStudyLoad?.electivePoints ?? 0} pt
+                </span>
+              </div>
+              <div className="text-[11px] font-mono text-zinc-500 tabular-nums">
                 {stats?.todayStudyLoad?.newCount ?? 0} New · {stats?.todayStudyLoad?.revisionCount ?? 0} Rev · {stats?.todayStudyLoad?.practiceCount ?? 0} Prac
               </div>
             </div>
@@ -749,7 +760,7 @@ export default function App() {
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-zinc-300">
                     <span className="font-medium">
-                      {lang === "zh-Hant" ? "今日到期複習" : "Due Revisions"}
+                      {lang === "zh-Hant" ? "必修 · 到期複習" : "Core · Due Revisions"}
                     </span>
                     <span className="font-mono text-white font-semibold">
                       {stats.todayDueRevisionsCompleted ?? 0} / {stats.todayDueRevisionsTotal ?? 0}
@@ -781,7 +792,7 @@ export default function App() {
                     <span>{t.deficit}</span>
                     {dailyMode && dailyMode.phase !== "off" ? (
                       <span className={dailyMode.debt > 0 ? "text-white font-semibold" : "text-zinc-200"}>
-                        {dailyMode.debt}
+                        {dailyMode.debt} pt
                       </span>
                     ) : (
                       <button
@@ -825,6 +836,19 @@ export default function App() {
           >
             <FolderSync size={15} />
             <span>{googleAccessToken ? t.syncConsole : t.connectCalendar}</span>
+          </button>
+          <button
+            type="button"
+            id="sidebar-help-btn"
+            onClick={() => setHelpOpen(true)}
+            aria-label={lang === "zh-Hant" ? "使用手冊與 AI 協助" : "User Guide & AI Help"}
+            className="w-full py-2 px-3 bg-zinc-950/60 hover:bg-zinc-900 text-zinc-400 hover:text-zinc-100 border border-zinc-800/80 text-xs font-medium rounded-xl transition-colors flex items-center justify-between gap-2 cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Info size={14} strokeWidth={1.8} />
+              <span>{lang === "zh-Hant" ? "使用手冊 · AI 協助" : "User Guide · AI Help"}</span>
+            </span>
+            <span className="text-[10px] font-mono text-zinc-500">Info</span>
           </button>
         </div>
       </aside>
@@ -1231,6 +1255,12 @@ export default function App() {
         onChangeLang={handleChangeLang}
         onLlmStatusChanged={refreshLlmStatus}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      <HelpModal
+        open={helpOpen}
+        lang={lang}
+        onClose={() => setHelpOpen(false)}
       />
     </div>
   );

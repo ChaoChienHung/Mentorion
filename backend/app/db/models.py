@@ -194,7 +194,7 @@ class DailyStudySettings(Base):
     enabled = Column(Boolean, nullable=False, default=False)
     start_date = Column(String, nullable=False)
     end_date = Column(String, nullable=True)
-    daily_target = Column(Integer, nullable=False, default=5)
+    daily_target = Column(Integer, nullable=False, default=10)
     updated_at = Column(String, nullable=False)
 
 
@@ -214,3 +214,4 @@ class StudyCompletion(Base):
     duration_minutes = Column(Integer, nullable=False, default=0)
     user_rating = Column(Integer, nullable=True)
     revision_number = Column(Integer, nullable=False, default=0)
+    questions_answered = Column(Integer, nullable=False, default=0, server_default="0")

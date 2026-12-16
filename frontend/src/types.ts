@@ -197,9 +197,13 @@ export interface GenreStat {
 
 export interface TodayStudyLoad {
   points: number;
+  corePoints?: number;
+  electivePoints?: number;
   newCount: number;
   revisionCount: number;
   practiceCount: number;
+  corePracticeCount?: number;
+  electivePracticeCount?: number;
 }
 
 export interface StatsResponse {
@@ -248,9 +252,14 @@ export interface DailyModeStatus {
   today_completed: number;
   today_target: number;
   today_remaining: number;
+  today_new_count?: number;
+  today_qualifying_practice_count?: number;
   debt: number;
   debt_days: DailyModeDay[];
   completed_in_range: number;
+  new_points?: number;
+  practice_points?: number;
+  practice_min_questions?: number;
 }
 
 export interface User {

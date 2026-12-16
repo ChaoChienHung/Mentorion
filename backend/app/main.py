@@ -59,6 +59,9 @@ def _ensure_sqlite_columns():
             "relevance_note": "VARCHAR NOT NULL DEFAULT ''",
             "summary": "VARCHAR",
         },
+        "study_completions": {
+            "questions_answered": "INTEGER NOT NULL DEFAULT 0",
+        },
     }
     with engine.begin() as conn:
         for table_name, cols in expected_tables.items():

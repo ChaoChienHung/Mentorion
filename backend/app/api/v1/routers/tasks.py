@@ -20,10 +20,19 @@ from ....db.models import (
     Task as DBTask,
     User as DBUser,
 )
-from ....domain.daily_mode import compute_daily_mode_status, counting_window
+from ....domain.daily_mode import (
+    compute_daily_mode_status,
+    counting_window,
+    daily_mode_points_for_completion,
+)
 from ....domain.question_bank import unlink_questions_for_note
 from ....domain.schema_source import is_note_editable
-from ....schemas.daily_mode import DEFAULT_DAILY_TARGET, DailyModeSettings, DailyModeStatus
+from ....schemas.daily_mode import (
+    DAILY_PRACTICE_MIN_QUESTIONS,
+    DEFAULT_DAILY_TARGET,
+    DailyModeSettings,
+    DailyModeStatus,
+)
 from ....schemas.library import PracticeLogRequest, ScheduleFromLibraryRequest
 from ....schemas.task import TaskDateUpdate, TaskDateUpdateResponse
 from ..dependencies import get_current_user_optional
@@ -713,7 +722,13 @@ def log_completed_practice_task(
     )
     db.add(practice_task)
     db.flush()
-    _record_study_completion(db, current_user.id, practice_task, note)
+    _record_study_completion(
+        db,
+        current_user.id,
+        practice_task,
+        note,
+        questions_answered=max(0, int(payload.questions_answered)),
+    )
     db.add(
         DBJournalEvent(
             user_id=current_user.id,
@@ -956,6 +971,8 @@ def get_stats(
     today_load_new = 0
     today_load_revision = 0
     today_load_practice = 0
+    today_load_practice_core = 0
+    today_load_practice_elective = 0
     overdue_count = 0
     today_due_rev_completed = 0
     today_due_rev_pending = 0
@@ -1002,6 +1019,10 @@ def get_stats(
             completed_practice += 1
             if act_date == today_str:
                 today_load_practice += 1
+                if int(getattr(c, "questions_answered", 0) or 0) >= DAILY_PRACTICE_MIN_QUESTIONS:
+                    today_load_practice_elective += 1
+                else:
+                    today_load_practice_core += 1
             if c.note_id is not None:
                 completed_practice_by_note[c.note_id] = (
                     completed_practice_by_note.get(c.note_id, 0) + 1
@@ -1154,9 +1175,15 @@ def get_stats(
             "points": today_load_new * study_load_points("new")
             + today_load_revision * study_load_points("revision")
             + today_load_practice * study_load_points("practice"),
+            "corePoints": today_load_revision * study_load_points("revision")
+            + today_load_practice_core * study_load_points("practice"),
+            "electivePoints": today_load_new * study_load_points("new")
+            + today_load_practice_elective * study_load_points("practice"),
             "newCount": today_load_new,
             "revisionCount": today_load_revision,
             "practiceCount": today_load_practice,
+            "corePracticeCount": today_load_practice_core,
+            "electivePracticeCount": today_load_practice_elective,
         },
         "deficitPoints": round(deficit_points, 1),
         "dailyPoints": [
@@ -1189,27 +1216,47 @@ def _load_daily_mode_settings(db: Session, user_id: int, today: date) -> DailyMo
 
 def _build_daily_mode_status(db: Session, user_id: int, settings: DailyModeSettings, today: date) -> DailyModeStatus:
     _sync_study_completions_for_user(db, user_id)
-    counts: dict[date, int] = {}
+    points_by_date: dict[date, int] = {}
+    today_new_count = 0
+    today_qualifying_practice_count = 0
     window = counting_window(settings, today)
     if window:
         start, last = window
         rows = (
-            db.query(DBStudyCompletion.scheduled_date)
+            db.query(
+                DBStudyCompletion.scheduled_date,
+                DBStudyCompletion.task_type,
+                DBStudyCompletion.questions_answered,
+            )
             .filter(
                 DBStudyCompletion.user_id == user_id,
-                DBStudyCompletion.task_type == "new",
+                DBStudyCompletion.task_type.in_(("new", "practice")),
                 DBStudyCompletion.scheduled_date >= start.isoformat(),
                 DBStudyCompletion.scheduled_date <= last.isoformat(),
             )
             .all()
         )
-        for (sched,) in rows:
+        for sched, task_type, questions_answered in rows:
+            pts = daily_mode_points_for_completion(task_type, int(questions_answered or 0))
+            if pts <= 0:
+                continue
             try:
                 d = date.fromisoformat(str(sched)[:10])
             except ValueError:
                 continue
-            counts[d] = counts.get(d, 0) + 1
-    return compute_daily_mode_status(settings, counts, today)
+            points_by_date[d] = points_by_date.get(d, 0) + pts
+            if d == today:
+                if task_type == "new":
+                    today_new_count += 1
+                elif task_type == "practice":
+                    today_qualifying_practice_count += 1
+    return compute_daily_mode_status(
+        settings,
+        points_by_date,
+        today,
+        today_new_count=today_new_count,
+        today_qualifying_practice_count=today_qualifying_practice_count,
+    )
 
 
 @router.get("/daily-mode", response_model=DailyModeStatus)

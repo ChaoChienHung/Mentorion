@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from .dependencies import note_service  # re-exported for test monkeypatching
-from .routers import auth, coach, library, quiz, resources, scrape, tasks
+from .routers import auth, coach, help as help_router, library, quiz, resources, scrape, tasks
 from .routers.helpers import _sync_study_completions_for_user  # re-exported for main.py
 
 router = APIRouter()
@@ -15,5 +15,6 @@ router.include_router(library.router)
 router.include_router(quiz.router)
 router.include_router(coach.router)
 router.include_router(resources.router)
+router.include_router(help_router.router)
 
 __all__ = ["router", "_sync_study_completions_for_user", "note_service"]
