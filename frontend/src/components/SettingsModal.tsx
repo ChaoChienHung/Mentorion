@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronDown, Clock, Database, Eye, EyeOff, KeyRound, Loader2, RotateCcw, X } from "lucide-react";
+import { useActionNotify } from "../hooks/useActionNotify";
 import { MENTORION_COPY, MENTORION_LANGUAGES, type MentorionLang } from "../i18n";
 import type { QuizQuestion } from "../types";
 import { QUESTION_TYPE_META } from "../utils/questionMeta";
@@ -10,6 +11,7 @@ import {
   savePaceTargets,
 } from "../utils/quizSelection";
 import { CustomSelect } from "./CustomSelect";
+import { ModalShell } from "./ModalShell";
 
 interface SettingsModalProps {
   open: boolean;
@@ -45,6 +47,7 @@ export function SettingsModal({
   onClose,
 }: SettingsModalProps) {
   const zh = lang === "zh-Hant";
+  const { notifySuccess, notifyError } = useActionNotify();
   const [provider, setProvider] = useState<string>("gemini");
   const [model, setModel] = useState<string>("");
   const [apiKey, setApiKey] = useState<string>("");
@@ -171,18 +174,20 @@ export function SettingsModal({
       setProviders(list);
       setActiveProvider(data.active_provider || null);
       setLocalBaseUrl(list.find((p) => p.id === "local")?.base_url || "");
-      setNotice(
-        cleanedUrl
-          ? zh
-            ? "已儲存並啟用 Local LLM"
-            : "Saved and activated Local LLM"
-          : zh
-            ? "已清除 Local LLM 設定"
-            : "Local LLM configuration cleared",
-      );
+      const msg = cleanedUrl
+        ? zh
+          ? "已儲存並啟用 Local LLM"
+          : "Saved and activated Local LLM"
+        : zh
+          ? "已清除 Local LLM 設定"
+          : "Local LLM configuration cleared";
+      setNotice(msg);
+      notifySuccess(msg);
       onLlmStatusChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      notifyError(msg);
     } finally {
       setSaving(false);
     }
@@ -202,14 +207,16 @@ export function SettingsModal({
       if (!res.ok) throw new Error(data.detail || (zh ? "切換失敗" : "Failed to switch provider"));
       setProviders(data.providers || []);
       setActiveProvider(data.active_provider || null);
-      setNotice(
-        zh
-          ? `已切換至 ${providerOptions.find((o) => o.value === provider)?.label || provider}`
-          : `Switched to ${providerOptions.find((o) => o.value === provider)?.label || provider}`,
-      );
+      const msg = zh
+        ? `已切換至 ${providerOptions.find((o) => o.value === provider)?.label || provider}`
+        : `Switched to ${providerOptions.find((o) => o.value === provider)?.label || provider}`;
+      setNotice(msg);
+      notifySuccess(msg);
       onLlmStatusChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      notifyError(msg);
     } finally {
       setSaving(false);
     }
@@ -231,18 +238,20 @@ export function SettingsModal({
       setActiveProvider(data.active_provider || null);
       setApiKey("");
       setShowKey(false);
-      setNotice(
-        apiKey.trim()
-          ? zh
-            ? `已儲存並啟用 ${providerOptions.find((o) => o.value === provider)?.label}`
-            : `Saved and activated ${providerOptions.find((o) => o.value === provider)?.label}`
-          : zh
-            ? "已清除該 API Key"
-            : "API key cleared",
-      );
+      const msg = apiKey.trim()
+        ? zh
+          ? `已儲存並啟用 ${providerOptions.find((o) => o.value === provider)?.label}`
+          : `Saved and activated ${providerOptions.find((o) => o.value === provider)?.label}`
+        : zh
+          ? "已清除該 API Key"
+          : "API key cleared";
+      setNotice(msg);
+      notifySuccess(msg);
       onLlmStatusChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      notifyError(msg);
     } finally {
       setSaving(false);
     }
@@ -261,22 +270,24 @@ export function SettingsModal({
       if (!res.ok) throw new Error(data.detail || "Failed to save model");
       setProviders(data.providers || []);
       setActiveProvider(data.active_provider || null);
-      setNotice(zh ? "已儲存模型名稱" : "Model saved");
+      const msg = zh ? "已儲存模型名稱" : "Model saved";
+      setNotice(msg);
+      notifySuccess(msg);
       onLlmStatusChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      notifyError(msg);
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/45 backdrop-blur-xs p-4"
-      onClick={onClose}
-    >
+    <ModalShell open={open} tier="base" dismissDisabled={saving} onClose={onClose}>
       <div
         className="w-full max-w-lg rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-visible"
+        onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-6 py-5 border-b border-zinc-200">
@@ -585,7 +596,9 @@ export function SettingsModal({
                           QUESTION_TYPE_META.map((t) => [t.id, String(defaults[t.id])]),
                         ) as Record<QuizQuestion["type"], string>,
                       );
-                      setPaceNotice(zh ? "已恢復各題型預設時間" : "Restored default pace targets");
+                      const msg = zh ? "已恢復各題型預設時間" : "Restored default pace targets";
+                      setPaceNotice(msg);
+                      notifySuccess(msg);
                     }}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:border-zinc-900 text-zinc-700 text-xs font-medium cursor-pointer transition-colors"
                   >
@@ -608,7 +621,9 @@ export function SettingsModal({
                           QUESTION_TYPE_META.map((t) => [t.id, String(saved[t.id])]),
                         ) as Record<QuizQuestion["type"], string>,
                       );
-                      setPaceNotice(zh ? "已儲存題型參考時間" : "Pace targets saved");
+                      const msg = zh ? "已儲存題型參考時間" : "Pace targets saved";
+                      setPaceNotice(msg);
+                      notifySuccess(msg);
                     }}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer transition-colors"
                   >
@@ -680,6 +695,6 @@ export function SettingsModal({
           )}
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }

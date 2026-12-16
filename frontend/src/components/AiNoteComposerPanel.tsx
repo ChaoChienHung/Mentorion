@@ -197,11 +197,11 @@ export function AiNoteComposerPanel({
       const result = data as StructuredNoteDraft;
       setPreview(result);
       setPreviewTab("rendered");
-      setSuccess(
-        zh
-          ? `已完成結構化整理${result.questions.length ? `（含 ${result.questions.length} 題測驗題）` : ""}，請預覽確認後存入。`
-          : `Structured note ready${result.questions.length ? ` (${result.questions.length} question(s))` : ""}. Preview and save below.`,
-      );
+      const msg = zh
+        ? `已完成結構化整理${result.questions.length ? `（含 ${result.questions.length} 題測驗題）` : ""}，請預覽確認後存入。`
+        : `Structured note ready${result.questions.length ? ` (${result.questions.length} question(s))` : ""}. Preview and save below.`;
+      setSuccess(msg);
+      showToast(msg, "success");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

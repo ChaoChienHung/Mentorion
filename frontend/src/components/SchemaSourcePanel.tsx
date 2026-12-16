@@ -12,6 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
+import { useActionNotify } from "../hooks/useActionNotify";
 import { CustomSelect } from "./CustomSelect";
 
 interface SchemaPreset {
@@ -84,6 +85,7 @@ interface SchemaSourcePanelProps {
 
 export function SchemaSourcePanel({ lang, onImported }: SchemaSourcePanelProps) {
   const t = MENTORION_COPY[lang];
+  const { notifySuccess, notifyError } = useActionNotify();
   const [config, setConfig] = useState<SourceConfig>(loadConfig);
   const [schemas, setSchemas] = useState<SchemaPreset[]>([
     {
@@ -174,22 +176,30 @@ export function SchemaSourcePanel({ lang, onImported }: SchemaSourcePanelProps) 
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Import failed");
       setFailedDocs(data.failed || []);
-      setMessage(
+      const msg =
         lang === "zh-Hant"
           ? `已匯入筆記庫：新增 ${data.created} 篇、更新 ${data.updated} 篇（${data.failed_count || 0} 篇失敗未匯入）`
-          : `Imported into Library: ${data.created} created, ${data.updated} updated (${data.failed_count || 0} skipped due to schema mismatch)`,
-      );
+          : `Imported into Library: ${data.created} created, ${data.updated} updated (${data.failed_count || 0} skipped due to schema mismatch)`;
+      setMessage(msg);
+      notifySuccess(msg);
       onImported();
       void runIntegrityCheck();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      notifyError(msg);
     } finally {
       setLoading(false);
     }
   };
 
   const handleDeleteMissingNote = async (noteId: number) => {
-    await fetch(`/api/library/notes/${noteId}`, { method: "DELETE" });
+    const res = await fetch(`/api/library/notes/${noteId}`, { method: "DELETE" });
+    if (res.ok) {
+      notifySuccess(lang === "zh-Hant" ? "已移除失效筆記紀錄" : "Removed missing note record");
+    } else {
+      notifyError(lang === "zh-Hant" ? "移除失效筆記失敗" : "Failed to remove record");
+    }
     onImported();
     void runIntegrityCheck();
   };

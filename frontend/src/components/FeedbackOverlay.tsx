@@ -6,6 +6,7 @@ import {
   type ToastMessage,
   type ToastTone,
 } from "../context/toastContext";
+import { ModalShell } from "./ModalShell";
 
 export type { ToastMessage, ToastTone };
 
@@ -157,30 +158,16 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) {
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, busy, onCancel]);
-
-  if (!open) return null;
-
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="confirm-dialog-title"
-      onClick={() => {
-        if (!busy) onCancel();
-      }}
-      className="fixed inset-0 z-[60] bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
+    <ModalShell
+      open={open}
+      tier="confirm"
+      ariaLabelledBy="confirm-dialog-title"
+      dismissDisabled={busy}
+      onClose={onCancel}
     >
       <div
+        onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         className="bg-white border border-zinc-200 rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4"
       >
@@ -226,6 +213,6 @@ export function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }

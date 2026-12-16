@@ -44,3 +44,28 @@
 2. **凡取決於個人習慣或學科領域的參數，皆收斂至「設定（`SettingsModal`）」開放覆寫與一鍵重設**：
    - 使用者可透過設定介面調整並儲存至本機（`localStorage` + `PACE_TARGETS_CHANGED_EVENT` 即時廣播，支援一鍵 `恢復預設`）。
    - `QuizSetupPanel` 與 `QuizPanel` 透過共用 hook（`usePaceTargets`）讀取同一份設定，確保出題預估時長、一鍵「套用建議 X 分」與交卷 SM-2 節奏判定始終一致。
+
+## 防閃爍彈窗與延遲載入：`ModalShell` ＋ `useDelayedLoading`
+
+### 問題與動機
+
+- **Portal 遺漏導致的定位跳動**：部分主畫面外層套用 `.mentorion-view-enter`（內含 CSS `transform`），未透過 `createPortal(..., document.body)` 掛載的 `fixed inset-0` 彈窗在進場動畫期間會被侷限於該容器，動畫結束才突然彈回視窗基準。
+- **本機快回應的 Spinner 閃爍**：本機 FastAPI 請求通常在 20–40ms 完成；若每次切換（如 `InterleavedPracticeView` 勾選筆記、`QuestionBankManagerModal` / `QuizPanel` 開啟）就立刻切到 spinner，畫面會先閃一下又跳回內容。
+
+### 設計原則
+
+1. **所有彈窗一律使用 `ModalShell`（`frontend/src/components/ModalShell.tsx`）**：
+   - 統一以 `createPortal(..., document.body)` 掛載並收斂三層 `z-index`（`base: z-[60]`、`nested: z-[65]`、`confirm: z-[70]`），搭配統一的遮罩、捲動模式（`scrollBackdrop`）與 `Escape` 關閉語意。
+   - 支援開啟前已預載資料（如 `initialQuestions`）直接於第一幀渲染，並搭配固定容器高度避免「先矮後高」的版面跳動。
+2. **延遲顯示 Spinner ＋ Stale-While-Revalidate**：
+   - 載入指示器一律透過 `useDelayedLoading(loading, 150)` 延遲 150ms 才顯示，避免本機快速 API 造成閃爍。
+   - 篩選／重抓清單時（如 `InterleavedPracticeView`），在背景更新期間保留上一批有效資料，不清空既有畫面。
+
+## 統一操作通知：`useActionNotify` ＋ `ToastProvider`
+
+### 背景與設計原則
+
+- 過去各元件需自行匯入 `useToast()` 並手動記憶傳入 `"error"` 或成功提示，導致部分「存入／建立／更新／刪除／排程／匯入」按鈕只改了局部文字或靜默完成。
+- 所有會改變資料或複製 Prompt 的使用者操作，皆應透過共用 hook **`useActionNotify`**（`frontend/src/hooks/useActionNotify.ts`）統一觸發全域 Toast：
+  - `notifySuccess(msg)` / `notifyError(msg)` / `notifyInfo(msg)`：統一對齊 `ToastTone`（`"default" | "success" | "error"`）。
+  - `runWithToast(action, { success, error })`：將非同步 API 呼叫與成功／失敗通知綁在同一條執行路徑上，確保關鍵操作回饋一致且不遺漏。

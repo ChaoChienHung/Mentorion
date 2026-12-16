@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Check, Loader2, Plus, Scissors, Sparkles, Trash2, X } from "lucide-react";
 import { useToast } from "../context/toastContext";
 import { AiQuestionPanel } from "./AiQuestionPanel";
 import { CategoryCombobox, type CategoryOption } from "./CategoryCombobox";
 import { MathText } from "./MathText";
+import { ModalShell } from "./ModalShell";
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 import { QUESTION_TYPE_META } from "../utils/questionMeta";
@@ -878,21 +878,9 @@ export function ManualQuestionComposer({
     return formContent;
   }
 
-  if (typeof document === "undefined") {
-    return null;
-  }
-
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-[65] flex items-center justify-center bg-zinc-950/45 backdrop-blur-[2px] p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+  return (
+    <ModalShell open tier="nested" closeOnEscape={false} onClose={onClose}>
       {formContent}
-    </div>,
-    document.body,
+    </ModalShell>
   );
 }

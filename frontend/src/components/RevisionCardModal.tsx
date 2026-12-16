@@ -24,6 +24,9 @@ import { QuizProgressNav } from "./QuizProgressNav";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { CustomDatePicker } from "./CustomDatePicker";
+import { ModalShell } from "./ModalShell";
+import { useActionNotify } from "../hooks/useActionNotify";
+import { useDelayedLoading } from "../hooks/useDelayedLoading";
 
 interface RevisionCardModalProps {
   task: Task;
@@ -53,6 +56,7 @@ export function RevisionCardModal({
   onRescheduleTask,
 }: RevisionCardModalProps) {
   const zh = lang === "zh-Hant";
+  const { notifySuccess, notifyError } = useActionNotify();
   const [mode, setMode] = useState<"note" | "setup" | "quiz">(initialMode);
   const [scheduleMode, setScheduleMode] = useState<"sm2" | "custom">("sm2");
   const [customDays, setCustomDays] = useState<number>(7);
@@ -64,6 +68,7 @@ export function RevisionCardModal({
   const [allQuestions, setAllQuestions] = useState<QuizQuestion[]>([]);
   const [masteryMap, setMasteryMap] = useState<Record<string, QuestionMasteryItem>>({});
   const [loadingQs, setLoadingQs] = useState(true);
+  const showLoadingQs = useDelayedLoading(loadingQs);
   const [activeQuizSlice, setActiveQuizSlice] = useState<QuizQuestion[]>([]);
   const [quizTimeLimitMinutes, setQuizTimeLimitMinutes] = useState<number | null>(null);
   const [quizSubmitted, setQuizSubmitted] = useState(false);
@@ -85,6 +90,11 @@ export function RevisionCardModal({
     const err = await onRescheduleTask(task.id, isoDate);
     setSavingDate(false);
     setErrorMsg(err);
+    if (err) {
+      notifyError(err);
+    } else {
+      notifySuccess(zh ? `已將排程調整至 ${isoDate}` : `Rescheduled to ${isoDate}`);
+    }
   };
 
   useEffect(() => {
@@ -157,10 +167,13 @@ export function RevisionCardModal({
         const d = await res.json().catch(() => ({}));
         throw new Error(d.detail || `Failed (${res.status})`);
       }
+      notifySuccess(zh ? `已完成複習，下次排程 +${days} 天` : `Completed (+${days}d)`);
       onClose();
       await onRefresh();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMsg(msg);
+      notifyError(msg);
     } finally {
       setSubmitting(false);
     }
@@ -185,10 +198,13 @@ export function RevisionCardModal({
         const d = await res.json().catch(() => ({}));
         throw new Error(d.detail || `Failed (${res.status})`);
       }
+      notifySuccess(zh ? "已完成複習並更新 SM-2 排程" : "Review completed and SM-2 updated");
       onClose();
       await onRefresh();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMsg(msg);
+      notifyError(msg);
     } finally {
       setSubmitting(false);
     }
@@ -205,17 +221,26 @@ export function RevisionCardModal({
         const d = await res.json().catch(() => ({}));
         throw new Error(d.detail || `Delete failed (${res.status})`);
       }
+      notifySuccess(zh ? "已刪除排程" : "Schedule deleted");
       setDeleteDialogOpen(false);
       onClose();
       await onRefresh();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMsg(msg);
+      notifyError(msg);
     } finally {
       setDeletingScope(null);
     }
   };
 
   const hasQuestions = allQuestions.length > 0;
+  const expectedQuestionCount = hasQuestions
+    ? allQuestions.length
+    : loadingQs
+      ? (note.question_ids?.length ?? 0)
+      : 0;
+  const expectedHasQuestions = expectedQuestionCount > 0;
 
   // Accurate per-series tracking metadata:
   // 1. Distinct completed tasks in this series (including archived/cleared history; each task counted once)
@@ -488,8 +513,16 @@ export function RevisionCardModal({
   );
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-xs">
-      <div className="min-h-full flex items-start justify-center p-4 md:p-8">
+    <>
+      <ModalShell
+        open
+        tier="base"
+        scrollBackdrop
+        closeOnEscape={false}
+        closeOnBackdrop={false}
+        onClose={onClose}
+        backdropClassName="fixed inset-0 z-[60] overflow-y-auto bg-black/50 backdrop-blur-xs"
+      >
         <div className="relative bg-white text-zinc-950 rounded-2xl shadow-2xl border border-zinc-200 max-w-3xl w-full my-auto overflow-clip text-left">
         {/* Header */}
         <div className="flex justify-between items-start gap-4 px-6 py-5 border-b border-zinc-200">
@@ -608,26 +641,32 @@ export function RevisionCardModal({
                 disabled={loadingQs || !hasQuestions}
                 onClick={() => setMode(activeQuizSlice.length > 0 ? "quiz" : "setup")}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                  !hasQuestions
+                  !expectedHasQuestions
                     ? "text-zinc-400 cursor-not-allowed"
                     : mode !== "note"
                       ? "bg-zinc-950 text-white cursor-pointer"
                       : "text-zinc-600 hover:text-zinc-950 cursor-pointer"
                 }`}
                 title={
-                  !hasQuestions
+                  !expectedHasQuestions
                     ? zh
                       ? "尚無題目，請先於題庫新增"
                       : "No questions available yet"
                     : zh
-                      ? `測驗（共 ${allQuestions.length} 題）`
-                      : `Quiz (${allQuestions.length})`
+                      ? `測驗（共 ${expectedQuestionCount} 題）`
+                      : `Quiz (${expectedQuestionCount})`
                 }
               >
-                {!hasQuestions ? <Lock size={11} /> : <Play size={11} />}
+                {showLoadingQs ? (
+                  <Loader2 size={11} className="animate-spin" />
+                ) : !expectedHasQuestions ? (
+                  <Lock size={11} />
+                ) : (
+                  <Play size={11} />
+                )}
                 <span>
                   {zh ? "測驗" : "Quiz"}
-                  {hasQuestions ? ` (${allQuestions.length})` : ""}
+                  {expectedHasQuestions ? ` (${expectedQuestionCount})` : ""}
                 </span>
               </button>
             </div>
@@ -957,7 +996,7 @@ export function RevisionCardModal({
           </div>
         )}
         </div>
-      </div>
+      </ModalShell>
 
       {questionManagerOpen && (
         <QuestionBankManagerModal
@@ -971,6 +1010,6 @@ export function RevisionCardModal({
           onClose={() => setQuestionManagerOpen(false)}
         />
       )}
-    </div>
+    </>
   );
 }

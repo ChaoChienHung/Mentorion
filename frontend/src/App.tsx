@@ -14,7 +14,8 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "./context/AuthContext";
-import { useToast } from "./context/toastContext";
+import { useActionNotify } from "./hooks/useActionNotify";
+import { ModalShell } from "./components/ModalShell";
 import {
   DailyModeBanner,
   DailyModeSettingsModal,
@@ -168,7 +169,7 @@ export default function App() {
   const [completingTask, setCompletingTask] = useState<Task | null>(null);
   const [completingRating, setCompletingRating] = useState<number>(5);
   const [anchorOption, setAnchorOption] = useState<"A" | "B">("B");
-  const { showToast } = useToast();
+  const { notifySuccess, notifyError, notifyInfo } = useActionNotify();
   const [selectedStatsGenres, setSelectedStatsGenres] = useState<string[]>([]);
   const [filteredStats, setFilteredStats] = useState<StatsResponse | null>(null);
   const [showGenreBreakdown, setShowGenreBreakdown] = useState(false);
@@ -294,11 +295,10 @@ export default function App() {
   // Export current schedule tasks directly to Google Calendar
   const handleExportToGcal = async () => {
     if (!googleAccessToken) {
-      showToast(
+      notifyError(
         lang === "zh-Hant"
           ? "請先連接您的 Google 帳戶。"
           : "Please connect your Google account first.",
-        "error",
       );
       return;
     }
@@ -366,6 +366,11 @@ export default function App() {
           body: JSON.stringify({ anchorOption }),
         });
         if (res.ok) {
+          notifySuccess(
+            lang === "zh-Hant"
+              ? "已完成複習並更新排程"
+              : "Review completed and schedule updated",
+          );
           await fetchData();
         }
       } catch (err) {
@@ -389,6 +394,11 @@ export default function App() {
 
       if (res.ok) {
         setCompletingTask(null);
+        notifySuccess(
+          lang === "zh-Hant"
+            ? "已完成複習並更新排程"
+            : "Review completed and schedule updated",
+        );
         await fetchData();
       }
     } catch (err) {
@@ -402,6 +412,7 @@ export default function App() {
         method: "POST",
       });
       if (res.ok) {
+        notifyInfo(lang === "zh-Hant" ? "已恢復為待辦任務" : "Task marked as pending");
         await fetchData();
       }
     } catch (err) {
@@ -422,6 +433,9 @@ export default function App() {
       }
       setActiveRevisionCardTask((prev) =>
         prev && prev.id === taskId ? { ...prev, scheduled_date: isoDate } : prev,
+      );
+      notifySuccess(
+        lang === "zh-Hant" ? `已將排程調整至 ${isoDate}` : `Rescheduled to ${isoDate}`,
       );
       await fetchData();
       return null;
@@ -455,7 +469,7 @@ export default function App() {
         method: "POST",
       });
       if (res.ok) {
-        showToast(
+        notifySuccess(
           lang === "zh-Hant"
             ? "已清除所有已完成任務；統計數據與每日學習紀錄已永久保留。"
             : "Cleared completed tasks. Statistics and Daily Study Mode history are permanently preserved.",
@@ -885,16 +899,19 @@ export default function App() {
                     onCopyQuizPrompt={(note) => {
                       const prompt = `請根據以下筆記內容，為我設計 3 題主動回憶測驗（包含 2 題簡答題與 1 題情境應用題），並在我作答後逐題給予回饋：\n\n# ${note.title}\n\n${note.content}`;
                       void copyToClipboard(prompt).then((ok) => {
-                        showToast(
-                          ok
-                            ? lang === "zh-Hant"
+                        if (ok) {
+                          notifySuccess(
+                            lang === "zh-Hant"
                               ? "已複製測驗提示詞，可貼到任何 LLM"
-                              : "Quiz prompt copied. Paste it into any LLM."
-                            : lang === "zh-Hant"
+                              : "Quiz prompt copied. Paste it into any LLM.",
+                          );
+                        } else {
+                          notifyError(
+                            lang === "zh-Hant"
                               ? "無法存取剪貼簿，請手動複製"
                               : "Clipboard unavailable; please copy manually.",
-                          ok ? "default" : "error",
-                        );
+                          );
+                        }
                       });
                     }}
                   />
@@ -1041,9 +1058,16 @@ export default function App() {
       })()}
 
       {/* --- MODAL: COMPLETE WITH SM-2 RATING POPUP (Pattern C Only) --- */}
-      {completingTask && (
-        <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4 bg-zinc-950/45 backdrop-blur-xs">
-          <div className="bg-white rounded-3xl shadow-2xl border border-zinc-200/80 max-w-md w-full overflow-hidden text-left">
+      <ModalShell
+        open={Boolean(completingTask)}
+        tier="base"
+        onClose={() => setCompletingTask(null)}
+      >
+        {completingTask && (
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl shadow-2xl border border-zinc-200/80 max-w-md w-full overflow-hidden text-left"
+          >
             <div className="flex justify-between items-center p-5 border-b border-zinc-200/75 bg-zinc-50/75">
               <div className="flex items-center space-x-2">
                 <Sparkles size={16} className="text-zinc-900" />
@@ -1150,8 +1174,8 @@ export default function App() {
               </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ModalShell>
 
       <DailyModeSettingsModal
         open={dailyModeOpen}

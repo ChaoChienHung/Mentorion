@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Loader2, PlusCircle, Sparkles } from "lucide-react";
+import { useActionNotify } from "../hooks/useActionNotify";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
 import type { Note, Task } from "../types";
 import { getCategorySuffix } from "../utils/category";
@@ -34,6 +35,7 @@ export function NewTaskView({
   onNavigateTab,
 }: NewTaskViewProps) {
   const t = MENTORION_COPY[lang];
+  const { notifySuccess, notifyError } = useActionNotify();
   const [selectedLibraryNoteId, setSelectedLibraryNoteId] = useState<string>("");
   const [selectedNoteQuestionCount, setSelectedNoteQuestionCount] = useState<number | null>(null);
   const [checkingQuestions, setCheckingQuestions] = useState(false);
@@ -96,13 +98,16 @@ export function NewTaskView({
       if (!res.ok) throw new Error(data.detail || "Failed to generate questions");
       const count = (data.questions || []).length;
       setSelectedNoteQuestionCount((prev) => (prev ?? 0) + count);
-      setTaskQuestionMsg(
+      const msg =
         lang === "zh-Hant"
           ? `已透過 LLM 新增 ${count} 題至集中題庫`
-          : `Generated ${count} new question(s) into question bank`,
-      );
+          : `Generated ${count} new question(s) into question bank`;
+      setTaskQuestionMsg(msg);
+      notifySuccess(msg);
     } catch (err) {
-      setTaskQuestionMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setTaskQuestionMsg(msg);
+      notifyError(msg);
     } finally {
       setGeneratingForTask(false);
     }
@@ -184,12 +189,17 @@ export function NewTaskView({
                 }),
               });
               if (res.ok) {
+                notifySuccess(
+                  lang === "zh-Hant"
+                    ? `已排程「${targetNote.title}」`
+                    : `Scheduled "${targetNote.title}"`,
+                );
                 await onScheduled(firstDate);
               } else {
                 const errData = await res.json().catch(() => ({}));
-                setTaskQuestionMsg(
-                  errData.detail || `Scheduling failed (${res.status})`,
-                );
+                const msg = errData.detail || `Scheduling failed (${res.status})`;
+                setTaskQuestionMsg(msg);
+                notifyError(msg);
               }
             } finally {
               setIsSubmitting(false);

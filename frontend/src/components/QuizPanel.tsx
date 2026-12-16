@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObjec
 import { MathText } from "./MathText";
 import { Check, CheckCircle2, Clock, Loader2, Lock, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { useToast } from "../context/toastContext";
+import { useDelayedLoading } from "../hooks/useDelayedLoading";
 import type { Note, QuestionMasteryItem, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 import { formatQuizDuration, toLocalDateStr } from "../utils/date";
@@ -134,6 +135,7 @@ export function QuizPanel({
   const [masteryMap, setMasteryMap] = useState<Record<string, QuestionMasteryItem>>({});
 
   const [loading, setLoading] = useState(false);
+  const showLoadingSpinner = useDelayedLoading(loading);
   const [error, setError] = useState<string | null>(null);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, string>>({});
   const [revealed, setRevealed] = useState<Record<number, boolean>>({});
@@ -823,7 +825,7 @@ export function QuizPanel({
         </div>
       )}
 
-      {loading && (
+      {loading && showLoadingSpinner && (
         <div className="py-10 flex items-center justify-center gap-2 text-xs text-zinc-500">
           <Loader2 size={15} className="animate-spin" />
           <span>{zh ? "載入題庫中..." : "Loading questions..."}</span>

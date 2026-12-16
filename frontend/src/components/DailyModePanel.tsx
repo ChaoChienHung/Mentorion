@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { CalendarCheck, Loader2, Settings2, X } from "lucide-react";
+import { useActionNotify } from "../hooks/useActionNotify";
 import type { MentorionLang } from "../i18n";
 import type { DailyModeSettings, DailyModeStatus } from "../types";
 import { CustomDatePicker } from "./CustomDatePicker";
+import { ModalShell } from "./ModalShell";
 
 // Daily Study Mode (每日學習模式) UI. All counting and debt math lives in the
 // backend (`GET/PUT /api/daily-mode`); these components only render it.
@@ -233,6 +235,7 @@ function DailyModeSettingsForm({
   onSave,
 }: Omit<SettingsModalProps, "open"> & { status: DailyModeStatus }) {
   const t = COPY[lang];
+  const { notifySuccess, notifyError } = useActionNotify();
   const [enabled, setEnabled] = useState(status.settings.enabled);
   const [startDate, setStartDate] = useState(status.settings.start_date);
   const [endDate, setEndDate] = useState(status.settings.end_date ?? "");
@@ -255,24 +258,39 @@ function DailyModeSettingsForm({
       daily_target: target,
     });
     setSaving(false);
-    if (err !== null) setError(err || t.saveFailed);
-    else onClose();
+    if (err !== null) {
+      const msg = err || t.saveFailed;
+      setError(msg);
+      notifyError(msg);
+    } else {
+      notifySuccess(
+        lang === "zh-Hant"
+          ? enabled
+            ? `已儲存每日學習模式（每日 ${target} 個任務）`
+            : "已關閉每日學習模式"
+          : enabled
+            ? `Saved Daily Study Mode (${target} task(s)/day)`
+            : "Daily Study Mode turned off",
+      );
+      onClose();
+    }
   };
 
   const inputCls =
     "w-full px-3.5 py-2.5 border border-zinc-200 rounded-xl bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-[15px] disabled:opacity-50";
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/45 backdrop-blur-xs p-4"
-      onClick={onClose}
+    <ModalShell
+      open
+      tier="base"
+      ariaLabelledBy="daily-mode-title"
+      dismissDisabled={saving}
+      onClose={onClose}
     >
       <div
         className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white shadow-2xl"
+        onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="daily-mode-title"
       >
         <div className="flex items-center justify-between px-6 py-5 border-b border-zinc-200">
           <h2 id="daily-mode-title" className="text-lg font-semibold text-zinc-950 font-display">
@@ -379,6 +397,6 @@ function DailyModeSettingsForm({
           </button>
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }

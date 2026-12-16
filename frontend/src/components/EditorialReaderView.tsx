@@ -27,6 +27,8 @@ import { AiNoteComposerPanel, type StructuredNoteDraft } from "./AiNoteComposerP
 import { CategoryCombobox, type CategoryOption } from "./CategoryCombobox";
 import { CategoryFilterDropdown } from "./CategoryFilterDropdown";
 import { ConfirmDialog } from "./FeedbackOverlay";
+import { ModalShell } from "./ModalShell";
+import { useActionNotify } from "../hooks/useActionNotify";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
 import {
   buildCategoryFilterOptions,
@@ -61,6 +63,7 @@ export function EditorialReaderView({
   onOpenRevisionTask,
 }: EditorialReaderViewProps) {
   const t = MENTORION_COPY[lang];
+  const { notifySuccess, notifyError } = useActionNotify();
   // Default to null -> Library Index view (never auto-jumps into the first article)
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [sortBy, setSortBy] = useState<"review_date" | "alphabetical">("review_date");
@@ -90,15 +93,6 @@ export function EditorialReaderView({
   useEffect(() => {
     void refreshUnlinkedCount();
   }, [refreshUnlinkedCount, notes.length]);
-
-  useEffect(() => {
-    if (!quizOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setQuizOpen(false);
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [quizOpen]);
   const [creatingNote, setCreatingNote] = useState(false);
   const [composerMode, setComposerMode] = useState<"manual" | "ai">("manual");
   const [draftTitle, setDraftTitle] = useState("");
@@ -309,12 +303,16 @@ export function EditorialReaderView({
         const errData = await res.json().catch(() => ({}));
         const parsed = readApiError(errData, `Failed (${res.status})`);
         setEditError(parsed.message);
+        notifyError(parsed.message);
         return;
       }
       await onNoteCreated();
       setEditingNote(false);
+      notifySuccess(lang === "zh-Hant" ? "已儲存筆記變更" : "Note changes saved");
     } catch (err) {
-      setEditError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setEditError(msg);
+      notifyError(msg);
     } finally {
       setSavingEdit(false);
     }
@@ -333,6 +331,7 @@ export function EditorialReaderView({
   const confirmDeleteNoteFromLibrary = async () => {
     if (!pendingDeleteNote || deletingNote) return;
     setDeletingNote(true);
+    const removedTitle = pendingDeleteNote.title;
     try {
       const res = await fetch(`/api/library/notes/${pendingDeleteNote.id}`, { method: "DELETE" });
       if (res.ok) {
@@ -341,7 +340,23 @@ export function EditorialReaderView({
         setPendingDeleteNote(null);
         setSelectedId(null);
         setDrawerOpen(false);
+        notifySuccess(
+          lang === "zh-Hant"
+            ? `已從筆記庫移除「${removedTitle}」`
+            : `Removed "${removedTitle}" from Library`,
+        );
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        notifyError(
+          typeof errData.detail === "string"
+            ? errData.detail
+            : lang === "zh-Hant"
+              ? "移除筆記失敗"
+              : "Failed to remove note",
+        );
       }
+    } catch (err) {
+      notifyError(err instanceof Error ? err.message : String(err));
     } finally {
       setDeletingNote(false);
     }
@@ -385,6 +400,7 @@ export function EditorialReaderView({
         );
       }
       const created = (await res.json()) as { id: number };
+      const createdTitle = draft.title.trim();
       await onNoteCreated();
       setDraftTitle("");
       setDraftCategory("General");
@@ -393,8 +409,13 @@ export function EditorialReaderView({
       setComposerMode("manual");
       setCreatingNote(false);
       setSelectedId(created.id);
+      notifySuccess(
+        lang === "zh-Hant" ? `已建立筆記「${createdTitle}」` : `Created note "${createdTitle}"`,
+      );
     } catch (err) {
-      setNoteSaveError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setNoteSaveError(msg);
+      notifyError(msg);
     } finally {
       setSavingNote(false);
     }
@@ -1272,28 +1293,22 @@ export function EditorialReaderView({
 
       </article>
 
-      {quizOpen && (
+      <ModalShell open={quizOpen} tier="base" onClose={() => setQuizOpen(false)}>
         <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/40 backdrop-blur-[2px] p-4"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setQuizOpen(false);
-          }}
+          onMouseDown={(e) => e.stopPropagation()}
+          className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl"
         >
-          <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl">
-            <QuizPanel
-              note={activeNote}
-              lang={lang}
-              standalone
-              mode="practice"
-              onPracticeLogged={onPracticeLogged}
-              onStatsChanged={onPracticeLogged}
-              onClose={() => setQuizOpen(false)}
-            />
-          </div>
+          <QuizPanel
+            note={activeNote}
+            lang={lang}
+            standalone
+            mode="practice"
+            onPracticeLogged={onPracticeLogged}
+            onStatsChanged={onPracticeLogged}
+            onClose={() => setQuizOpen(false)}
+          />
         </div>
-      )}
+      </ModalShell>
 
       {questionManagerOpen && (
         <QuestionBankManagerModal

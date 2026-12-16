@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 import { ArrowLeft, Check, Download, Link2, Loader2, Pencil, Plus, Search, Sparkles, Trash2, Unlink, X } from "lucide-react";
-import { useToast } from "../context/toastContext";
+import { useActionNotify } from "../hooks/useActionNotify";
+import { useDelayedLoading } from "../hooks/useDelayedLoading";
 import type { Note, QuestionMasteryItem, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 import {
@@ -16,6 +16,7 @@ import { CustomSelect } from "./CustomSelect";
 import { ManualQuestionComposer } from "./ManualQuestionComposer";
 import { AiQuestionPanel } from "./AiQuestionPanel";
 import { ConfirmDialog } from "./FeedbackOverlay";
+import { ModalShell } from "./ModalShell";
 import { QuestionContentViewer } from "./QuestionContentViewer";
 
 interface QuestionBankManagerModalProps {
@@ -34,11 +35,12 @@ export function QuestionBankManagerModal({
   onClose,
 }: QuestionBankManagerModalProps) {
   const zh = lang === "zh-Hant";
-  const { showToast } = useToast();
+  const { notifySuccess, notifyError } = useActionNotify();
   const [questions, setQuestions] = useState<QuizQuestion[]>(() => initialQuestions ?? []);
   const [loading, setLoading] = useState(
     () => !(initialQuestions && initialQuestions.length > 0),
   );
+  const showLoadingSpinner = useDelayedLoading(loading);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [view, setView] = useState<"list" | "create" | "edit" | "ai">("list");
   const [editingQuestion, setEditingQuestion] = useState<QuizQuestion | null>(null);
@@ -221,9 +223,12 @@ export function QuestionBankManagerModal({
       }
       setQuestions((prev) => prev.filter((item) => item.id !== deletingQuestion.id));
       setDeletingQuestion(null);
+      notifySuccess(zh ? "已刪除題目" : "Question deleted");
       onChanged();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMsg(msg);
+      notifyError(msg);
       setDeletingQuestion(null);
     } finally {
       setDeleteBusy(false);
@@ -244,9 +249,14 @@ export function QuestionBankManagerModal({
         throw new Error(data.detail || `Failed to unlink question (${res.status})`);
       }
       setQuestions((prev) => prev.filter((item) => item.id !== q.id));
+      notifySuccess(
+        zh ? "已移至未連結題目隔離區" : "Moved to unlinked questions pool",
+      );
       onChanged();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMsg(msg);
+      notifyError(msg);
     } finally {
       setUnlinkingId(null);
     }
@@ -298,7 +308,7 @@ export function QuestionBankManagerModal({
         throw new Error(data.detail || `Failed to update links (${res.status})`);
       }
       setLinkingQuestionId(null);
-      showToast(
+      notifySuccess(
         linkDraftIds.length === 0
           ? zh
             ? "已解除所有筆記連結（題目保留於獨立題庫）"
@@ -312,7 +322,7 @@ export function QuestionBankManagerModal({
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setErrorMsg(msg);
-      showToast(msg, "error");
+      notifyError(msg);
     } finally {
       setLinkSaving(false);
     }
@@ -320,18 +330,18 @@ export function QuestionBankManagerModal({
 
   const getTypeLabel = (type: string) => getQuestionTypeLabel(type, lang);
 
-  // Portal to <body>: callers such as RevisionCardModal sit inside transformed / backdrop-filtered
-  // containers, which would otherwise clip this `fixed` overlay to their own box.
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-zinc-950/45 backdrop-blur-[2px] p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !deletingQuestion) onClose();
-      }}
+  return (
+    <ModalShell
+      open
+      tier="base"
+      closeOnEscape={false}
+      dismissDisabled={Boolean(deletingQuestion)}
+      onClose={onClose}
     >
-      <div className="w-full max-w-4xl h-[min(85vh,760px)] flex flex-col rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-hidden">
+      <div
+        onMouseDown={(e) => e.stopPropagation()}
+        className="w-full max-w-4xl h-[min(85vh,760px)] flex flex-col rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-hidden"
+      >
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-zinc-200 bg-zinc-50/70">
           <div className="min-w-0">
@@ -544,10 +554,12 @@ export function QuestionBankManagerModal({
 
               {/* Question List */}
               {loading ? (
-                <div className="py-16 flex items-center justify-center gap-2 text-xs text-zinc-500">
-                  <Loader2 size={15} className="animate-spin" />
-                  <span>{zh ? "載入集中題庫中..." : "Loading question bank..."}</span>
-                </div>
+                showLoadingSpinner ? (
+                  <div className="py-16 flex items-center justify-center gap-2 text-xs text-zinc-500">
+                    <Loader2 size={15} className="animate-spin" />
+                    <span>{zh ? "載入集中題庫中..." : "Loading question bank..."}</span>
+                  </div>
+                ) : null
               ) : filteredQuestions.length === 0 ? (
                 <div className="py-16 text-center space-y-3 border border-dashed border-zinc-200 rounded-2xl bg-zinc-50/50">
                   <p className="text-xs text-zinc-500">
@@ -823,8 +835,7 @@ export function QuestionBankManagerModal({
           if (!deleteBusy) setDeletingQuestion(null);
         }}
       />
-    </div>,
-    document.body,
+    </ModalShell>
   );
 }
 

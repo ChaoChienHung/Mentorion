@@ -11,6 +11,7 @@ import {
 } from "../utils/category";
 import { CategoryFilterDropdown } from "./CategoryFilterDropdown";
 import type { CategoryOption } from "./CategoryCombobox";
+import { useDelayedLoading } from "../hooks/useDelayedLoading";
 import { ManualQuestionComposer } from "./ManualQuestionComposer";
 import { QuizPanel } from "./QuizPanel";
 import { QuizSetupPanel } from "./QuizSetupPanel";
@@ -151,9 +152,11 @@ export function InterleavedPracticeView({
   const hasSelection = selectedNoteIds.length > 0 || includeUnlinked;
   const selectionKey = `${selectedNoteIds.join(",")}|u:${includeUnlinked ? 1 : 0}|t:${unlinkedRefreshTick}`;
   const loadingPool = hasSelection && loadedKey !== selectionKey;
+  const hasCachedPool = hasSelection && poolState.questions.length > 0;
+  const showPoolSpinner = useDelayedLoading(loadingPool && !hasCachedPool);
   const rawPoolQuestions = useMemo(
-    () => (hasSelection && poolState.key === selectionKey ? poolState.questions : []),
-    [hasSelection, poolState.key, poolState.questions, selectionKey],
+    () => (hasSelection ? poolState.questions : []),
+    [hasSelection, poolState.questions],
   );
   const poolQuestions = useMemo(
     () =>
@@ -164,7 +167,7 @@ export function InterleavedPracticeView({
       ),
     [rawPoolQuestions, activeUnlinkedCategories],
   );
-  const poolMastery = hasSelection && poolState.key === selectionKey ? poolState.mastery : {};
+  const poolMastery = hasSelection ? poolState.mastery : {};
   const poolError = hasSelection && poolState.key === selectionKey ? poolState.error : null;
 
   useEffect(() => {
@@ -540,15 +543,17 @@ export function InterleavedPracticeView({
             </div>
           )}
 
-          {loadingPool ? (
-            <div className="bg-white rounded-2xl border border-zinc-200 p-10 flex items-center justify-center gap-2 text-xs text-zinc-500">
-              <Loader2 size={15} className="animate-spin" />
-              <span>{zh ? "彙整題目池與熟練度紀錄中..." : "Loading question pool..."}</span>
-            </div>
-          ) : !hasSelection ? (
+          {!hasSelection ? (
             <div className="bg-white rounded-2xl border border-zinc-200 p-8 text-center text-xs text-zinc-400">
               {zh ? "請至少選擇一篇筆記或未連結題目池。" : "Select at least one note or standalone pool above."}
             </div>
+          ) : loadingPool && !hasCachedPool ? (
+            showPoolSpinner ? (
+              <div className="bg-white rounded-2xl border border-zinc-200 p-10 flex items-center justify-center gap-2 text-xs text-zinc-500">
+                <Loader2 size={15} className="animate-spin" />
+                <span>{zh ? "彙整題目池與熟練度紀錄中..." : "Loading question pool..."}</span>
+              </div>
+            ) : null
           ) : (
             <QuizSetupPanel
               questions={poolQuestions}

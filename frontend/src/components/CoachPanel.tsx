@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import type { Note } from "../types";
 import type { MentorionLang } from "../i18n";
+import { useActionNotify } from "../hooks/useActionNotify";
 import { CustomSelect } from "./CustomSelect";
 import { getCategorySuffix } from "../utils/category";
 
@@ -120,6 +121,7 @@ const SOURCE_TYPE_LABELS: Record<string, { zh: string; en: string }> = {
 
 export function CoachPanel({ notes, lang, onRefreshData }: CoachPanelProps) {
   const zh = lang === "zh-Hant";
+  const { notifySuccess, notifyError } = useActionNotify();
 
   // 0. LLM Status & Provider Switcher
   const [llmStatus, setLlmStatus] = useState<LLMStatus | null>(null);
@@ -460,12 +462,16 @@ export function CoachPanel({ notes, lang, onRefreshData }: CoachPanelProps) {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed to schedule remedial tasks");
-      setCramNotice(
-        zh ? `已新增 ${data.created} 筆補強複習任務。` : `Scheduled ${data.created} remedial review tasks.`,
-      );
+      const msg = zh
+        ? `已新增 ${data.created} 筆補強複習任務。`
+        : `Scheduled ${data.created} remedial review tasks.`;
+      setCramNotice(msg);
+      notifySuccess(msg);
       await onRefreshData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      notifyError(msg);
     } finally {
       setApplyingCram(false);
     }

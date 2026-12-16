@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { MathText } from "./MathText";
 import { ArrowRightLeft, CheckSquare, Loader2, Plus, Search, Square, Trash2, Unlink, X } from "lucide-react";
+import { useActionNotify } from "../hooks/useActionNotify";
+import { useDelayedLoading } from "../hooks/useDelayedLoading";
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 import { CategoryFilterDropdown } from "./CategoryFilterDropdown";
@@ -9,6 +10,7 @@ import type { CategoryOption } from "./CategoryCombobox";
 import { ConfirmDialog } from "./FeedbackOverlay";
 import { CustomSelect } from "./CustomSelect";
 import { ManualQuestionComposer } from "./ManualQuestionComposer";
+import { ModalShell } from "./ModalShell";
 import {
   buildCategoryFilterOptions,
   getCategorySuffix,
@@ -35,9 +37,11 @@ export function UnlinkedQuestionsModal({
   onClose,
 }: UnlinkedQuestionsModalProps) {
   const zh = lang === "zh-Hant";
+  const { notifySuccess, notifyError } = useActionNotify();
   const hasInitialRef = useRef(initialQuestions !== undefined);
   const [questions, setQuestions] = useState<QuizQuestion[]>(() => initialQuestions ?? []);
   const [loading, setLoading] = useState<boolean>(() => initialQuestions === undefined);
+  const showLoadingSpinner = useDelayedLoading(loading);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -208,16 +212,18 @@ export function UnlinkedQuestionsModal({
         throw new Error(data.detail || `Failed to reassign questions (${res.status})`);
       }
       const targetTitle = notes.find((n) => n.id === resolvedTargetNoteId)?.title || "";
-      setStatusMsg(
-        zh
-          ? `已將 ${data.reassigned_count ?? selectedIds.size} 題重新分配至「${targetTitle}」。`
-          : `Reassigned ${data.reassigned_count ?? selectedIds.size} question(s) to "${targetTitle}".`,
-      );
+      const msg = zh
+        ? `已將 ${data.reassigned_count ?? selectedIds.size} 題重新分配至「${targetTitle}」。`
+        : `Reassigned ${data.reassigned_count ?? selectedIds.size} question(s) to "${targetTitle}".`;
+      setStatusMsg(msg);
+      notifySuccess(msg);
       setSelectedIds(new Set());
       await loadUnlinked();
       onChanged();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMsg(msg);
+      notifyError(msg);
     } finally {
       setBusy(false);
     }
@@ -240,33 +246,37 @@ export function UnlinkedQuestionsModal({
       if (!res.ok) {
         throw new Error(data.detail || `Failed to delete unlinked questions (${res.status})`);
       }
-      setStatusMsg(
-        zh
-          ? `已永久刪除 ${data.deleted_count ?? selectedIds.size} 題未連結題目。`
-          : `Deleted ${data.deleted_count ?? selectedIds.size} unlinked question(s).`,
-      );
+      const msg = zh
+        ? `已永久刪除 ${data.deleted_count ?? selectedIds.size} 題未連結題目。`
+        : `Deleted ${data.deleted_count ?? selectedIds.size} unlinked question(s).`;
+      setStatusMsg(msg);
+      notifySuccess(msg);
       setSelectedIds(new Set());
       setConfirmDeleteOpen(false);
       await loadUnlinked();
       onChanged();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMsg(msg);
+      notifyError(msg);
       setConfirmDeleteOpen(false);
     } finally {
       setBusy(false);
     }
   };
 
-  const modalContent = (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-zinc-950/45 backdrop-blur-[2px] p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !confirmDeleteOpen && !busy) onClose();
-      }}
+  return (
+    <ModalShell
+      open
+      tier="base"
+      closeOnEscape={false}
+      dismissDisabled={confirmDeleteOpen || composerOpen || busy}
+      onClose={onClose}
     >
-      <div className="w-full max-w-4xl h-[min(86vh,760px)] flex flex-col rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-hidden">
+      <div
+        onMouseDown={(e) => e.stopPropagation()}
+        className="w-full max-w-4xl h-[min(86vh,760px)] flex flex-col rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-hidden"
+      >
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-zinc-200 bg-zinc-50/70">
           <div className="min-w-0">
@@ -442,10 +452,12 @@ export function UnlinkedQuestionsModal({
           )}
 
           {loading ? (
-            <div className="py-16 flex items-center justify-center gap-2 text-xs text-zinc-500">
-              <Loader2 size={15} className="animate-spin" />
-              <span>{zh ? "載入未連結題目中..." : "Loading unlinked questions..."}</span>
-            </div>
+            showLoadingSpinner ? (
+              <div className="py-16 flex items-center justify-center gap-2 text-xs text-zinc-500">
+                <Loader2 size={15} className="animate-spin" />
+                <span>{zh ? "載入未連結題目中..." : "Loading unlinked questions..."}</span>
+              </div>
+            ) : null
           ) : filteredQuestions.length === 0 ? (
             <div className="py-16 text-center space-y-2.5 border border-dashed border-zinc-200 rounded-2xl bg-zinc-50/50">
               <p className="text-sm font-medium text-zinc-700">
@@ -583,8 +595,6 @@ export function UnlinkedQuestionsModal({
           onClose={() => setComposerOpen(false)}
         />
       )}
-    </div>
+    </ModalShell>
   );
-
-  return typeof document !== "undefined" ? createPortal(modalContent, document.body) : modalContent;
 }
