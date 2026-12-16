@@ -270,3 +270,26 @@ button:not(:disabled) {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(24, 24, 27, 0.28);
 }
+
+.mentorion-scroll-list {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(24, 24, 27, 0.26) rgba(24, 24, 27, 0.04);
+}
+
+.mentorion-scroll-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.mentorion-scroll-list::-webkit-scrollbar-track {
+  background: rgba(24, 24, 27, 0.04);
+  border-radius: 9999px;
+}
+
+.mentorion-scroll-list::-webkit-scrollbar-thumb {
+  background: rgba(24, 24, 27, 0.26);
+  border-radius: 9999px;
+}
+
+.mentorion-scroll-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(24, 24, 27, 0.42);
+}

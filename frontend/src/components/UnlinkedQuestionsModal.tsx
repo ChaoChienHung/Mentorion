@@ -1,17 +1,27 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { MathText } from "./MathText";
 import { ArrowRightLeft, CheckSquare, Loader2, Plus, Search, Square, Trash2, Unlink, X } from "lucide-react";
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
+import { CategoryFilterDropdown } from "./CategoryFilterDropdown";
 import type { CategoryOption } from "./CategoryCombobox";
 import { ConfirmDialog } from "./FeedbackOverlay";
 import { CustomSelect } from "./CustomSelect";
 import { ManualQuestionComposer } from "./ManualQuestionComposer";
-import { getCategorySuffix } from "../utils/category";
+import {
+  buildCategoryFilterOptions,
+  getCategorySuffix,
+  matchesSelectedCategories,
+  normalizeCategoryKey,
+  resolveSelectedCategories,
+  UNCATEGORIZED_CATEGORY_KEY,
+} from "../utils/category";
 import { getQuestionTypeLabel } from "../utils/questionMeta";
 
 interface UnlinkedQuestionsModalProps {
   notes: Note[];
+  initialQuestions?: QuizQuestion[];
   lang?: MentorionLang;
   onChanged: () => void;
   onClose: () => void;
@@ -19,19 +29,23 @@ interface UnlinkedQuestionsModalProps {
 
 export function UnlinkedQuestionsModal({
   notes,
+  initialQuestions,
   lang = "zh-Hant",
   onChanged,
   onClose,
 }: UnlinkedQuestionsModalProps) {
   const zh = lang === "zh-Hant";
-  const [questions, setQuestions] = useState<QuizQuestion[]>([]);
-  const [loading, setLoading] = useState(true);
+  const hasInitialRef = useRef(initialQuestions !== undefined);
+  const [questions, setQuestions] = useState<QuizQuestion[]>(() => initialQuestions ?? []);
+  const [loading, setLoading] = useState<boolean>(() => initialQuestions === undefined);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState("");
+  const [rawQuestionCategories, setRawQuestionCategories] = useState<string[] | null>(null);
   const [noteFilter, setNoteFilter] = useState("");
+  const [rawNoteCategories, setRawNoteCategories] = useState<string[] | null>(null);
   const [targetNoteId, setTargetNoteId] = useState<number | "">("");
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
@@ -42,13 +56,19 @@ export function UnlinkedQuestionsModal({
       const cat = (n.category || "").trim();
       if (cat) counts.set(cat, (counts.get(cat) ?? 0) + 1);
     }
+    for (const q of questions) {
+      const cat = (q.category || "").trim();
+      if (cat) counts.set(cat, (counts.get(cat) ?? 0) + 1);
+    }
     return [...counts.entries()]
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .map(([name, count]) => ({ name, count }));
-  }, [notes]);
+  }, [notes, questions]);
 
-  const loadUnlinked = useCallback(async () => {
-    setLoading(true);
+  const loadUnlinked = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+    }
     setErrorMsg(null);
     try {
       const res = await fetch("/api/questions/unlinked");
@@ -74,7 +94,7 @@ export function UnlinkedQuestionsModal({
   }, []);
 
   useEffect(() => {
-    void loadUnlinked();
+    void loadUnlinked(hasInitialRef.current);
   }, [loadUnlinked]);
 
   useEffect(() => {
@@ -87,38 +107,64 @@ export function UnlinkedQuestionsModal({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [confirmDeleteOpen, composerOpen, busy, onClose]);
 
+  const questionCategoryOptions = useMemo(
+    () => buildCategoryFilterOptions(questions, lang),
+    [questions, lang],
+  );
+  const activeQuestionCategories = useMemo(
+    () => resolveSelectedCategories(rawQuestionCategories, questionCategoryOptions),
+    [rawQuestionCategories, questionCategoryOptions],
+  );
+
+  const noteCategoryOptions = useMemo(
+    () => buildCategoryFilterOptions(notes, lang),
+    [notes, lang],
+  );
+  const activeNoteCategories = useMemo(
+    () => resolveSelectedCategories(rawNoteCategories, noteCategoryOptions),
+    [rawNoteCategories, noteCategoryOptions],
+  );
+
   const filteredQuestions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return questions;
-    return questions.filter(
-      (item) =>
+    return questions.filter((item) => {
+      if (!matchesSelectedCategories(item.category, activeQuestionCategories)) {
+        return false;
+      }
+      if (!q) return true;
+      const isUncategorized = normalizeCategoryKey(item.category) === UNCATEGORIZED_CATEGORY_KEY;
+      return (
         item.prompt.toLowerCase().includes(q) ||
         (item.former_note_title || "").toLowerCase().includes(q) ||
         (item.former_source_doc_id || "").toLowerCase().includes(q) ||
-        (item.explanation || "").toLowerCase().includes(q),
-    );
-  }, [questions, searchQuery]);
+        (item.explanation || "").toLowerCase().includes(q) ||
+        (item.category || "").toLowerCase().includes(q) ||
+        (isUncategorized && ("未分類".includes(q) || "uncategorized".includes(q)))
+      );
+    });
+  }, [questions, searchQuery, activeQuestionCategories]);
 
   const selectableNotes = useMemo(() => {
     const sorted = [...notes].sort((a, b) => a.title.localeCompare(b.title));
     const q = noteFilter.trim().toLowerCase();
-    if (!q) return sorted;
-    return sorted.filter(
-      (n) =>
+    return sorted.filter((n) => {
+      if (!matchesSelectedCategories(n.category, activeNoteCategories)) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         n.title.toLowerCase().includes(q) ||
-        (n.category || "").toLowerCase().includes(q),
-    );
-  }, [notes, noteFilter]);
+        (n.category || "").toLowerCase().includes(q)
+      );
+    });
+  }, [notes, noteFilter, activeNoteCategories]);
 
-  useEffect(() => {
-    if (selectableNotes.length === 0) {
-      setTargetNoteId("");
-    } else if (
-      targetNoteId === "" ||
-      !selectableNotes.some((n) => n.id === targetNoteId)
-    ) {
-      setTargetNoteId(selectableNotes[0].id);
+  const resolvedTargetNoteId: number | "" = useMemo(() => {
+    if (selectableNotes.length === 0) return "";
+    if (targetNoteId !== "" && selectableNotes.some((n) => n.id === targetNoteId)) {
+      return targetNoteId;
     }
+    return selectableNotes[0].id;
   }, [selectableNotes, targetNoteId]);
 
   const toggleOne = (id?: string) => {
@@ -144,7 +190,7 @@ export function UnlinkedQuestionsModal({
   const clearSelection = () => setSelectedIds(new Set());
 
   const handleReassign = async () => {
-    if (busy || selectedIds.size === 0 || targetNoteId === "") return;
+    if (busy || selectedIds.size === 0 || resolvedTargetNoteId === "") return;
     setBusy(true);
     setErrorMsg(null);
     setStatusMsg(null);
@@ -154,14 +200,14 @@ export function UnlinkedQuestionsModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           question_ids: Array.from(selectedIds),
-          target_note_id: targetNoteId,
+          target_note_id: resolvedTargetNoteId,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.detail || `Failed to reassign questions (${res.status})`);
       }
-      const targetTitle = notes.find((n) => n.id === targetNoteId)?.title || "";
+      const targetTitle = notes.find((n) => n.id === resolvedTargetNoteId)?.title || "";
       setStatusMsg(
         zh
           ? `已將 ${data.reassigned_count ?? selectedIds.size} 題重新分配至「${targetTitle}」。`
@@ -211,7 +257,7 @@ export function UnlinkedQuestionsModal({
     }
   };
 
-  return (
+  const modalContent = (
     <div
       role="dialog"
       aria-modal="true"
@@ -220,7 +266,7 @@ export function UnlinkedQuestionsModal({
         if (e.target === e.currentTarget && !confirmDeleteOpen && !busy) onClose();
       }}
     >
-      <div className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-hidden">
+      <div className="w-full max-w-4xl h-[min(86vh,760px)] flex flex-col rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-zinc-200 bg-zinc-50/70">
           <div className="min-w-0">
@@ -261,27 +307,44 @@ export function UnlinkedQuestionsModal({
 
         {/* Action & Reassign Toolbar */}
         {questions.length > 0 && (
-          <div className="px-6 py-3 border-b border-zinc-200 bg-white space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="px-6 py-3.5 border-b border-zinc-200 bg-white space-y-2.5">
+            {/* Row 1: Question Filter & Selection Bar (Category → Search | Selection Actions) */}
+            <div className="flex flex-wrap items-center gap-2">
+              <CategoryFilterDropdown
+                size="sm"
+                className="min-w-[148px]"
+                options={questionCategoryOptions}
+                selectedKeys={activeQuestionCategories}
+                onChange={setRawQuestionCategories}
+                allLabel={zh ? "題目分類" : "Q Category"}
+                lang={lang}
+              />
+
               <div className="relative flex-1 min-w-[200px]">
                 <Search
-                  size={14}
-                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400"
+                  size={13}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none"
                 />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={zh ? "搜尋題目或原筆記名稱..." : "Search prompt or former note..."}
-                  className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-xs"
+                  placeholder={
+                    zh
+                      ? "搜尋題目、分類或原筆記名稱..."
+                      : "Search prompt, category, or former note..."
+                  }
+                  className="w-full h-[34px] pl-8 pr-3 rounded-xl border border-zinc-200/90 bg-zinc-50/80 focus:bg-white focus:border-zinc-900 focus:outline-none text-xs"
                 />
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="hidden sm:block h-5 w-px bg-zinc-200/80" />
+
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={selectAllFiltered}
-                  className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white hover:border-zinc-900 text-[11px] font-medium text-zinc-700 cursor-pointer"
+                  className="h-[34px] px-3 rounded-xl border border-zinc-200/90 bg-white hover:border-zinc-900 text-xs font-medium text-zinc-700 cursor-pointer transition-colors"
                 >
                   {zh ? "全選篩選結果" : "Select Filtered"}
                 </button>
@@ -289,27 +352,45 @@ export function UnlinkedQuestionsModal({
                   type="button"
                   onClick={clearSelection}
                   disabled={selectedIds.size === 0}
-                  className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white hover:border-zinc-900 text-[11px] font-medium text-zinc-700 disabled:opacity-40 cursor-pointer"
+                  className="h-[34px] px-3 rounded-xl border border-zinc-200/90 bg-white hover:border-zinc-900 text-xs font-medium text-zinc-700 disabled:opacity-40 cursor-pointer transition-colors"
                 >
                   {zh ? `取消全選 (${selectedIds.size})` : `Clear (${selectedIds.size})`}
                 </button>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <input
-                type="text"
-                value={noteFilter}
-                onChange={(e) => setNoteFilter(e.target.value)}
-                placeholder={zh ? "篩選目標筆記..." : "Filter target notes..."}
-                className="w-40 px-2.5 py-1.5 rounded-xl border border-zinc-200/90 bg-zinc-50/70 focus:bg-white focus:border-zinc-400 focus:outline-none text-xs"
+            {/* Row 2: Batch Assign / Delete Bar (Category → Search → Target | Batch Actions) */}
+            <div className="rounded-2xl bg-zinc-50/90 border border-zinc-200/75 p-2 flex flex-wrap items-center gap-2">
+              <CategoryFilterDropdown
+                size="sm"
+                className="min-w-[148px]"
+                options={noteCategoryOptions}
+                selectedKeys={activeNoteCategories}
+                onChange={setRawNoteCategories}
+                allLabel={zh ? "筆記分類" : "Note Category"}
+                lang={lang}
               />
+
+              <div className="relative w-40 shrink-0">
+                <Search
+                  size={13}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none"
+                />
+                <input
+                  type="text"
+                  value={noteFilter}
+                  onChange={(e) => setNoteFilter(e.target.value)}
+                  placeholder={zh ? "篩選目標筆記..." : "Filter target notes..."}
+                  className="w-full h-[34px] pl-8 pr-3 rounded-xl border border-zinc-200/90 bg-white focus:border-zinc-900 focus:outline-none text-xs"
+                />
+              </div>
+
               <CustomSelect
                 size="sm"
-                className="flex-1 min-w-[200px]"
+                className="flex-1 min-w-[190px]"
                 ariaLabel={zh ? "目標筆記" : "Target note"}
                 disabled={selectableNotes.length === 0}
-                value={targetNoteId === "" ? "" : String(targetNoteId)}
+                value={resolvedTargetNoteId === "" ? "" : String(resolvedTargetNoteId)}
                 onChange={(val) => setTargetNoteId(val ? Number(val) : "")}
                 placeholder={zh ? "沒有符合的筆記" : "No matching notes"}
                 options={selectableNotes.map((n) => ({
@@ -318,27 +399,31 @@ export function UnlinkedQuestionsModal({
                 }))}
               />
 
-              <button
-                type="button"
-                disabled={busy || selectedIds.size === 0 || targetNoteId === ""}
-                onClick={() => void handleReassign()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium disabled:opacity-40 cursor-pointer shadow-xs transition-all"
-              >
-                <ArrowRightLeft size={13} />
-                <span>
-                  {zh ? `分配至目標筆記 (${selectedIds.size})` : `Assign (${selectedIds.size})`}
-                </span>
-              </button>
+              <div className="hidden md:block h-5 w-px bg-zinc-200/80" />
 
-              <button
-                type="button"
-                disabled={busy || selectedIds.size === 0}
-                onClick={() => setConfirmDeleteOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-300 bg-white hover:bg-zinc-950 hover:text-white hover:border-zinc-950 text-zinc-700 text-xs font-medium disabled:opacity-40 cursor-pointer transition-colors"
-              >
-                <Trash2 size={13} />
-                <span>{zh ? "永久刪除" : "Delete"}</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={busy || selectedIds.size === 0 || resolvedTargetNoteId === ""}
+                  onClick={() => void handleReassign()}
+                  className="inline-flex items-center gap-1.5 h-[34px] px-3.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium disabled:opacity-40 cursor-pointer shadow-xs transition-all"
+                >
+                  <ArrowRightLeft size={13} />
+                  <span>
+                    {zh ? `分配至目標筆記 (${selectedIds.size})` : `Assign (${selectedIds.size})`}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busy || selectedIds.size === 0}
+                  onClick={() => setConfirmDeleteOpen(true)}
+                  className="inline-flex items-center gap-1.5 h-[34px] px-3 rounded-xl border border-zinc-300 bg-white hover:bg-zinc-950 hover:text-white hover:border-zinc-950 text-zinc-700 text-xs font-medium disabled:opacity-40 cursor-pointer transition-colors"
+                >
+                  <Trash2 size={13} />
+                  <span>{zh ? "永久刪除" : "Delete"}</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -362,21 +447,34 @@ export function UnlinkedQuestionsModal({
               <span>{zh ? "載入未連結題目中..." : "Loading unlinked questions..."}</span>
             </div>
           ) : filteredQuestions.length === 0 ? (
-            <div className="py-16 text-center space-y-2 border border-dashed border-zinc-200 rounded-2xl bg-zinc-50/50">
+            <div className="py-16 text-center space-y-2.5 border border-dashed border-zinc-200 rounded-2xl bg-zinc-50/50">
               <p className="text-sm font-medium text-zinc-700">
                 {questions.length === 0
                   ? zh
                     ? "目前沒有任何未連結題目。"
                     : "No unlinked questions."
                   : zh
-                    ? "沒有符合搜尋條件的未連結題目。"
-                    : "No unlinked questions match your search."}
+                    ? "沒有符合篩選條件的未連結題目。"
+                    : "No unlinked questions match your filters."}
               </p>
-              <p className="text-xs text-zinc-400">
-                {zh
-                  ? "所有題目都已正確綁定在筆記庫中的筆記上。"
-                  : "All questions in the bank are linked to active notes."}
-              </p>
+              {questions.length === 0 ? (
+                <p className="text-xs text-zinc-400">
+                  {zh
+                    ? "所有題目都已正確綁定在筆記庫中的筆記上。"
+                    : "All questions in the bank are linked to active notes."}
+                </p>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setRawQuestionCategories(null);
+                  }}
+                  className="inline-flex items-center px-3 py-1.5 rounded-xl border border-zinc-200 bg-white hover:border-zinc-900 text-xs font-medium text-zinc-700 cursor-pointer transition-colors"
+                >
+                  {zh ? "清除篩選條件" : "Reset filters"}
+                </button>
+              )}
             </div>
           ) : (
             filteredQuestions.map((q, idx) => {
@@ -426,9 +524,16 @@ export function UnlinkedQuestionsModal({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {q.category && (
-                        <span className="px-2 py-0.5 rounded-full border border-zinc-200 bg-zinc-100 text-[11px] text-zinc-700 max-w-[140px] truncate">
+                      {(q.category || "").trim() ? (
+                        <span
+                          className="px-2 py-0.5 rounded-full border border-zinc-200 bg-zinc-100 text-[11px] text-zinc-700 max-w-[140px] truncate"
+                          title={q.category || ""}
+                        >
                           {getCategorySuffix(q.category)}
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full border border-zinc-200/80 bg-zinc-50 text-[11px] italic text-zinc-400">
+                          {zh ? "未分類" : "Uncategorized"}
                         </span>
                       )}
                       {(q.former_note_title || q.former_source_doc_id) && (
@@ -480,4 +585,6 @@ export function UnlinkedQuestionsModal({
       )}
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modalContent, document.body) : modalContent;
 }

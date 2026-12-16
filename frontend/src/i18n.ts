@@ -7,7 +7,7 @@ export const MENTORION_LANGUAGES: { value: MentorionLang; label: string }[] = [
 
 export const MENTORION_COPY = {
   "zh-Hant": {
-    subtitle: "間隔重複與主動回憶",
+    subtitle: "主動回憶 · 間隔重複",
     navOverview: "總覽",
     navReading: "筆記庫",
     navCalendar: "複習月曆",
@@ -63,7 +63,7 @@ export const MENTORION_COPY = {
     schemaFilenameField: "檔名模式",
   },
   en: {
-    subtitle: "Spaced Repetition",
+    subtitle: "Active Recall · SM-2",
     navOverview: "Overview",
     navReading: "Library",
     navCalendar: "Calendar",

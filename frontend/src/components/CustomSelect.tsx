@@ -69,12 +69,16 @@ export function CustomSelect({
   useLayoutEffect(() => {
     if (!open || disabled) return;
     updatePosition();
-    const handleReposition = () => updatePosition();
-    window.addEventListener("resize", handleReposition);
-    window.addEventListener("scroll", handleReposition, true);
+    const handleResize = () => updatePosition();
+    const handleScroll = (e: Event) => {
+      if (e.target instanceof Node && menuRef.current?.contains(e.target)) return;
+      updatePosition();
+    };
+    window.addEventListener("resize", handleResize);
+    window.addEventListener("scroll", handleScroll, true);
     return () => {
-      window.removeEventListener("resize", handleReposition);
-      window.removeEventListener("scroll", handleReposition, true);
+      window.removeEventListener("resize", handleResize);
+      window.removeEventListener("scroll", handleScroll, true);
     };
   }, [open, disabled, updatePosition]);
 
@@ -108,7 +112,7 @@ export function CustomSelect({
 
   const sizeCls =
     resolvedSize === "sm"
-      ? "px-3 py-1.5 text-[13px]"
+      ? "h-[34px] px-3 text-xs"
       : resolvedSize === "compact"
         ? "px-3 py-2 text-[13px]"
         : "px-4 py-3 text-[14px]";
@@ -156,7 +160,7 @@ export function CustomSelect({
               left: coords.left,
               width: coords.width,
             }}
-            className="z-[75] max-h-64 overflow-y-auto mentorion-popover-enter rounded-2xl border border-zinc-200/80 bg-white/98 backdrop-blur-sm p-1.5 shadow-[0_16px_40px_-12px_rgba(15,23,42,0.16),0_4px_12px_-4px_rgba(15,23,42,0.06)]"
+            className="z-[75] max-h-64 overflow-y-auto overscroll-contain mentorion-scroll-list mentorion-popover-enter rounded-2xl border border-zinc-200/80 bg-white/98 backdrop-blur-sm p-1.5 shadow-[0_16px_40px_-12px_rgba(15,23,42,0.16),0_4px_12px_-4px_rgba(15,23,42,0.06)]"
           >
             {options.map((opt) => {
               const isSelected = opt.value === value;

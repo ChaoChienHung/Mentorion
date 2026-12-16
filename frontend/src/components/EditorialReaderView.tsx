@@ -25,9 +25,15 @@ import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { UnlinkedQuestionsModal } from "./UnlinkedQuestionsModal";
 import { AiNoteComposerPanel, type StructuredNoteDraft } from "./AiNoteComposerPanel";
 import { CategoryCombobox, type CategoryOption } from "./CategoryCombobox";
+import { CategoryFilterDropdown } from "./CategoryFilterDropdown";
 import { ConfirmDialog } from "./FeedbackOverlay";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
-import { getCategorySuffix } from "../utils/category";
+import {
+  buildCategoryFilterOptions,
+  getCategorySuffix,
+  matchesSelectedCategories,
+  resolveSelectedCategories,
+} from "../utils/category";
 import { toLocalDateStr } from "../utils/date";
 import { readApiError } from "../utils/apiError";
 import { renderMentorionMarkdown } from "../utils/markdown";
@@ -61,17 +67,21 @@ export function EditorialReaderView({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [rawSelectedCategories, setRawSelectedCategories] = useState<string[] | null>(null);
   const [quizOpen, setQuizOpen] = useState(false);
   const [questionManagerOpen, setQuestionManagerOpen] = useState(false);
   const [unlinkedModalOpen, setUnlinkedModalOpen] = useState(false);
-  const [unlinkedCount, setUnlinkedCount] = useState(0);
+  const [unlinkedQuestions, setUnlinkedQuestions] = useState<QuizQuestion[]>([]);
+  const [unlinkedLoaded, setUnlinkedLoaded] = useState(false);
+  const unlinkedCount = unlinkedQuestions.length;
 
   const refreshUnlinkedCount = useCallback(async () => {
     try {
       const res = await fetch("/api/questions/unlinked");
       if (!res.ok) return;
       const data = await res.json();
-      setUnlinkedCount(Number(data.count || 0));
+      setUnlinkedQuestions((data.questions || []) as QuizQuestion[]);
+      setUnlinkedLoaded(true);
     } catch {
       // Ignore network hiccup on badge refresh
     }
@@ -157,16 +167,28 @@ export function EditorialReaderView({
       });
   }, [notes]);
 
+  const noteCategoryOptions = useMemo(
+    () => buildCategoryFilterOptions(notes, lang),
+    [notes, lang],
+  );
+  const activeCategories = useMemo(
+    () => resolveSelectedCategories(rawSelectedCategories, noteCategoryOptions),
+    [rawSelectedCategories, noteCategoryOptions],
+  );
+
   const sortedNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const filtered = !q
-      ? [...notes]
-      : notes.filter(
-          (n) =>
-            n.title.toLowerCase().includes(q) ||
-            n.category.toLowerCase().includes(q) ||
-            (n.content || "").toLowerCase().includes(q),
-        );
+    const filtered = notes.filter((n) => {
+      if (!matchesSelectedCategories(n.category, activeCategories)) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        n.title.toLowerCase().includes(q) ||
+        n.category.toLowerCase().includes(q) ||
+        (n.content || "").toLowerCase().includes(q)
+      );
+    });
 
     if (sortBy === "alphabetical") {
       return filtered.sort((a, b) => a.title.localeCompare(b.title));
@@ -184,7 +206,7 @@ export function EditorialReaderView({
       if (db) return 1;
       return a.title.localeCompare(b.title);
     });
-  }, [notes, searchQuery, sortBy, nextReviewDateByNote]);
+  }, [notes, searchQuery, activeCategories, sortBy, nextReviewDateByNote]);
 
   // Priority pending review tasks due today or earlier (Revision/New only, sorted earliest first)
   const todayStr = toLocalDateStr();
@@ -577,24 +599,33 @@ export function EditorialReaderView({
           </div>
         </div>
 
-        {/* Search filter + Simple Sort Toggle */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative flex-1 min-w-[240px] max-w-md">
-            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={lang === "zh-Hant" ? "篩選標題或分類..." : "Filter by title or category..."}
-              className="w-full pl-10 pr-4 py-2.5 rounded-xl text-sm bg-white border border-zinc-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-zinc-400 focus:outline-none"
+        {/* Category Filter + Search filter + Simple Sort Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+            <CategoryFilterDropdown
+              options={noteCategoryOptions}
+              selectedKeys={activeCategories}
+              onChange={setRawSelectedCategories}
+              allLabel={lang === "zh-Hant" ? "全部分類" : "All Categories"}
+              lang={lang}
             />
+            <div className="relative flex-1 min-w-[200px] max-w-md">
+              <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={lang === "zh-Hant" ? "篩選標題或分類..." : "Filter by title or category..."}
+                className="w-full h-[38px] pl-9 pr-4 rounded-xl text-xs bg-white border border-zinc-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-zinc-400 focus:outline-none"
+              />
+            </div>
           </div>
 
-          <div className="inline-flex items-center p-1 rounded-xl bg-zinc-100/90 border border-zinc-200/60">
+          <div className="inline-flex items-center h-[38px] p-1 rounded-xl bg-zinc-100/90 border border-zinc-200/60">
             <button
               type="button"
               onClick={() => setSortBy("review_date")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+              className={`h-full px-3 rounded-lg text-xs font-medium transition-all cursor-pointer ${
                 sortBy === "review_date"
                   ? "bg-white text-zinc-900 shadow-[0_1px_3px_rgba(15,23,42,0.08)]"
                   : "text-zinc-500 hover:text-zinc-900"
@@ -605,7 +636,7 @@ export function EditorialReaderView({
             <button
               type="button"
               onClick={() => setSortBy("alphabetical")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+              className={`h-full px-3 rounded-lg text-xs font-medium transition-all cursor-pointer ${
                 sortBy === "alphabetical"
                   ? "bg-white text-zinc-900 shadow-[0_1px_3px_rgba(15,23,42,0.08)]"
                   : "text-zinc-500 hover:text-zinc-900"
@@ -621,6 +652,24 @@ export function EditorialReaderView({
             <BookOpen size={36} className="mx-auto text-zinc-400" />
             <p className="text-xl font-semibold text-zinc-950">{t.readingEmptyTitle}</p>
             <p className="text-sm text-zinc-500">{t.readingEmptyDesc}</p>
+          </div>
+        ) : sortedNotes.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-zinc-200 bg-white px-8 py-14 text-center space-y-3">
+            <p className="text-sm font-medium text-zinc-700">
+              {lang === "zh-Hant"
+                ? "沒有符合目前搜尋或分類條件的筆記。"
+                : "No notes match the current search or category filters."}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery("");
+                setRawSelectedCategories(null);
+              }}
+              className="inline-flex items-center px-3.5 py-1.5 rounded-xl border border-zinc-200 bg-zinc-50 hover:border-zinc-900 hover:bg-white text-xs font-medium text-zinc-800 cursor-pointer transition-colors"
+            >
+              {lang === "zh-Hant" ? "重設篩選條件" : "Reset filters"}
+            </button>
           </div>
         ) : (
           <div className="rounded-2xl border border-zinc-200/75 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] divide-y divide-zinc-100/90 overflow-hidden">
@@ -671,6 +720,7 @@ export function EditorialReaderView({
         {unlinkedModalOpen && (
           <UnlinkedQuestionsModal
             notes={notes}
+            initialQuestions={unlinkedLoaded ? unlinkedQuestions : undefined}
             lang={lang}
             onChanged={() => {
               void refreshUnlinkedCount();
@@ -1260,6 +1310,7 @@ export function EditorialReaderView({
       {unlinkedModalOpen && (
         <UnlinkedQuestionsModal
           notes={notes}
+          initialQuestions={unlinkedLoaded ? unlinkedQuestions : undefined}
           lang={lang}
           onChanged={() => {
             void refreshUnlinkedCount();

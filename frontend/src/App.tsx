@@ -513,26 +513,26 @@ export default function App() {
       {/* LEFT SIDEBAR PANEL */}
       <aside className="w-full md:w-72 md:h-screen md:sticky md:top-0 z-50 bg-[#141518] text-[#d4d4d8] flex flex-col shrink-0 border-r border-white/[0.07]" id="app-sidebar">
         {/* Brand header */}
-        <div className="px-6 py-7 border-b border-white/[0.07] flex items-center justify-between gap-2">
+        <div className="px-5 py-6 border-b border-white/[0.07] flex items-center justify-between gap-2">
           <button
             onClick={() => setActiveTab("cover")}
-            className="text-left group cursor-pointer"
+            className="flex items-center gap-3 text-left group cursor-pointer min-w-0"
           >
-            <div className="flex items-center gap-2.5">
-              <img
-                src="/favicon.svg"
-                alt=""
-                width={26}
-                height={26}
-                className="rounded-md ring-1 ring-white/20 shrink-0"
-              />
-              <h1 className="text-2xl font-bold text-white tracking-tight font-display group-hover:opacity-80 transition-opacity">
+            <img
+              src="/favicon.svg"
+              alt=""
+              width={32}
+              height={32}
+              className="w-8 h-8 rounded-lg ring-1 ring-white/15 group-hover:ring-white/30 transition-all shrink-0"
+            />
+            <div className="min-w-0">
+              <h1 className="text-[19px] leading-none font-bold text-white tracking-[-0.02em] font-display group-hover:opacity-85 transition-opacity">
                 Mentorion
               </h1>
+              <span className="block mt-1.5 text-[10px] leading-none font-medium tracking-[0.16em] uppercase text-zinc-400/75 truncate">
+                {t.subtitle}
+              </span>
             </div>
-            <span className="text-xs text-zinc-400 tracking-wide block mt-1.5">
-              {t.subtitle}
-            </span>
           </button>
           <button
             type="button"

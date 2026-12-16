@@ -131,7 +131,11 @@ export function AiQuestionPanel({
       });
       if (!ok) throw new Error(readApiError(data, zh ? "AI 生成題目失敗" : "Failed to generate questions").message);
       const n = Array.isArray(data.questions) ? data.questions.length : 0;
-      setSuccess(zh ? `已由 AI 生成 ${n} 題並加入題庫` : `Generated ${n} question(s) and saved to the bank`);
+      const savedMsg = zh
+        ? `已由 AI 生成 ${n} 題並加入題庫`
+        : `Generated ${n} question(s) and saved to the bank`;
+      setSuccess(savedMsg);
+      showToast(savedMsg);
       onCreated();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -209,11 +213,11 @@ export function AiQuestionPanel({
         );
       }
       if (save) {
-        setSuccess(
-          zh
-            ? `已存入 ${data.added} 題${data.skipped ? `（${data.skipped} 題和現有題目重複，已略過）` : ""}`
-            : `Saved ${data.added} question(s)${data.skipped ? ` (${data.skipped} duplicate(s) skipped)` : ""}`,
-        );
+        const savedMsg = zh
+          ? `已存入 ${data.added} 題${data.skipped ? `（${data.skipped} 題和現有題目重複，已略過）` : ""}`
+          : `Saved ${data.added} question(s)${data.skipped ? ` (${data.skipped} duplicate(s) skipped)` : ""}`;
+        setSuccess(savedMsg);
+        showToast(savedMsg);
         setPreview(null);
         setReply("");
         onCreated();

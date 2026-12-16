@@ -74,11 +74,11 @@ export function QuestionRemediateDrawer({
       if (added.length > 0) {
         onAddedQuestions(added);
       }
-      setAddedMsg(
-        zh
-          ? `已生成 ${added.length} 題補強題目並加入本次練習與題庫`
-          : `Added ${added.length} follow-up question(s) to this session and the bank`,
-      );
+      const savedMsg = zh
+        ? `已生成 ${added.length} 題補強題目並加入本次練習與題庫`
+        : `Added ${added.length} follow-up question(s) to this session and the bank`;
+      setAddedMsg(savedMsg);
+      showToast(savedMsg);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -174,15 +174,15 @@ export function QuestionRemediateDrawer({
         onAddedQuestions(added);
       }
       setReply("");
-      setAddedMsg(
-        zh
-          ? `已加入 ${data.added ?? added.length} 題補強題目至本次練習與題庫${
-              data.skipped ? `（${data.skipped} 題重複已略過）` : ""
-            }`
-          : `Added ${data.added ?? added.length} follow-up question(s)${
-              data.skipped ? ` (${data.skipped} duplicate(s) skipped)` : ""
-            }`,
-      );
+      const savedMsg = zh
+        ? `已加入 ${data.added ?? added.length} 題補強題目至本次練習與題庫${
+            data.skipped ? `（${data.skipped} 題重複已略過）` : ""
+          }`
+        : `Added ${data.added ?? added.length} follow-up question(s)${
+            data.skipped ? ` (${data.skipped} duplicate(s) skipped)` : ""
+          }`;
+      setAddedMsg(savedMsg);
+      showToast(savedMsg);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
