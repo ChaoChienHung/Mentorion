@@ -1,8 +1,8 @@
 import { BarChart3 } from "lucide-react";
-import { Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
 import type { StatsResponse } from "../types";
 import { ActivityHeatmap } from "./ActivityHeatmap";
+import { CategoryDonutChart } from "./CategoryDonutChart";
 import { GenreFilterDropdown } from "./GenreFilterDropdown";
 
 export interface StatsViewProps {
@@ -15,15 +15,41 @@ export interface StatsViewProps {
   lang: MentorionLang;
 }
 
-const CATEGORY_COLORS: Record<string, string> = {
-  English: "#3b82f6",
-  Math: "#ec4899",
-  Coding: "#8b5cf6",
-  Biology: "#10b981",
-  History: "#f59e0b",
-  Other: "#64748b",
-};
-const DEFAULT_COLOR = "#64748b";
+const CATEGORY_PALETTE = [
+  "#2563eb",
+  "#0d9488",
+  "#d97706",
+  "#7c3aed",
+  "#e11d48",
+  "#059669",
+  "#ea580c",
+  "#0284c7",
+  "#c026d3",
+  "#65a30d",
+  "#4f46e5",
+  "#0891b2",
+];
+const NEUTRAL_CATEGORY_COLOR = "#64748b";
+const NEUTRAL_CATEGORIES = new Set(["Other", "General"]);
+
+function buildCategoryColorMap(categories: string[]): Map<string, string> {
+  const colorMap = new Map<string, string>();
+  const uniqueSorted = Array.from(new Set(categories)).sort((a, b) => a.localeCompare(b));
+  let paletteIdx = 0;
+  for (const category of uniqueSorted) {
+    if (NEUTRAL_CATEGORIES.has(category)) {
+      colorMap.set(category, NEUTRAL_CATEGORY_COLOR);
+    } else {
+      const color =
+        paletteIdx < CATEGORY_PALETTE.length
+          ? CATEGORY_PALETTE[paletteIdx]
+          : `hsl(${Math.round((paletteIdx * 137.508) % 360)}, 62%, 46%)`;
+      colorMap.set(category, color);
+      paletteIdx += 1;
+    }
+  }
+  return colorMap;
+}
 
 const CATEGORY_LABELS: Record<string, string> = {
   English: "English",
@@ -46,20 +72,33 @@ export function StatsView({
   const t = MENTORION_COPY[lang];
   const displayStats = selectedGenres.length > 0 ? (filteredStats ?? stats) : stats;
 
+  const categoryColorMap = buildCategoryColorMap([
+    ...(stats?.categories || []).map((cat) => cat.category),
+    ...(displayStats?.categories || []).map((cat) => cat.category),
+  ]);
+
   const taskData = (displayStats?.categories || [])
-    .map((cat) => ({
-      name: CATEGORY_LABELS[cat.category] || cat.category,
-      value: cat.total,
-      color: CATEGORY_COLORS[cat.category] || DEFAULT_COLOR,
-    }))
+    .map((cat) => {
+      const color = categoryColorMap.get(cat.category) || NEUTRAL_CATEGORY_COLOR;
+      return {
+        name: CATEGORY_LABELS[cat.category] || cat.category,
+        value: cat.total,
+        color,
+        fill: color,
+      };
+    })
     .filter((d) => d.value > 0);
 
   const timeData = (displayStats?.categories || [])
-    .map((cat) => ({
-      name: CATEGORY_LABELS[cat.category] || cat.category,
-      value: cat.timeSpentMinutes || 0,
-      color: CATEGORY_COLORS[cat.category] || DEFAULT_COLOR,
-    }))
+    .map((cat) => {
+      const color = categoryColorMap.get(cat.category) || NEUTRAL_CATEGORY_COLOR;
+      return {
+        name: CATEGORY_LABELS[cat.category] || cat.category,
+        value: cat.timeSpentMinutes || 0,
+        color,
+        fill: color,
+      };
+    })
     .filter((d) => d.value > 0);
 
   const genreStatsList = displayStats?.genreStats || [];
@@ -277,77 +316,26 @@ export function StatsView({
 
       {/* TWO PIE CHARTS FOR CATEGORIES AND TIME SPENT */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Pie Chart 1: Tasks */}
-        <div className="bg-white rounded-3xl border border-zinc-200/75 p-6 shadow-[0_1px_3px_rgba(15,23,42,0.04)] text-left flex flex-col justify-between">
-          <div>
-            <h4 className="font-bold text-zinc-900 text-sm font-display">學科規劃任務分佈 (任務數量)</h4>
-            <p className="text-[10px] text-zinc-400 uppercase font-semibold tracking-wider">Total Tasks Scheduled per Category</p>
-          </div>
-          <div className="h-64 flex items-center justify-center mt-4">
-            {taskData.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={taskData}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={55}
-                    outerRadius={75}
-                    paddingAngle={4}
-                    dataKey="value"
-                  >
-                    {taskData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.color} />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    formatter={(value: any) => [`${value} 個任務`, "規劃數量"]}
-                    contentStyle={{ background: "#18181b", borderRadius: "12px", border: "none", color: "#fff", fontSize: "11px" }}
-                  />
-                  <Legend verticalAlign="bottom" height={36} iconSize={10} iconType="circle" wrapperStyle={{ fontSize: "11px" }} />
-                </PieChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="text-zinc-400 text-xs py-10">尚無學科分類任務數據</div>
-            )}
-          </div>
-        </div>
-
-        {/* Pie Chart 2: Time spent */}
-        <div className="bg-white rounded-3xl border border-zinc-200/75 p-6 shadow-[0_1px_3px_rgba(15,23,42,0.04)] text-left flex flex-col justify-between">
-          <div>
-            <h4 className="font-bold text-zinc-900 text-sm font-display">實際學習時間投入比例</h4>
-            <p className="text-[10px] text-zinc-400 uppercase font-semibold tracking-wider">Time Investment (Minutes Spent per Category)</p>
-          </div>
-          <div className="h-64 flex items-center justify-center mt-4">
-            {timeData.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={timeData}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={55}
-                    outerRadius={75}
-                    paddingAngle={4}
-                    dataKey="value"
-                  >
-                    {timeData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.color} />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    formatter={(value: any) => [`${value} 分鐘`, "時間投入"]}
-                    contentStyle={{ background: "#18181b", borderRadius: "12px", border: "none", color: "#fff", fontSize: "11px" }}
-                  />
-                  <Legend verticalAlign="bottom" height={36} iconSize={10} iconType="circle" wrapperStyle={{ fontSize: "11px" }} />
-                </PieChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="text-zinc-400 text-xs py-10">尚無已完成任務的時間統計</div>
-            )}
-          </div>
-        </div>
+        <CategoryDonutChart
+          title={lang === "zh-Hant" ? "學科規劃任務分佈 (任務數量)" : "Scheduled Tasks by Category"}
+          subtitle="Total Tasks Scheduled per Category"
+          data={taskData}
+          formatValue={(v) => (lang === "zh-Hant" ? `${v} 個任務` : `${v} tasks`)}
+          emptyText={lang === "zh-Hant" ? "尚無學科分類任務數據" : "No categorized task data yet"}
+          lang={lang}
+        />
+        <CategoryDonutChart
+          title={lang === "zh-Hant" ? "實際學習時間投入比例" : "Actual Study Time Distribution"}
+          subtitle="Time Investment (Minutes Spent per Category)"
+          data={timeData}
+          formatValue={(v) => (lang === "zh-Hant" ? `${v} 分鐘` : `${v} min`)}
+          emptyText={
+            lang === "zh-Hant"
+              ? "尚無已完成任務的時間統計"
+              : "No completed task time recorded yet"
+          }
+          lang={lang}
+        />
       </div>
 
       {/* Monochrome LeetCode / GitHub Style Activity Calendar */}
