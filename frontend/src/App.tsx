@@ -382,8 +382,8 @@ export default function App() {
         if (res.ok) {
           notifySuccess(
             lang === "zh-Hant"
-              ? "已完成複習並更新排程"
-              : "Review completed and schedule updated",
+              ? "已完成複習"
+              : "Review completed",
           );
           await fetchData();
         }
@@ -410,8 +410,8 @@ export default function App() {
         setCompletingTask(null);
         notifySuccess(
           lang === "zh-Hant"
-            ? "已完成複習並更新排程"
-            : "Review completed and schedule updated",
+            ? "已完成複習"
+            : "Review completed",
         );
         await fetchData();
       }
@@ -485,8 +485,8 @@ export default function App() {
       if (res.ok) {
         notifySuccess(
           lang === "zh-Hant"
-            ? "已清除所有已完成任務；統計數據與每日學習紀錄已永久保留。"
-            : "Cleared completed tasks. Statistics and Daily Study Mode history are permanently preserved.",
+            ? "已清除已完成任務"
+            : "Completed tasks cleared",
         );
         await fetchData();
       }
@@ -932,8 +932,8 @@ export default function App() {
                         if (ok) {
                           notifySuccess(
                             lang === "zh-Hant"
-                              ? "已複製測驗提示詞，可貼到任何 LLM"
-                              : "Quiz prompt copied. Paste it into any LLM.",
+                              ? "已複製 Prompt"
+                              : "Prompt copied",
                           );
                         } else {
                           notifyError(

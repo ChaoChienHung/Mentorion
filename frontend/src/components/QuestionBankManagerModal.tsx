@@ -250,7 +250,7 @@ export function QuestionBankManagerModal({
       }
       setQuestions((prev) => prev.filter((item) => item.id !== q.id));
       notifySuccess(
-        zh ? "已移至未連結題目隔離區" : "Moved to unlinked questions pool",
+        zh ? "已移至未連結" : "Moved to unlinked",
       );
       onChanged();
     } catch (err) {
@@ -311,10 +311,10 @@ export function QuestionBankManagerModal({
       notifySuccess(
         linkDraftIds.length === 0
           ? zh
-            ? "已解除所有筆記連結（題目保留於獨立題庫）"
-            : "Unlinked from all notes (kept in standalone pool)"
+            ? "已解除所有連結"
+            : "Unlinked from all notes"
           : zh
-            ? `已更新題目連結（共 ${linkDraftIds.length} 篇筆記）`
+            ? `已連結 ${linkDraftIds.length} 篇筆記`
             : `Updated links (${linkDraftIds.length} note(s))`,
       );
       await loadQuestions();

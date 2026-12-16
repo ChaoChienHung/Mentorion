@@ -180,8 +180,8 @@ export function AiQuestionPanel({
       }, 2000);
       showToast(
         zh
-          ? "已複製出題 Prompt，貼到任何 LLM 後再將回答貼回下方"
-          : "Quiz prompt copied. Paste it into any LLM, then paste the reply below.",
+          ? "已複製 Prompt"
+          : "Prompt copied",
       );
     } else {
       const msg = zh ? "無法存取剪貼簿，請手動選取文字複製" : "Clipboard unavailable; select the text and copy manually.";

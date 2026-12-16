@@ -259,8 +259,8 @@ export function AiNoteComposerPanel({
       }, 2000);
       showToast(
         zh
-          ? "已複製整理 Prompt，貼到任一 LLM 後再將回答貼回下方"
-          : "Prompt copied. Paste it into any LLM, then paste the reply below to parse.",
+          ? "已複製 Prompt"
+          : "Prompt copied",
       );
     } else {
       const msg = zh ? "無法存取剪貼簿，請手動選取文字複製" : "Clipboard unavailable; select and copy manually.";

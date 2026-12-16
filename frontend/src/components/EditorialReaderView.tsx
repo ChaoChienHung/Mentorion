@@ -340,8 +340,8 @@ export function EditorialReaderView({
         setDrawerOpen(false);
         notifySuccess(
           lang === "zh-Hant"
-            ? `已從筆記庫移除「${removedTitle}」`
-            : `Removed "${removedTitle}" from Library`,
+            ? `已移除「${removedTitle}」`
+            : `Removed "${removedTitle}"`,
         );
       } else {
         const errData = await res.json().catch(() => ({}));

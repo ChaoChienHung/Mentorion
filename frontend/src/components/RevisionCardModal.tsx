@@ -167,7 +167,7 @@ export function RevisionCardModal({
         const d = await res.json().catch(() => ({}));
         throw new Error(d.detail || `Failed (${res.status})`);
       }
-      notifySuccess(zh ? `已完成複習，下次排程 +${days} 天` : `Completed (+${days}d)`);
+      notifySuccess(zh ? `已完成，${days} 天後複習` : `Completed (+${days}d)`);
       onClose();
       await onRefresh();
     } catch (err) {
@@ -198,7 +198,7 @@ export function RevisionCardModal({
         const d = await res.json().catch(() => ({}));
         throw new Error(d.detail || `Failed (${res.status})`);
       }
-      notifySuccess(zh ? "已完成複習並更新 SM-2 排程" : "Review completed and SM-2 updated");
+      notifySuccess(zh ? "已完成複習" : "Review completed");
       onClose();
       await onRefresh();
     } catch (err) {

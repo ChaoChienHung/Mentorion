@@ -234,8 +234,8 @@ export function QuizPanel({
       timeUpNotifiedRef.current = true;
       showToast(
         zh
-          ? "測驗限時已到，可點擊「完成本次測驗」結算"
-          : "Time's up! Click Finish Session when ready.",
+          ? "時間到"
+          : "Time's up",
         "error",
       );
     }
@@ -506,8 +506,8 @@ export function QuizPanel({
       showToast(
         addedCount > 0
           ? zh
-            ? "已改判答對，並將此寫法加入可接受答案"
-            : "Marked correct and saved as an accepted answer"
+            ? "已算答對並加入答案"
+            : "Marked correct, answer saved"
           : zh
             ? "已改判為答對"
             : "Marked as correct",

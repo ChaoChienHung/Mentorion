@@ -431,11 +431,11 @@ export function ManualQuestionComposer({
         showToast(
           isStandalone
             ? zh
-              ? "已新增獨立題目至題庫"
-              : "Standalone question added"
+              ? "已新增題目"
+              : "Question added"
             : zh
-              ? "已新增題目至集中題庫"
-              : "Question added to bank",
+              ? "已新增題目"
+              : "Question added",
         );
         setPrompt("");
         setFibRawText("");

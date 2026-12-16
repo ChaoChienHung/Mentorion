@@ -40,36 +40,34 @@ export function ToastBanner({
       role={isError ? "alert" : "status"}
       aria-live={isError ? "assertive" : "polite"}
       aria-hidden={!visible}
-      className={`fixed left-1/2 bottom-[max(1.5rem,env(safe-area-inset-bottom))] -translate-x-1/2 z-[90] w-max max-w-[min(440px,calc(100vw-24px))] transition-all duration-200 ease-out motion-reduce:transition-none ${
+      className={`fixed left-1/2 bottom-[max(1.75rem,env(safe-area-inset-bottom))] -translate-x-1/2 z-[90] w-max max-w-[min(480px,calc(100vw-32px))] transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
         visible
-          ? "opacity-100 translate-y-0 pointer-events-auto"
-          : "opacity-0 translate-y-2.5 pointer-events-none"
+          ? "opacity-100 translate-y-0 scale-100 pointer-events-auto"
+          : "opacity-0 translate-y-3 scale-[0.97] pointer-events-none"
       }`}
     >
-      <div className="flex items-center gap-2.5 rounded-2xl bg-zinc-950/92 text-white border border-white/12 backdrop-blur-md shadow-[0_18px_44px_-8px_rgba(0,0,0,0.34)] px-3.5 py-2.5 text-xs sm:text-[13px] leading-snug">
+      <div className="flex items-center gap-3 rounded-[1.75rem] bg-zinc-900/88 text-white ring-1 ring-white/10 backdrop-blur-xl shadow-[0_12px_40px_-12px_rgba(0,0,0,0.35),0_4px_14px_-6px_rgba(0,0,0,0.18)] pl-3 pr-2 py-2.5 text-sm sm:text-[15px] leading-snug">
         <span
-          className={`w-6 h-6 rounded-full shrink-0 inline-flex items-center justify-center border ${
-            isError
-              ? "bg-rose-400/15 border-rose-400/30 text-rose-300"
-              : "bg-emerald-400/15 border-emerald-400/30 text-emerald-300"
+          className={`w-8 h-8 rounded-full shrink-0 inline-flex items-center justify-center ${
+            isError ? "bg-rose-400/18 text-rose-300" : "bg-emerald-400/18 text-emerald-300"
           }`}
         >
           {isError ? (
-            <AlertCircle size={13} strokeWidth={2.2} />
+            <AlertCircle size={16} strokeWidth={2.2} />
           ) : (
-            <Check size={13} strokeWidth={2.5} />
+            <Check size={16} strokeWidth={2.6} />
           )}
         </span>
-        <span className="min-w-0 flex-1 font-medium text-zinc-100 break-words">
+        <span className="min-w-0 flex-1 font-medium text-zinc-50 break-words pr-1">
           {toast.text}
         </span>
         <button
           type="button"
           onClick={onDismiss}
           aria-label="Close"
-          className="shrink-0 p-1 -mr-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+          className="shrink-0 w-7 h-7 inline-flex items-center justify-center rounded-full text-zinc-500 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
         >
-          <X size={13} />
+          <X size={14} />
         </button>
       </div>
     </div>,
@@ -77,7 +75,7 @@ export function ToastBanner({
   );
 }
 
-const TOAST_EXIT_MS = 220;
+const TOAST_EXIT_MS = 300;
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<ToastMessage | null>(null);

@@ -266,10 +266,10 @@ function DailyModeSettingsForm({
       notifySuccess(
         lang === "zh-Hant"
           ? enabled
-            ? `已儲存每日學習模式（每日 ${target} 個任務）`
+            ? `已設為每日 ${target} 個任務`
             : "已關閉每日學習模式"
           : enabled
-            ? `Saved Daily Study Mode (${target} task(s)/day)`
+            ? `Set to ${target} task(s) a day`
             : "Daily Study Mode turned off",
       );
       onClose();

@@ -69,3 +69,5 @@
 - 所有會改變資料或複製 Prompt 的使用者操作，皆應透過共用 hook **`useActionNotify`**（`frontend/src/hooks/useActionNotify.ts`）統一觸發全域 Toast：
   - `notifySuccess(msg)` / `notifyError(msg)` / `notifyInfo(msg)`：統一對齊 `ToastTone`（`"default" | "success" | "error"`）。
   - `runWithToast(action, { success, error })`：將非同步 API 呼叫與成功／失敗通知綁在同一條執行路徑上，確保關鍵操作回饋一致且不遺漏。
+- **文字要短**：Toast 只說結果（「已新增題目」「已複製 Prompt」「時間到」），不放操作說明或括號補充；需要說明的內容放在畫面上，不放在 Toast。
+- **樣式**：`ToastBanner`（`FeedbackOverlay.tsx`）是底部置中的圓角膠囊（`rounded-[1.75rem]`、半透明深色＋模糊、柔和陰影），14–15px 字、32px 圓形狀態圖示，進出場 300ms 淡入＋微幅位移縮放。

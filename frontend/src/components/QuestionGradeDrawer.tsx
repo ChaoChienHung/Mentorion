@@ -78,14 +78,14 @@ export function QuestionGradeDrawer({
       setCopied(true);
       showToast(
         zh
-          ? "已複製 AI 評比 Prompt，可貼到任何 LLM"
-          : "Grading prompt copied. Paste it into any LLM.",
+          ? "已複製 Prompt"
+          : "Prompt copied",
       );
     } else {
       showToast(
         zh
-          ? "無法存取剪貼簿，請從下方預覽手動複製"
-          : "Clipboard unavailable; copy manually from the preview below.",
+          ? "無法複製，請從下方手動複製"
+          : "Couldn't copy; copy it below",
         "error",
       );
     }
