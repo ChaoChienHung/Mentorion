@@ -60,7 +60,7 @@ QUIZ_FUNCTION_DECLARATION = types.FunctionDeclaration(
                         "blanks": {
                             "type": "ARRAY",
                             "items": {"type": "STRING"},
-                            "description": "Required for fill_in_blank: ordered list of exact answers matching each ___ blank in prompt.",
+                            "description": "Required for fill_in_blank: ordered list of exact answers matching each ___ blank in prompt. Separate acceptable synonyms/abbreviations with `|` (e.g. 'log-Q|log Q').",
                         },
                         "answer": {
                             "type": "STRING",

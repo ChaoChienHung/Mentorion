@@ -20,6 +20,7 @@ from ....db.models import (
     User as DBUser,
 )
 from ....domain.question_bank import (
+    append_blank_aliases,
     append_first_class_question,
     append_questions_for_note,
     delete_question_for_note,
@@ -47,6 +48,7 @@ from ....schemas.quiz import (
     BatchQuestionAttemptsRequest,
     EssayGradeRequest,
     EssayGradeResponse,
+    FillInBlankAcceptRequest,
     ManualQuestionRequest,
     QuestionAttemptRequest,
     QuestionExplainPromptResponse,
@@ -853,6 +855,96 @@ def record_question_attempts_batch(
                 "next_review_date": m.next_review_date,
             }
             for qid, m in updated_mastery.items()
+        },
+    }
+
+
+@router.post("/questions/{question_id}/blanks/accept")
+def accept_fill_in_blank_aliases(
+    question_id: str,
+    payload: FillInBlankAcceptRequest,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """
+    Marks a revealed fill_in_blank answer as correct, adjusts the latest attempt & mastery,
+    and saves non-matching user answers as `|`-separated aliases on `q.blanks`.
+    """
+    updated_q, added_aliases = append_blank_aliases(question_id, payload.user_blanks)
+    if updated_q is None:
+        raise HTTPException(status_code=404, detail="Fill-in-blank question not found")
+
+    now_iso = datetime.now().isoformat()
+    mastery = (
+        db.query(DBQuestionMastery)
+        .filter(
+            DBQuestionMastery.user_id == current_user.id,
+            DBQuestionMastery.question_id == question_id,
+        )
+        .first()
+    )
+    latest_attempt = (
+        db.query(DBQuestionAttempt)
+        .filter(
+            DBQuestionAttempt.user_id == current_user.id,
+            DBQuestionAttempt.question_id == question_id,
+        )
+        .order_by(DBQuestionAttempt.id.desc())
+        .first()
+    )
+
+    if mastery is None:
+        mastery = DBQuestionMastery(
+            user_id=current_user.id,
+            note_id=updated_q.owner_note_id,
+            question_id=question_id,
+            difficulty_stars=updated_q.difficulty,
+            mastery_score=1,
+            attempts=1,
+            correct_count=1,
+            last_practiced_at=now_iso,
+            next_review_date=None,
+        )
+        db.add(mastery)
+        db.add(
+            DBQuestionAttempt(
+                user_id=current_user.id,
+                note_id=updated_q.owner_note_id,
+                question_id=question_id,
+                difficulty_stars=updated_q.difficulty,
+                is_correct=True,
+                mastery_rating=None,
+                mode="quiz",
+                created_at=now_iso,
+            )
+        )
+    else:
+        if latest_attempt is not None and latest_attempt.is_correct is False:
+            latest_attempt.is_correct = True
+            mastery.correct_count = int(mastery.correct_count or 0) + 1
+        elif latest_attempt is None:
+            mastery.attempts = int(mastery.attempts or 0) + 1
+            mastery.correct_count = int(mastery.correct_count or 0) + 1
+
+        if payload.previous_mastery_score is not None:
+            mastery.mastery_score = min(5, int(payload.previous_mastery_score) + 1)
+        else:
+            cur = int(mastery.mastery_score or 0)
+            mastery.mastery_score = min(5, cur + (2 if cur > 0 else 1))
+        mastery.last_practiced_at = now_iso
+
+    db.commit()
+    db.refresh(mastery)
+    return {
+        "ok": True,
+        "question": updated_q.model_dump(mode="json"),
+        "added_aliases": added_aliases,
+        "mastery": {
+            "mastery_score": int(mastery.mastery_score or 0),
+            "attempts": int(mastery.attempts or 0),
+            "correct_count": int(mastery.correct_count or 0),
+            "last_practiced_at": mastery.last_practiced_at,
+            "next_review_date": mastery.next_review_date,
         },
     }
 

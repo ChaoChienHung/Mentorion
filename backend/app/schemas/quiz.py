@@ -350,6 +350,11 @@ class BatchQuestionAttemptsRequest(BaseModel):
     items: List[QuestionAttemptRequest] = Field(default_factory=list)
 
 
+class FillInBlankAcceptRequest(BaseModel):
+    user_blanks: List[str] = Field(..., min_length=1)
+    previous_mastery_score: Optional[int] = Field(default=None, ge=0, le=5)
+
+
 class QuestionExplainRequest(BaseModel):
     """Build an AI explanation prompt or directly explain an answered quiz question."""
     note_id: Optional[int] = None

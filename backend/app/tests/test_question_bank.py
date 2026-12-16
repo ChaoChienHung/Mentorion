@@ -268,3 +268,105 @@ def test_note_questions_crud_endpoints(tmp_path, monkeypatch):
         assert del_again.status_code == 404
     finally:
         app.dependency_overrides.clear()
+
+
+def test_fill_in_blank_accept_adds_alias_and_corrects_mastery(tmp_path, monkeypatch):
+    from backend.app.db.models import QuestionAttempt as DBQuestionAttempt, QuestionMastery as DBQuestionMastery
+
+    limiter.store.clear()
+    monkeypatch.setattr(qb_domain, "DEFAULT_QUESTION_BANK_PATH", tmp_path / "questions.json")
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    client = TestClient(app)
+
+    try:
+        db = TestingSessionLocal()
+        try:
+            user = DBUser(
+                username="local",
+                email="local@mentorion.app",
+                hashed_password="local",
+                is_active=True,
+                created_at="2026-12-08T00:00:00Z",
+            )
+            db.add(user)
+            db.commit()
+            note = _create_note(db)
+            note_id = note.id
+        finally:
+            db.close()
+
+        create_res = client.post(
+            "/api/questions/manual",
+            json={
+                "note_id": note_id,
+                "type": "fill_in_blank",
+                "prompt": "Pick ___ and apply ___ correction.",
+                "blanks": ["$A$", "log-Q"],
+                "difficulty": 3,
+            },
+        )
+        assert create_res.status_code == 201
+        qid = create_res.json()["question"]["id"]
+
+        # Seed prior mastery=2 via 2 correct attempts
+        for _ in range(2):
+            r = client.post(
+                "/api/questions/attempt",
+                json={"note_id": note_id, "question_id": qid, "difficulty_stars": 3, "is_correct": True},
+            )
+            assert r.status_code == 200
+        assert r.json()["mastery_score"] == 2
+
+        # Wrong attempt drops mastery from 2 -> 1
+        wrong = client.post(
+            "/api/questions/attempt",
+            json={"note_id": note_id, "question_id": qid, "difficulty_stars": 3, "is_correct": False},
+        )
+        assert wrong.status_code == 200
+        assert wrong.json()["mastery_score"] == 1
+        assert wrong.json()["attempts"] == 3
+
+        # Accept user's blanks: "A" already normalizes to "$A$" (not duplicated), "log Q" is appended as "|log Q"
+        acc = client.post(
+            f"/api/questions/{qid}/blanks/accept",
+            json={"user_blanks": ["A", "log Q"], "previous_mastery_score": 2},
+        )
+        assert acc.status_code == 200
+        body = acc.json()
+        assert body["added_aliases"] == ["log Q"]
+        assert body["question"]["blanks"] == ["$A$", "log-Q|log Q"]
+        assert body["mastery"]["mastery_score"] == 3
+        assert body["mastery"]["attempts"] == 3
+        assert body["mastery"]["correct_count"] == 3
+
+        db = TestingSessionLocal()
+        try:
+            latest = (
+                db.query(DBQuestionAttempt)
+                .filter(DBQuestionAttempt.question_id == qid)
+                .order_by(DBQuestionAttempt.id.desc())
+                .first()
+            )
+            assert latest is not None and latest.is_correct is True
+            m = db.query(DBQuestionMastery).filter(DBQuestionMastery.question_id == qid).first()
+            assert m is not None and m.mastery_score == 3
+        finally:
+            db.close()
+    finally:
+        app.dependency_overrides.clear()

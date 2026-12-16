@@ -353,6 +353,73 @@ def update_question_links(
     return updated_item
 
 
+_FULLWIDTH_BLANK_TRANS = str.maketrans("（），：；＝＋－／", "(),:;=+-/")
+_LATEX_WRAPPER_RE = re.compile(r"\\(?:text|mathrm|mathbf|mathit|operatorname)\{([^{}]*)\}")
+
+
+def _normalize_blank_for_match(raw: str) -> str:
+    s = raw.strip()
+    if not s:
+        return ""
+    s = re.sub(r"(?<!\\)\$", "", s)
+    while True:
+        nxt = _LATEX_WRAPPER_RE.sub(r"\1", s)
+        if nxt == s:
+            break
+        s = nxt
+    s = re.sub(r"\\[,;:! ]", " ", s)
+    s = s.replace("\\%", "%").replace("\\$", "$")
+    s = re.sub(r"\\times\b", "*", s)
+    s = s.translate(_FULLWIDTH_BLANK_TRANS)
+    s = re.sub(r"\s+", " ", s).strip().lower()
+    s = re.sub(r"\s*([,()[\]=+/:])\s*", r"\1", s)
+    return s
+
+
+def append_blank_aliases(
+    question_id: str,
+    user_blanks: Sequence[str],
+    bank_path: Optional[Path] = None,
+) -> Tuple[Optional[QuizQuestionItem], List[str]]:
+    """
+    Append user-supplied fill-in-the-blank answers as `|`-separated aliases on `q.blanks`
+    when not already matched after LaTeX/whitespace normalization.
+    """
+    all_questions = load_question_bank(bank_path)
+    updated_item: Optional[QuizQuestionItem] = None
+    added_aliases: List[str] = []
+    next_questions: List[QuizQuestionItem] = []
+
+    for q in all_questions:
+        if q.id == question_id and updated_item is None:
+            if q.type != "fill_in_blank" or not getattr(q, "blanks", None):
+                return None, []
+            new_blanks = list(q.blanks)
+            for idx, raw_user in enumerate(user_blanks):
+                if idx >= len(new_blanks):
+                    break
+                candidate = str(raw_user).replace("|", "").strip()
+                norm_cand = _normalize_blank_for_match(candidate)
+                if not norm_cand:
+                    continue
+                existing_variants = [p.strip() for p in new_blanks[idx].split("|") if p.strip()]
+                if any(_normalize_blank_for_match(v) == norm_cand for v in existing_variants):
+                    continue
+                new_blanks[idx] = f"{new_blanks[idx]}|{candidate}" if new_blanks[idx] else candidate
+                added_aliases.append(candidate)
+            updated_item = q.model_copy(update={"blanks": new_blanks})
+            next_questions.append(updated_item)
+        else:
+            next_questions.append(q)
+
+    if updated_item is None:
+        return None, []
+
+    if added_aliases:
+        save_question_bank(next_questions, bank_path)
+    return updated_item, added_aliases
+
+
 def update_and_dedup_note_questions(
     db: Session,
     note: DBNote,

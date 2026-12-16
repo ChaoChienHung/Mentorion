@@ -162,5 +162,6 @@ Schema 定義於 `backend/app/schemas/note_ai.py`，整理與解析邏輯位於 
 - `POST /api/tasks/practice-log`：於閱讀頁或「綜合強化練習」完成測驗後，依使用者確認記錄一筆當日已完成 `practice` 任務（+1 pt Study Load；`note_id` 可為 `null` 以寫入跨筆記綜合練習），不動既有 `revision` 排程。
 - `POST /api/quiz/pool`：依選定多篇 `note_ids`（及選填 `include_unlinked`、`categories`）回傳去重後的題目池、各題連結筆記資訊（`note_ids`、`linked_note_titles`）、目前有效 Revision Pattern 與 `question_mastery` 狀態。
 - `POST /api/questions/attempt` 與 `POST /api/questions/attempts/batch`：每完成一題即透過 `/api/questions/attempt` 即時寫入單題作答（含 `difficulty_stars` 與 `is_correct`，`attempts/batch` 保留作未寫入項目補送與相容端點），採用單軌純對錯啟發式更新 `question_mastery`（對 `+1`、錯 `-1`，範圍 `0–5`，不維護第二套單題排程）；整輪任務／練習結算與統計僅於點擊「完成本次測驗」後才執行。
+- `POST /api/questions/{question_id}/blanks/accept`：填空題於揭曉後由使用者確認「算我答對並加入答案」時，將尚未匹配的作答以 `|` 附加至 `blanks` 作為可接受別名並更正當次作答與 `question_mastery`。
 - `GET /api/questions/mastery?note_id=<id>`：取得使用者各題熟練度分數與 `last_practiced_at`。
 - `GET /api/stats`：支援重複 `?genres=<suffix>` 領域後綴多選過濾；回傳 `completedSeries`（含歷史畢業紀錄的完成系列數）、`todayDueRevisionsCompleted`／`todayDueRevisionsTotal`（到期複習清空率）、`todayStudyLoad`（`{ points, newCount, revisionCount, practiceCount }`，由後端 `study_completions` 依實際完成日計算：`New +2`、`Revision +1`、`Practice +1`）、`availableGenres`、`selectedGenres`、`genreStats`、`totalQuestionsAnswered`、`questionsByDifficulty`（`1`–`5` 星各完成題數）與近一年 `activityHeatmap`、`activeDays`、`currentStreak`、`maxStreak`。

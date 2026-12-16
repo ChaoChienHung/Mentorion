@@ -5,7 +5,11 @@ import { useToast } from "../context/toastContext";
 import type { Note, QuestionMasteryItem, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 import { formatQuizDuration, toLocalDateStr } from "../utils/date";
-import { isMultiSelectCorrect } from "../utils/quizSelection";
+import {
+  isFillInBlankCorrect,
+  isMultiSelectCorrect,
+  splitBlankVariants,
+} from "../utils/quizSelection";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { QuestionExplainDrawer } from "./QuestionExplainDrawer";
 import { QuestionRemediateDrawer } from "./QuestionRemediateDrawer";
@@ -176,6 +180,9 @@ export function QuizPanel({
   const [savedIndices, setSavedIndices] = useState<Record<number, boolean>>({});
   const savedIdxRef = useRef<Set<number>>(new Set());
   const savingIdxRef = useRef<Set<number>>(new Set());
+  const preAttemptScoreRef = useRef<Record<number, number>>({});
+  const [blankOverridesByQid, setBlankOverridesByQid] = useState<Record<string, string[]>>({});
+  const [acceptingBlankIdx, setAcceptingBlankIdx] = useState<number | null>(null);
   const summaryRef = useRef<HTMLDivElement | null>(null);
   const questionRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const [submittingSession, setSubmittingSession] = useState(false);
@@ -289,6 +296,9 @@ export function QuizPanel({
     setSavedIndices({});
     savedIdxRef.current.clear();
     savingIdxRef.current.clear();
+    preAttemptScoreRef.current = {};
+    setBlankOverridesByQid({});
+    setAcceptingBlankIdx(null);
     setSessionSubmitted(false);
     setReviewExpanded(false);
     setElapsedSeconds(0);
@@ -402,6 +412,9 @@ export function QuizPanel({
     if (savedIdxRef.current.has(idx) || savingIdxRef.current.has(idx)) return;
     savingIdxRef.current.add(idx);
     const payload = buildAttemptPayload(idx, q, resolvedCorrect, opts.mastery_rating);
+    if (preAttemptScoreRef.current[idx] === undefined) {
+      preAttemptScoreRef.current[idx] = masteryMap[payload.question_id]?.mastery_score ?? 0;
+    }
 
     try {
       const res = await fetch("/api/questions/attempt", {
@@ -430,6 +443,66 @@ export function QuizPanel({
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       savingIdxRef.current.delete(idx);
+    }
+  };
+
+  const handleAcceptBlankAlias = async (idx: number, q: QuizQuestion) => {
+    if (!q.id || acceptingBlankIdx !== null) return;
+    const userBlanks = fibDrafts[idx] || [];
+    if (!userBlanks.some((v) => v.trim())) return;
+
+    setAcceptingBlankIdx(idx);
+    setError(null);
+    try {
+      const res = await fetch(
+        `/api/questions/${encodeURIComponent(q.id)}/blanks/accept`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            user_blanks: userBlanks,
+            previous_mastery_score: preAttemptScoreRef.current[idx],
+          }),
+        },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || "Failed to accept answer");
+      }
+
+      const nextBlanks = (data.question?.blanks as string[] | undefined) ?? q.blanks ?? [];
+      setPendingOutcomes((prev) => ({ ...prev, [idx]: { is_correct: true } }));
+      savedIdxRef.current.add(idx);
+      setSavedIndices((prev) => ({ ...prev, [idx]: true }));
+      if (data.mastery && q.id) {
+        setMasteryMap((prev) => ({
+          ...prev,
+          [q.id!]: data.mastery as QuestionMasteryItem,
+        }));
+      }
+      if (q.id && nextBlanks.length > 0) {
+        setBlankOverridesByQid((prev) => ({ ...prev, [q.id!]: nextBlanks }));
+        const patchList = (list: QuizQuestion[]) =>
+          list.map((item) => (item.id === q.id ? { ...item, blanks: nextBlanks } : item));
+        setQuestions(patchList);
+        setSessionQuestions(patchList);
+      }
+      const addedCount = Array.isArray(data.added_aliases) ? data.added_aliases.length : 0;
+      showToast(
+        addedCount > 0
+          ? zh
+            ? "已改判答對，並將此寫法加入可接受答案"
+            : "Marked correct and saved as an accepted answer"
+          : zh
+            ? "已改判為答對"
+            : "Marked as correct",
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      showToast(msg, "error");
+    } finally {
+      setAcceptingBlankIdx(null);
     }
   };
 
@@ -1076,65 +1149,96 @@ export function QuizPanel({
                   </div>
                 )}
 
-                {q.type === "fill_in_blank" && q.blanks && q.blanks.length > 0 && (
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {q.blanks.map((expected, bIdx) => {
-                        const val = (fibDrafts[idx] || [])[bIdx] || "";
-                        const isCorrect =
-                          isRevealed &&
-                          val.trim().toLowerCase() === expected.trim().toLowerCase();
-                        return (
-                          <div key={bIdx} className="space-y-1">
-                            <label className="text-[11px] font-mono text-zinc-400 block">
-                              {zh ? `空格 ${bIdx + 1}` : `Blank #${bIdx + 1}`}
-                            </label>
-                            <input
-                              type="text"
-                              disabled={isRevealed}
-                              value={val}
-                              onChange={(e) => {
-                                const nextArr = [...(fibDrafts[idx] || [])];
-                                nextArr[bIdx] = e.target.value;
-                                setFibDrafts((prev) => ({ ...prev, [idx]: nextArr }));
-                              }}
-                              placeholder={zh ? "輸入答案..." : `Blank #${bIdx + 1}...`}
-                              className={`w-full px-3.5 py-2 rounded-xl border text-sm focus:outline-none ${
-                                isRevealed
-                                  ? isCorrect
-                                    ? RESULT_CORRECT
-                                    : RESULT_WRONG
-                                  : "bg-white border-zinc-200 focus:border-zinc-900 text-zinc-900"
-                              }`}
-                            />
-                            {isRevealed && !isCorrect && (
-                              <div className="text-xs font-mono text-zinc-600">
-                                → <strong className="text-emerald-800"><MathText text={expected} /></strong>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                    {!isRevealed && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRevealed((prev) => ({ ...prev, [idx]: true }));
-                          const allRight = (q.blanks || []).every(
-                            (expected, bi) =>
-                              ((fibDrafts[idx] || [])[bi] || "").trim().toLowerCase() ===
-                              expected.trim().toLowerCase(),
+                {q.type === "fill_in_blank" && (() => {
+                  const effectiveBlanks = (q.id && blankOverridesByQid[q.id]) || q.blanks || [];
+                  if (effectiveBlanks.length === 0) return null;
+                  const canAcceptAlias =
+                    isRevealed &&
+                    pendingOutcomes[idx]?.is_correct === false &&
+                    Boolean(q.id) &&
+                    (fibDrafts[idx] || []).some((v) => v.trim());
+
+                  return (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {effectiveBlanks.map((expected, bIdx) => {
+                          const val = (fibDrafts[idx] || [])[bIdx] || "";
+                          const isCorrect = isRevealed && isFillInBlankCorrect(val, expected);
+                          const variants = splitBlankVariants(expected);
+                          return (
+                            <div key={bIdx} className="space-y-1">
+                              <label className="text-[11px] font-mono text-zinc-400 block">
+                                {zh ? `空格 ${bIdx + 1}` : `Blank #${bIdx + 1}`}
+                              </label>
+                              <input
+                                type="text"
+                                disabled={isRevealed}
+                                value={val}
+                                onChange={(e) => {
+                                  const nextArr = [...(fibDrafts[idx] || [])];
+                                  nextArr[bIdx] = e.target.value;
+                                  setFibDrafts((prev) => ({ ...prev, [idx]: nextArr }));
+                                }}
+                                placeholder={zh ? "輸入答案..." : `Blank #${bIdx + 1}...`}
+                                className={`w-full px-3.5 py-2 rounded-xl border text-sm focus:outline-none ${
+                                  isRevealed
+                                    ? isCorrect
+                                      ? RESULT_CORRECT
+                                      : RESULT_WRONG
+                                    : "bg-white border-zinc-200 focus:border-zinc-900 text-zinc-900"
+                                }`}
+                              />
+                              {isRevealed && !isCorrect && variants.length > 0 && (
+                                <div className="text-xs font-mono text-zinc-600 flex flex-wrap items-center gap-1">
+                                  <span>→</span>
+                                  <strong className="text-emerald-800">
+                                    <MathText text={variants[0]} />
+                                  </strong>
+                                  {variants.slice(1).map((alias, aIdx) => (
+                                    <span key={`${alias}-${aIdx}`} className="text-zinc-400">
+                                      / <MathText text={alias} />
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
                           );
-                          void recordAttempt(idx, q, { is_correct: allRight });
-                        }}
-                        className="px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
-                      >
-                        {zh ? "檢查答案" : "Check"}
-                      </button>
-                    )}
-                  </div>
-                )}
+                        })}
+                      </div>
+                      {!isRevealed ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRevealed((prev) => ({ ...prev, [idx]: true }));
+                            const allRight = effectiveBlanks.every((expected, bi) =>
+                              isFillInBlankCorrect((fibDrafts[idx] || [])[bi] || "", expected),
+                            );
+                            void recordAttempt(idx, q, { is_correct: allRight });
+                          }}
+                          className="px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
+                        >
+                          {zh ? "檢查答案" : "Check"}
+                        </button>
+                      ) : canAcceptAlias ? (
+                        <button
+                          type="button"
+                          disabled={acceptingBlankIdx === idx}
+                          onClick={() => void handleAcceptBlankAlias(idx, q)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 bg-white hover:border-zinc-900 text-zinc-700 hover:text-zinc-950 disabled:opacity-40 text-xs font-medium cursor-pointer transition-colors"
+                        >
+                          {acceptingBlankIdx === idx ? (
+                            <Loader2 size={12} className="animate-spin" />
+                          ) : (
+                            <Check size={12} />
+                          )}
+                          <span>
+                            {zh ? "算我答對並加入答案" : "Accept & Save Alias"}
+                          </span>
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })()}
 
                 {q.type === "true_false" && (
                   <div className="flex gap-3">

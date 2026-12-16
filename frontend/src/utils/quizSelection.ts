@@ -179,3 +179,61 @@ export function isMultiSelectCorrect(picked: readonly string[], answers: readonl
   for (const a of expected) if (!got.has(a)) return false;
   return true;
 }
+
+/** Splits `|`-delimited accepted answers for a fill_in_blank slot. */
+export function splitBlankVariants(expected: string): string[] {
+  return expected
+    .split("|")
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+/** Normalizes LaTeX wrappers, whitespace, and full-width punctuation for fill_in_blank grading. */
+export function normalizeBlankAnswer(raw: string): string {
+  let s = raw.trim();
+  if (!s) return "";
+
+  // Strip paired $...$ inline math delimiters while preserving escaped \$
+  s = s.replace(/(?<!\\)\$/g, "");
+
+  // Unwrap common LaTeX text/font wrappers repeatedly
+  const wrapperRe = /\\(?:text|mathrm|mathbf|mathit|operatorname)\{([^{}]*)\}/g;
+  let prev: string;
+  do {
+    prev = s;
+    s = s.replace(wrapperRe, "$1");
+  } while (s !== prev);
+
+  // Common LaTeX spacing & symbol escapes
+  s = s
+    .replace(/\\[,;:! ]/g, " ")
+    .replace(/\\%/g, "%")
+    .replace(/\\\$/g, "$")
+    .replace(/\\times\b/g, "*");
+
+  // Full-width punctuation -> half-width ASCII
+  s = s
+    .replace(/（/g, "(")
+    .replace(/）/g, ")")
+    .replace(/，/g, ",")
+    .replace(/：/g, ":")
+    .replace(/；/g, ";")
+    .replace(/＝/g, "=")
+    .replace(/＋/g, "+")
+    .replace(/－/g, "-")
+    .replace(/／/g, "/");
+
+  // Collapse whitespace, lowercase, and drop spaces around punctuation
+  s = s.replace(/\s+/g, " ").trim().toLowerCase();
+  s = s.replace(/\s*([,()[\]=+/:])\s*/g, "$1");
+  return s;
+}
+
+/** Checks whether a user's fill_in_blank input matches any `|`-separated accepted variant. */
+export function isFillInBlankCorrect(input: string, expected: string): boolean {
+  const normInput = normalizeBlankAnswer(input);
+  if (!normInput) return false;
+  return splitBlankVariants(expected).some(
+    (variant) => normalizeBlankAnswer(variant) === normInput,
+  );
+}
