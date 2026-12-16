@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { MathText } from "./MathText";
 import { ArrowLeft, Check, Download, Link2, Loader2, Pencil, Plus, Search, Sparkles, Trash2, Unlink, X } from "lucide-react";
 import { useToast } from "../context/toastContext";
-import type { Note, QuizQuestion } from "../types";
+import type { Note, QuestionMasteryItem, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
+import { CustomSelect } from "./CustomSelect";
 import { ManualQuestionComposer } from "./ManualQuestionComposer";
 import { AiQuestionPanel } from "./AiQuestionPanel";
 import { ConfirmDialog } from "./FeedbackOverlay";
+import { QuestionContentViewer } from "./QuestionContentViewer";
 
 interface QuestionBankManagerModalProps {
   note: Note;
@@ -49,6 +50,9 @@ export function QuestionBankManagerModal({
   // Empty set = no filter on that dimension. Difficulty 0 stands for "unlabelled".
   const [typeFilter, setTypeFilter] = useState<ReadonlySet<string>>(() => new Set());
   const [diffFilter, setDiffFilter] = useState<ReadonlySet<number>>(() => new Set());
+  const [masteryFilter, setMasteryFilter] = useState<ReadonlySet<MasteryBucket>>(() => new Set());
+  const [sortBy, setSortBy] = useState<QuestionSortKey>("default");
+  const [masteryMap, setMasteryMap] = useState<Record<string, QuestionMasteryItem>>({});
   const [deletingQuestion, setDeletingQuestion] = useState<QuizQuestion | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [unlinkingId, setUnlinkingId] = useState<string | null>(null);
@@ -80,12 +84,21 @@ export function QuestionBankManagerModal({
       if (!silent) setLoading(true);
       setErrorMsg(null);
       try {
-        const res = await fetch(`/api/notes/${note.id}/questions`);
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data.detail || `Failed to load questions (${res.status})`);
+        const [qRes, mRes] = await Promise.all([
+          fetch(`/api/notes/${note.id}/questions`),
+          fetch(`/api/questions/mastery?note_id=${note.id}`).catch(() => null),
+        ]);
+        const data = await qRes.json().catch(() => ({}));
+        if (!qRes.ok) {
+          throw new Error(data.detail || `Failed to load questions (${qRes.status})`);
         }
         setQuestions((data.questions || []) as QuizQuestion[]);
+        if (mRes && mRes.ok) {
+          const mData = await mRes.json().catch(() => null);
+          if (mData && mData.mastery) {
+            setMasteryMap(mData.mastery as Record<string, QuestionMasteryItem>);
+          }
+        }
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : String(err));
       } finally {
@@ -129,11 +142,27 @@ export function QuestionBankManagerModal({
     return new Map([...counts].sort(([a], [b]) => (a || 9) - (b || 9)));
   }, [questions]);
 
+  const masteryCounts = useMemo(() => {
+    const counts = new Map<MasteryBucket, number>();
+    for (const b of MASTERY_ORDER) counts.set(b, 0);
+    for (const q of questions) {
+      const bucket = masteryBucketOf(masteryScoreOf(q, masteryMap));
+      counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
+    }
+    return new Map([...counts].filter(([, count]) => count > 0));
+  }, [questions, masteryMap]);
+
   const filteredQuestions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return questions.filter((item) => {
+    const matched = questions.filter((item) => {
       if (typeFilter.size > 0 && !typeFilter.has(item.type)) return false;
       if (diffFilter.size > 0 && !diffFilter.has(difficultyOf(item))) return false;
+      if (
+        masteryFilter.size > 0 &&
+        !masteryFilter.has(masteryBucketOf(masteryScoreOf(item, masteryMap)))
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         item.prompt.toLowerCase().includes(q) ||
@@ -144,7 +173,42 @@ export function QuestionBankManagerModal({
         (item.reference_points || []).some((r) => r.toLowerCase().includes(q))
       );
     });
-  }, [questions, searchQuery, typeFilter, diffFilter]);
+
+    if (sortBy === "default") return matched;
+
+    return matched
+      .map((item, idx) => ({ item, idx }))
+      .sort((a, b) => {
+        if (sortBy === "mastery_asc" || sortBy === "mastery_desc") {
+          const sa = masteryScoreOf(a.item, masteryMap);
+          const sb = masteryScoreOf(b.item, masteryMap);
+          const cmp = sortBy === "mastery_asc" ? sa - sb : sb - sa;
+          return cmp !== 0 ? cmp : a.idx - b.idx;
+        }
+        if (sortBy === "difficulty_asc" || sortBy === "difficulty_desc") {
+          const da = difficultyOf(a.item);
+          const db = difficultyOf(b.item);
+          if (sortBy === "difficulty_asc") {
+            const cmp = (da || 9) - (db || 9);
+            return cmp !== 0 ? cmp : a.idx - b.idx;
+          }
+          if (da === 0 && db !== 0) return 1;
+          if (db === 0 && da !== 0) return -1;
+          const cmp = db - da;
+          return cmp !== 0 ? cmp : a.idx - b.idx;
+        }
+        if (sortBy === "recent") {
+          const ta = a.item.id ? (masteryMap[a.item.id]?.last_practiced_at ?? "") : "";
+          const tb = b.item.id ? (masteryMap[b.item.id]?.last_practiced_at ?? "") : "";
+          if (!ta && tb) return 1;
+          if (!tb && ta) return -1;
+          const cmp = tb.localeCompare(ta);
+          return cmp !== 0 ? cmp : a.idx - b.idx;
+        }
+        return a.idx - b.idx;
+      })
+      .map((entry) => entry.item);
+  }, [questions, searchQuery, typeFilter, diffFilter, masteryFilter, masteryMap, sortBy]);
 
   const confirmDelete = async () => {
     if (!deletingQuestion?.id || deleteBusy) return;
@@ -388,7 +452,7 @@ export function QuestionBankManagerModal({
 
           {view === "list" ? (
             <>
-              {/* Filter Bar */}
+              {/* Filter & Sort Bar */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="relative flex-1">
                   <Search
@@ -405,6 +469,28 @@ export function QuestionBankManagerModal({
                     className="w-full pl-9 pr-4 py-2 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-xs text-zinc-900"
                   />
                 </div>
+                {questions.length > 0 && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[11px] font-semibold text-zinc-500">
+                      {zh ? "排序" : "Sort"}
+                    </span>
+                    <CustomSelect
+                      size="sm"
+                      className="w-44"
+                      ariaLabel={zh ? "題目排序" : "Sort questions"}
+                      value={sortBy}
+                      onChange={(val) => setSortBy(val as QuestionSortKey)}
+                      options={[
+                        { value: "default", label: zh ? "預設順序" : "Default order" },
+                        { value: "mastery_asc", label: zh ? "熟練度：低 → 高" : "Mastery: Low → High" },
+                        { value: "mastery_desc", label: zh ? "熟練度：高 → 低" : "Mastery: High → Low" },
+                        { value: "difficulty_asc", label: zh ? "難度：1★ → 5★" : "Difficulty: 1★ → 5★" },
+                        { value: "difficulty_desc", label: zh ? "難度：5★ → 1★" : "Difficulty: 5★ → 1★" },
+                        { value: "recent", label: zh ? "最近練習優先" : "Recently practiced" },
+                      ]}
+                    />
+                  </div>
+                )}
               </div>
 
               {questions.length > 0 && (
@@ -429,7 +515,19 @@ export function QuestionBankManagerModal({
                     selected={diffFilter}
                     onChange={setDiffFilter}
                   />
-                  {(typeFilter.size > 0 || diffFilter.size > 0) && (
+                  <FilterRow
+                    label={zh ? "熟練度" : "Mastery"}
+                    allLabel={zh ? "全部" : "All"}
+                    total={questions.length}
+                    entries={[...masteryCounts].map(([b, n]) => ({
+                      key: b,
+                      label: masteryBucketLabel(b, zh),
+                      count: n,
+                    }))}
+                    selected={masteryFilter}
+                    onChange={setMasteryFilter}
+                  />
+                  {(typeFilter.size > 0 || diffFilter.size > 0 || masteryFilter.size > 0) && (
                     <div className="flex items-center gap-2 text-[11px] text-zinc-500">
                       <span>
                         {zh
@@ -441,6 +539,7 @@ export function QuestionBankManagerModal({
                         onClick={() => {
                           setTypeFilter(new Set());
                           setDiffFilter(new Set());
+                          setMasteryFilter(new Set());
                         }}
                         className="underline underline-offset-2 hover:text-zinc-900 cursor-pointer"
                       >
@@ -489,10 +588,8 @@ export function QuestionBankManagerModal({
                       typeof q.difficulty === "number" && q.difficulty >= 1 && q.difficulty <= 5
                         ? q.difficulty
                         : null;
-                    const refPts =
-                      q.reference_points && q.reference_points.length > 0
-                        ? q.reference_points
-                        : q.rubric || [];
+                    const mScore = masteryScoreOf(q, masteryMap);
+                    const mMeta = masteryMetaOf(mScore, zh);
 
                     return (
                       <div
@@ -515,6 +612,11 @@ export function QuestionBankManagerModal({
                                 </span>
                               </>
                             )}
+                            <span>·</span>
+                            <span className={`inline-flex items-center gap-1 font-sans font-medium ${mMeta.textClass}`}>
+                              <span className={`w-1.5 h-1.5 rounded-full ${mMeta.dotClass}`} />
+                              <span>{mMeta.label}</span>
+                            </span>
                             {q.bloom_level && (
                               <>
                                 <span>·</span>
@@ -538,7 +640,11 @@ export function QuestionBankManagerModal({
                               type="button"
                               disabled={!q.id}
                               onClick={() => void openLinkEditor(q)}
-                              title={zh ? "連結到 0..N 篇筆記" : "Link to 0..N notes"}
+                              title={
+                                zh
+                                  ? "管理此題所連結的筆記（可新增連結或解除連結）"
+                                  : "Manage linked notes (link or unlink)"
+                              }
                               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium disabled:opacity-40 cursor-pointer transition-colors ${
                                 linkingQuestionId === q.id
                                   ? "bg-zinc-900 text-white border-zinc-900"
@@ -546,7 +652,7 @@ export function QuestionBankManagerModal({
                               }`}
                             >
                               <Link2 size={11} />
-                              <span>{zh ? "連結" : "Links"}</span>
+                              <span>{zh ? "管理連結" : "Manage Links"}</span>
                             </button>
                             <button
                               type="button"
@@ -562,16 +668,6 @@ export function QuestionBankManagerModal({
                             </button>
                             <button
                               type="button"
-                              disabled={!q.id || unlinkingId === q.id}
-                              onClick={() => void handleUnlinkQuestion(q)}
-                              title={zh ? "解除連結並移至未連結題目區" : "Move to Unlinked Questions"}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:border-zinc-900 text-zinc-700 text-[11px] font-medium disabled:opacity-40 cursor-pointer transition-colors"
-                            >
-                              <Unlink size={11} />
-                              <span>{zh ? "解除連結" : "Unlink"}</span>
-                            </button>
-                            <button
-                              type="button"
                               disabled={!q.id}
                               onClick={() => setDeletingQuestion(q)}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-950 hover:text-white hover:border-zinc-950 text-zinc-600 text-[11px] font-medium disabled:opacity-40 cursor-pointer transition-colors"
@@ -582,93 +678,7 @@ export function QuestionBankManagerModal({
                           </div>
                         </div>
 
-                        <p className="text-sm font-medium text-zinc-950 leading-relaxed">
-                          <MathText text={q.prompt} />
-                        </p>
-
-                        {(q.type === "mcq" || q.type === "multi_select") && q.options && (
-                          <div className="space-y-1.5">
-                            {q.type === "multi_select" && (
-                              <p className="text-[11px] font-mono text-zinc-400">
-                                {zh ? `多選題 · ${q.answers?.length ?? 0} 個正確答案` : `Multi-select · ${q.answers?.length ?? 0} correct`}
-                              </p>
-                            )}
-                            {q.options.map((opt, optIdx) => {
-                              const isCorrect =
-                                q.type === "multi_select"
-                                  ? (q.answers || []).includes(opt)
-                                  : opt === String(q.answer ?? "");
-                              const letter = String.fromCharCode(65 + optIdx);
-                              return (
-                                <div
-                                  key={`${letter}-${opt}`}
-                                  className={`w-full flex items-start justify-between gap-2 px-3 py-2 rounded-lg border text-xs leading-relaxed ${
-                                    isCorrect
-                                      ? "bg-emerald-50 border-emerald-500 text-emerald-900 font-medium"
-                                      : "bg-white border-zinc-200 text-zinc-700"
-                                  }`}
-                                >
-                                  <div className="flex items-start gap-2 min-w-0">
-                                    <span
-                                      className={`font-mono text-[11px] shrink-0 mt-0.5 ${
-                                        isCorrect ? "text-emerald-600" : "text-zinc-400"
-                                      }`}
-                                    >
-                                      {letter}.
-                                    </span>
-                                    <MathText text={opt} className="break-words" />
-                                  </div>
-                                  {isCorrect && <Check size={13} className="shrink-0 mt-0.5" />}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {q.type === "fill_in_blank" && q.blanks && q.blanks.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5 text-xs font-mono">
-                            {q.blanks.map((b, bIdx) => (
-                              <span
-                                key={`${b}-${bIdx}`}
-                                className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-500 text-emerald-900"
-                              >
-                                #{bIdx + 1} {b}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-
-                        {q.type === "true_false" && q.answer !== undefined && (
-                          <div className="text-xs font-mono text-zinc-700">
-                            {zh ? "正解：" : "Answer: "}
-                            <span className="px-2 py-0.5 rounded border border-emerald-500 bg-emerald-50 text-emerald-900 font-sans font-medium">
-                              {String(q.answer) === "true" ? (zh ? "正確" : "True") : zh ? "錯誤" : "False"}
-                            </span>
-                          </div>
-                        )}
-
-                        {q.type === "short_answer" && q.answer && (
-                          <div className="text-xs text-zinc-700">
-                            <span className="font-semibold text-zinc-900">
-                              {zh ? "參考答案：" : "Answer: "}
-                            </span>
-                            {String(q.answer)}
-                          </div>
-                        )}
-
-                        {refPts.length > 0 && (
-                          <ul className="list-disc pl-4 space-y-0.5 text-xs text-zinc-600">
-                            {refPts.map((pt, pIdx) => (
-                              <li key={pIdx}>{pt}</li>
-                            ))}
-                          </ul>
-                        )}
-
-                        {q.explanation && (
-                          <p className="text-xs text-zinc-500 border-t border-zinc-200/80 pt-2">
-                            <MathText text={q.explanation} />
-                          </p>
-                        )}
+                        <QuestionContentViewer question={q} lang={lang} />
 
                         {linkingQuestionId === q.id && (
                           <div className="rounded-lg border border-zinc-200 bg-white p-3 space-y-2.5">
@@ -721,24 +731,40 @@ export function QuestionBankManagerModal({
                                   );
                                 })}
                             </div>
-                            <div className="flex items-center justify-end gap-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
                               <button
                                 type="button"
-                                disabled={linkSaving}
-                                onClick={() => setLinkingQuestionId(null)}
-                                className="px-2.5 py-1 rounded-lg border border-zinc-200 text-[11px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+                                disabled={linkSaving || unlinkingId === q.id}
+                                onClick={() => void handleUnlinkQuestion(q)}
+                                title={zh ? "移除此題與目前筆記的連結" : "Unlink from this note"}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50/70 hover:border-rose-400 text-rose-700 text-[11px] font-medium disabled:opacity-40 cursor-pointer transition-colors"
                               >
-                                {zh ? "取消" : "Cancel"}
+                                {unlinkingId === q.id ? (
+                                  <Loader2 size={11} className="animate-spin" />
+                                ) : (
+                                  <Unlink size={11} />
+                                )}
+                                <span>{zh ? "解除此筆記連結" : "Unlink this note"}</span>
                               </button>
-                              <button
-                                type="button"
-                                disabled={linkSaving}
-                                onClick={() => void saveQuestionLinks(q)}
-                                className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-[11px] font-medium cursor-pointer"
-                              >
-                                {linkSaving && <Loader2 size={11} className="animate-spin" />}
-                                <span>{zh ? "儲存連結" : "Save Links"}</span>
-                              </button>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={linkSaving}
+                                  onClick={() => setLinkingQuestionId(null)}
+                                  className="px-2.5 py-1 rounded-lg border border-zinc-200 text-[11px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+                                >
+                                  {zh ? "取消" : "Cancel"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={linkSaving}
+                                  onClick={() => void saveQuestionLinks(q)}
+                                  className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-[11px] font-medium cursor-pointer"
+                                >
+                                  {linkSaving && <Loader2 size={11} className="animate-spin" />}
+                                  <span>{zh ? "儲存連結" : "Save Links"}</span>
+                                </button>
+                              </div>
                             </div>
                           </div>
                         )}
@@ -815,6 +841,73 @@ function difficultyOf(q: QuizQuestion): number {
   return typeof q.difficulty === "number" && q.difficulty >= 1 && q.difficulty <= 5 ? q.difficulty : 0;
 }
 
+type MasteryBucket = "unseen" | "weak" | "fair" | "mastered";
+type QuestionSortKey =
+  | "default"
+  | "mastery_asc"
+  | "mastery_desc"
+  | "difficulty_asc"
+  | "difficulty_desc"
+  | "recent";
+
+const MASTERY_ORDER: MasteryBucket[] = ["unseen", "weak", "fair", "mastered"];
+
+function masteryScoreOf(
+  q: QuizQuestion,
+  masteryMap: Record<string, QuestionMasteryItem>,
+): number {
+  return q.id && masteryMap[q.id] ? masteryMap[q.id].mastery_score : 0;
+}
+
+function masteryBucketOf(score: number): MasteryBucket {
+  if (score <= 0) return "unseen";
+  if (score <= 2) return "weak";
+  if (score === 3) return "fair";
+  return "mastered";
+}
+
+function masteryBucketLabel(bucket: MasteryBucket, zh: boolean): string {
+  switch (bucket) {
+    case "unseen":
+      return zh ? "未練過" : "Unseen";
+    case "weak":
+      return zh ? "不熟 (1–2)" : "Weak (1–2)";
+    case "fair":
+      return zh ? "模糊 (3)" : "Fair (3)";
+    case "mastered":
+      return zh ? "精熟 (4–5)" : "Mastered (4–5)";
+  }
+}
+
+function masteryMetaOf(score: number, zh: boolean) {
+  if (score <= 0) {
+    return {
+      dotClass: "bg-zinc-300",
+      textClass: "text-zinc-500",
+      label: zh ? "未練過" : "Unseen",
+    };
+  }
+  if (score <= 2) {
+    return {
+      dotClass: "bg-rose-500",
+      textClass: "text-rose-700",
+      label: zh ? `不熟 ${score}/5` : `Weak ${score}/5`,
+    };
+  }
+  if (score === 3) {
+    return {
+      dotClass: "bg-amber-400",
+      textClass: "text-amber-700",
+      label: zh ? "模糊 3/5" : "Fair 3/5",
+    };
+  }
+  return {
+    dotClass: "bg-emerald-500",
+    textClass: "text-emerald-700",
+    label: zh ? `精熟 ${score}/5` : `Mastered ${score}/5`,
+  };
+}
+
 interface FilterEntry<K> {
   key: K;
   label: string;
@@ -850,7 +943,7 @@ function FilterRow<K extends string | number>({
   };
   return (
     <div className="flex items-start gap-2">
-      <span className="shrink-0 w-10 pt-1.5 text-[11px] font-semibold text-zinc-500">{label}</span>
+      <span className="shrink-0 w-12 pt-1.5 text-[11px] font-semibold text-zinc-500">{label}</span>
       <div className="flex flex-wrap gap-1.5" role="group" aria-label={label}>
         <button type="button" aria-pressed={selected.size === 0} onClick={() => onChange(new Set())} className={chip(selected.size === 0)}>
           {allLabel} <span className="opacity-60 font-mono">{total}</span>

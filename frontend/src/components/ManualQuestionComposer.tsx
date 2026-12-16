@@ -4,6 +4,7 @@ import { Check, Loader2, Plus, Scissors, Sparkles, Trash2, X } from "lucide-reac
 import { useToast } from "../context/toastContext";
 import { AiQuestionPanel } from "./AiQuestionPanel";
 import { CategoryCombobox, type CategoryOption } from "./CategoryCombobox";
+import { MathText } from "./MathText";
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 
@@ -658,7 +659,9 @@ export function ManualQuestionComposer({
               <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">
                 {zh ? "題目預覽" : "Live Preview"}
               </div>
-              <p className="text-sm text-zinc-900 leading-relaxed">{fibParsed.displayPrompt}</p>
+              <p className="text-sm text-zinc-900 leading-relaxed">
+                <MathText text={fibParsed.displayPrompt} />
+              </p>
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 {fibParsed.blanks.length === 0 ? (
                   <span className="text-xs text-zinc-400">
@@ -671,7 +674,7 @@ export function ManualQuestionComposer({
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-zinc-300 text-xs font-mono text-zinc-900"
                     >
                       <span className="text-zinc-400">#{idx + 1}</span>
-                      <span>{ans}</span>
+                      <MathText text={ans} />
                       <button
                         type="button"
                         onClick={() => handleRestoreBlank(idx)}

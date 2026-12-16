@@ -4,6 +4,7 @@ import type { MentorionLang } from "../i18n";
 import type { QuestionMasteryItem, QuizQuestion } from "../types";
 import { toLocalDateStr } from "../utils/date";
 import {
+  estimateExpectedSeconds,
   isQuestionEligibleToday,
   normalizeStarBucket,
   selectQuestionsForSession,
@@ -150,6 +151,17 @@ export function QuizSetupPanel({
   );
 
   const effectiveCount = selectionMode === "mixed" ? clampedMixedCount : perStarTotal;
+
+  const estimatedMinutes = useMemo(() => {
+    if (effectiveCount <= 0) return null;
+    const activePool =
+      selectionMode === "mixed"
+        ? typeFiltered.filter((q) => enabledStars.includes(normalizeStarBucket(q.difficulty)))
+        : typeFiltered;
+    if (activePool.length === 0) return null;
+    const avgSec = estimateExpectedSeconds(activePool) / activePool.length;
+    return Math.max(1, Math.round((avgSec * effectiveCount) / 60));
+  }, [selectionMode, typeFiltered, enabledStars, effectiveCount]);
 
   const toggleType = (typeId: QuizQuestion["type"]) => {
     setRawEnabledTypes((prev) => {
@@ -504,6 +516,18 @@ export function QuizSetupPanel({
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-zinc-500">
           <Clock size={13} />
           <span>{zh ? "測驗計時" : "Timer"}</span>
+          {estimatedMinutes !== null && (
+            <span
+              className="px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-600 font-mono font-normal text-[11px]"
+              title={
+                zh
+                  ? "依目前已選題型與題數估算的合理作答時間；若設低於 85% 將不把未寫完扣分"
+                  : "Estimated time for current question mix & count; tighter limits won't penalize unanswered questions"
+              }
+            >
+              {zh ? `建議約 ${estimatedMinutes} 分` : `~${estimatedMinutes}m est.`}
+            </span>
+          )}
         </span>
         <div className="flex flex-wrap items-center gap-1.5">
           {TIME_LIMIT_PRESETS.map((limit) => {

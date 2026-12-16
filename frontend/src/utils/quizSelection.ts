@@ -255,3 +255,109 @@ export function resolveFreeTextReference(q: QuizQuestion): {
         : [];
   return { reference_answer, reference_points };
 }
+
+const EXPECTED_SECONDS_BY_TYPE: Record<string, number> = {
+  mcq: 20,
+  true_false: 15,
+  multi_select: 30,
+  fill_in_blank: 30,
+  short_answer: 60,
+  open: 75,
+  short_essay: 120,
+  essay: 180,
+};
+
+/** Total expected answer seconds across a set of questions based on question type weights. */
+export function estimateExpectedSeconds(questions: readonly QuizQuestion[]): number {
+  return questions.reduce((sum, q) => sum + (EXPECTED_SECONDS_BY_TYPE[q.type] ?? 30), 0);
+}
+
+export interface SuggestedSm2Result {
+  rating: number;
+  baseRating: number;
+  pacePenalty: number;
+  accuracyPct: number;
+  accuracyDenominator: number;
+  countsUnansweredAsWrong: boolean;
+  isTightLimit: boolean;
+  expectedTotalSeconds: number;
+  avgSecondsPerQuestion: number;
+  paceRatio: number;
+  paceTier: "fast" | "steady" | "slow" | "very_slow" | "overtime";
+}
+
+/**
+ * Compute recommended 1-5 SM-2 rating from accuracy and question-type-weighted answer pace.
+ * For timed quizzes with a reasonable time budget (>= 85% of expected total seconds),
+ * unanswered questions count against session accuracy and overtime applies a pace penalty.
+ * When a user sets a tight sprint timer (< 85% expected total), grading falls back cleanly
+ * to answered questions only so an aggressive time budget never penalizes real mastery.
+ */
+export function computeSuggestedSm2Rating({
+  correctCount,
+  answeredQuestions,
+  allQuestions,
+  elapsedSeconds,
+  timeLimitSeconds,
+}: {
+  correctCount: number;
+  answeredQuestions: readonly QuizQuestion[];
+  allQuestions?: readonly QuizQuestion[];
+  elapsedSeconds: number;
+  timeLimitSeconds: number | null;
+}): SuggestedSm2Result {
+  const totalQuestions = allQuestions && allQuestions.length > 0 ? allQuestions : answeredQuestions;
+  const answeredCount = answeredQuestions.length;
+  const expectedTotalSeconds = estimateExpectedSeconds(totalQuestions);
+  const expectedAnsweredSeconds = estimateExpectedSeconds(answeredQuestions);
+
+  const isTimed = timeLimitSeconds !== null && timeLimitSeconds > 0;
+  const isTightLimit =
+    isTimed && expectedTotalSeconds > 0 && timeLimitSeconds < expectedTotalSeconds * 0.85;
+  const countsUnansweredAsWrong =
+    isTimed && !isTightLimit && totalQuestions.length > answeredCount;
+  const accuracyDenominator = countsUnansweredAsWrong ? totalQuestions.length : answeredCount;
+  const accuracyPct =
+    accuracyDenominator > 0 ? Math.round((correctCount / accuracyDenominator) * 100) : 0;
+
+  const baseRating =
+    accuracyPct >= 90 ? 5 : accuracyPct >= 75 ? 4 : accuracyPct >= 55 ? 3 : accuracyPct >= 35 ? 2 : 1;
+
+  const avgSecondsPerQuestion = answeredCount > 0 ? Math.round(elapsedSeconds / answeredCount) : 0;
+  const paceRatio = expectedAnsweredSeconds > 0 ? elapsedSeconds / expectedAnsweredSeconds : 1;
+  const isOvertime = isTimed && !isTightLimit && elapsedSeconds > timeLimitSeconds;
+
+  let paceTier: SuggestedSm2Result["paceTier"] = "steady";
+  let pacePenalty = 0;
+
+  if (answeredCount > 0 && elapsedSeconds > 0) {
+    if (isOvertime) {
+      paceTier = "overtime";
+      pacePenalty = baseRating >= 5 ? 2 : baseRating === 4 ? 1 : 0;
+    } else if (paceRatio > 2.0) {
+      paceTier = "very_slow";
+      pacePenalty = baseRating >= 5 ? 2 : baseRating === 4 ? 1 : 0;
+    } else if (paceRatio > 1.25) {
+      paceTier = "slow";
+      pacePenalty = baseRating >= 4 ? 1 : 0;
+    } else if (paceRatio <= 0.75) {
+      paceTier = "fast";
+    }
+  }
+
+  const rating = baseRating >= 3 ? Math.max(3, baseRating - pacePenalty) : baseRating;
+
+  return {
+    rating,
+    baseRating,
+    pacePenalty,
+    accuracyPct,
+    accuracyDenominator,
+    countsUnansweredAsWrong,
+    isTightLimit,
+    expectedTotalSeconds,
+    avgSecondsPerQuestion,
+    paceRatio,
+    paceTier,
+  };
+}

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { MathText } from "./MathText";
 import { Check, ClipboardCopy, Loader2, Lock, Sparkles, Wand2 } from "lucide-react";
 import { useToast } from "../context/toastContext";
 import type { Note, QuizQuestion } from "../types";
@@ -14,6 +13,7 @@ import {
 } from "../utils/questionMeta";
 import { CustomSelect } from "./CustomSelect";
 import { DifficultyPicker } from "./DifficultyPicker";
+import { QuestionContentViewer } from "./QuestionContentViewer";
 
 type AiQuestionType = QuizQuestion["type"];
 
@@ -489,22 +489,7 @@ export function AiQuestionPanel({
                   <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-medium text-zinc-700">{typeLabel(q.type)}</span>
                   {q.difficulty ? <span className="font-mono">{q.difficulty}★</span> : null}
                 </div>
-                <p className="text-zinc-900"><MathText text={q.prompt} /></p>
-                {q.options && (
-                  <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-600">
-                    {q.options.map((o) => (
-                      <li key={o} className={String(q.answer) === o ? "font-semibold text-emerald-700" : ""}>
-                        {String(q.answer) === o && <Check size={11} className="inline mr-0.5" />}
-                        <MathText text={o} />
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {q.blanks && <p className="text-xs text-emerald-700">{zh ? "答案：" : "Answers: "}{q.blanks.join(" / ")}</p>}
-                {!q.options && !q.blanks && q.answer !== undefined && q.answer !== null && (
-                  <p className="text-xs text-emerald-700">{zh ? "答案：" : "Answer: "}{String(q.answer)}</p>
-                )}
-                {q.explanation && <p className="text-xs text-zinc-500"><MathText text={q.explanation} /></p>}
+                <QuestionContentViewer question={q} lang={lang} compact />
               </li>
             ))}
           </ol>

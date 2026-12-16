@@ -790,15 +790,15 @@ export default function App() {
       <main className="flex-1 flex flex-col min-w-0 md:h-screen md:overflow-hidden" id="app-workspace">
         <div
           id={WORKSPACE_SCROLL_CONTAINER_ID}
-          className="p-4 sm:p-8 md:p-12 flex-1 overflow-y-auto [overflow-anchor:none]"
+          className="flex-1 overflow-y-auto [overflow-anchor:none]"
         >
           {loading ? (
-            <div className="flex flex-col items-center justify-center h-96 text-zinc-400">
+            <div className="p-4 sm:p-8 md:p-12 flex flex-col items-center justify-center h-96 text-zinc-400">
               <Loader2 size={24} className="animate-spin mb-3" />
               <p className="text-xs tracking-wide">Loading Mentorion...</p>
             </div>
           ) : (
-            <div>
+            <div className="p-4 sm:p-8 md:p-12">
               <DailyModeBanner status={dailyMode} lang={lang} onScheduleOn={scheduleNewTaskOn} />
 
               <Suspense fallback={<ViewLoadingFallback />}>

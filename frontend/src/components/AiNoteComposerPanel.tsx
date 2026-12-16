@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { MathText } from "./MathText";
+import { QuestionContentViewer } from "./QuestionContentViewer";
 import {
   Check,
   ChevronDown,
@@ -876,9 +876,7 @@ export function AiNoteComposerPanel({
                 {zh ? `解析出的測驗題（${preview.questions.length} 題）` : `Parsed Questions (${preview.questions.length})`}
               </div>
               <ol className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
-                {preview.questions.map((q, idx) => {
-                  const multiAnswers = Array.isArray(q.answers) ? q.answers : [];
-                  return (
+                {preview.questions.map((q, idx) => (
                     <li
                       key={idx}
                       className="rounded-xl border border-zinc-200 bg-white px-4 py-3 text-sm space-y-1.5"
@@ -889,48 +887,9 @@ export function AiNoteComposerPanel({
                         </span>
                         {q.difficulty ? <span className="font-mono">{q.difficulty}★</span> : null}
                       </div>
-                      <p className="text-zinc-900"><MathText text={q.prompt} /></p>
-                      {q.options && (
-                        <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-600">
-                          {q.options.map((opt) => {
-                            const isCorrect =
-                              q.type === "multi_select"
-                                ? multiAnswers.includes(opt)
-                                : String(q.answer) === opt;
-                            return (
-                              <li
-                                key={opt}
-                                className={isCorrect ? "font-semibold text-emerald-700" : ""}
-                              >
-                                {isCorrect && <Check size={11} className="inline mr-0.5" />}
-                                <MathText text={opt} />
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      )}
-                      {q.blanks && (
-                        <p className="text-xs text-emerald-700">
-                          {zh ? "答案：" : "Answers: "}
-                          {q.blanks.join(" / ")}
-                        </p>
-                      )}
-                      {!q.options && !q.blanks && q.answer !== undefined && q.answer !== null && (
-                        <p className="text-xs text-emerald-700">
-                          {zh ? "答案：" : "Answer: "}
-                          {String(q.answer)}
-                        </p>
-                      )}
-                      {q.reference_points && q.reference_points.length > 0 && (
-                        <p className="text-xs text-zinc-600">
-                          {zh ? "參考要點：" : "Reference points: "}
-                          {q.reference_points.join(" · ")}
-                        </p>
-                      )}
-                      {q.explanation && <p className="text-xs text-zinc-500"><MathText text={q.explanation} /></p>}
+                      <QuestionContentViewer question={q} lang={lang} compact />
                     </li>
-                  );
-                })}
+                ))}
               </ol>
             </div>
           )}
