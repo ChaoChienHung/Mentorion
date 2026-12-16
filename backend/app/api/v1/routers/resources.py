@@ -12,6 +12,7 @@ from ....core.llm import (
     LLMNotConfiguredError,
     UnsupportedCapabilityError,
     get_llm_status,
+    save_local_llm_config,
     save_provider_api_key,
     save_provider_model,
     set_runtime_provider,
@@ -26,6 +27,7 @@ from ....schemas.quiz import QuizResponse
 from ....schemas.resources import (
     CrossSourceQuizRequest,
     LLMKeySaveRequest,
+    LLMLocalConfigRequest,
     LLMModelSaveRequest,
     LLMProviderSwitchRequest,
     LLMStatusResponse,
@@ -70,6 +72,15 @@ def llm_save_model(payload: LLMModelSaveRequest):
     """Persist a provider model ID without changing API credentials."""
     try:
         return save_provider_model(payload.provider, payload.model)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/llm/local", response_model=LLMStatusResponse)
+def llm_save_local_config(payload: LLMLocalConfigRequest):
+    """Save or clear Local LLM (Ollama / LM Studio / vLLM) OpenAI-compatible settings."""
+    try:
+        return save_local_llm_config(payload.base_url, payload.model, payload.api_key)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

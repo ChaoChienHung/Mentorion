@@ -243,6 +243,52 @@ def append_first_class_question(
     return stamped, False
 
 
+def append_standalone_questions(
+    new_questions: Sequence[QuizQuestionItem],
+    category: Optional[str] = None,
+    bank_path: Optional[Path] = None,
+) -> Tuple[List[QuizQuestionItem], int]:
+    """
+    Deduplicates `new_questions` against existing standalone questions, stamps
+    `q_standalone_<uuid8>` IDs with empty `note_ids` and optional fallback `category`,
+    and persists once to the centralized question bank.
+    Returns `(added_questions, skipped_duplicates_count)`.
+    """
+    all_questions = load_question_bank(bank_path)
+    existing_prompts = [q.prompt for q in all_questions if not _question_note_ids(q)]
+    clean_category = category.strip() if isinstance(category, str) and category.strip() else None
+
+    added: List[QuizQuestionItem] = []
+    skipped = 0
+
+    for q in new_questions:
+        if is_duplicate_prompt(q.prompt, existing_prompts):
+            skipped += 1
+            continue
+
+        qid = f"q_standalone_{uuid.uuid4().hex[:8]}"
+        resolved_category = clean_category or q.category
+        stamped = q.model_copy(
+            update={
+                "id": qid,
+                "note_ids": [],
+                "owner_note_id": None,
+                "source_doc_id": None,
+                "category": resolved_category,
+                "former_note_title": None,
+                "former_source_doc_id": None,
+            }
+        )
+        all_questions.append(stamped)
+        existing_prompts.append(stamped.prompt)
+        added.append(stamped)
+
+    if added:
+        save_question_bank(all_questions, bank_path)
+
+    return added, skipped
+
+
 def update_question_links(
     db: Session,
     question_id: str,

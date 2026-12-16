@@ -11,6 +11,7 @@ from backend.app.core.llm import (
     AnthropicProvider,
     BaseLLMProvider,
     GroundedSearchResult,
+    LocalLLMProvider,
     OpenAIProvider,
     ProviderCapabilities,
     ToolCallResult,
@@ -31,11 +32,22 @@ from backend.app.main import app
 @pytest.fixture(autouse=True)
 def _reset_llm_env(monkeypatch):
     set_runtime_provider(None)
-    for var in ("LLM_PROVIDER", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+    for var in (
+        "LLM_PROVIDER",
+        "GEMINI_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "LOCAL_LLM_BASE_URL",
+        "LOCAL_LLM_MODEL",
+        "LOCAL_LLM_API_KEY",
+    ):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(settings, "GEMINI_API_KEY", None)
     monkeypatch.setattr(settings, "OPENAI_API_KEY", None)
     monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", None)
+    monkeypatch.setattr(settings, "LOCAL_LLM_BASE_URL", None)
+    monkeypatch.setattr(settings, "LOCAL_LLM_MODEL", "qwen2.5:7b")
+    monkeypatch.setattr(settings, "LOCAL_LLM_API_KEY", None)
     yield
     set_runtime_provider(None)
 
@@ -390,3 +402,105 @@ def test_resources_api_crud_and_locked_discover(monkeypatch):
 
         res_del = client.delete(f"/api/resources/{rid}")
         assert res_del.status_code == 200
+
+
+def test_local_llm_provider_native_tool_calling_and_json_fallback(monkeypatch):
+    monkeypatch.setenv("LOCAL_LLM_BASE_URL", "http://localhost:11434/v1")
+    monkeypatch.setenv("LOCAL_LLM_MODEL", "qwen2.5:7b")
+
+    prov = LocalLLMProvider()
+    assert prov.is_configured() is True
+    assert prov.get_model_name() == "qwen2.5:7b"
+
+    tool = ToolSpec(
+        name="grade_essay_answer",
+        description="Grade answer",
+        parameters={"type": "OBJECT", "properties": {"score": {"type": "INTEGER"}}, "required": ["score"]},
+    )
+
+    # 1. Native tool calling path
+    native_completion = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(
+                    tool_calls=[
+                        SimpleNamespace(
+                            function=SimpleNamespace(
+                                name="grade_essay_answer",
+                                arguments='{"score": 4}',
+                            )
+                        )
+                    ]
+                )
+            )
+        ]
+    )
+    mock_client_native = MagicMock()
+    mock_client_native.chat.completions.create.return_value = native_completion
+    monkeypatch.setattr(prov, "_client", lambda: mock_client_native)
+
+    res_native = prov.call_tool("Grade this", [tool], allowed_tool_names=["grade_essay_answer"])
+    assert res_native.name == "grade_essay_answer"
+    assert res_native.args == {"score": 4}
+
+    # 2. Automatic JSON-prompt fallback when `tools=` fails on local runtime
+    call_counter = {"n": 0}
+
+    def fake_create(**kwargs):
+        call_counter["n"] += 1
+        if "tools" in kwargs:
+            raise RuntimeError("tools parameter not supported by model")
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content='Here is the evaluation:\n```json\n{"score": 5}\n```')
+                )
+            ]
+        )
+
+    mock_client_fallback = MagicMock()
+    mock_client_fallback.chat.completions.create.side_effect = fake_create
+    monkeypatch.setattr(prov, "_client", lambda: mock_client_fallback)
+
+    res_fallback = prov.call_tool("Grade this", [tool], allowed_tool_names=["grade_essay_answer"])
+    assert call_counter["n"] == 2
+    assert res_fallback.name == "grade_essay_answer"
+    assert res_fallback.args == {"score": 5}
+
+
+def test_local_llm_config_endpoint_and_status():
+    client = TestClient(app)
+    with patch("backend.app.core.llm.registry._upsert_env_local") as mock_upsert:
+        # 1. Invalid URL returns 400
+        bad_url = client.post("/api/llm/local", json={"base_url": "ftp://localhost:11434/v1"})
+        assert bad_url.status_code == 400
+
+        # 2. Configure Local LLM without any cloud API key
+        res_save = client.post(
+            "/api/llm/local",
+            json={"base_url": "http://localhost:11434/v1", "model": "llama3.1:8b"},
+        )
+        assert res_save.status_code == 200
+        data = res_save.json()
+        assert data["available"] is True
+        assert data["active_provider"] == "local"
+        assert data["active_model"] == "llama3.1:8b"
+        assert data["capabilities"]["quiz_generation"] is True
+        assert data["capabilities"]["essay_grading"] is True
+        assert data["capabilities"]["resource_discovery"] is False
+        local_info = next(p for p in data["providers"] if p["id"] == "local")
+        assert local_info["configured"] is True
+        assert local_info["base_url"] == "http://localhost:11434/v1"
+        assert any(call.args == ("LOCAL_LLM_BASE_URL", "http://localhost:11434/v1") for call in mock_upsert.call_args_list)
+        assert any(call.args == ("LOCAL_LLM_MODEL", "llama3.1:8b") for call in mock_upsert.call_args_list)
+
+        # 3. Update local model via /api/llm/model
+        res_model = client.post("/api/llm/model", json={"provider": "local", "model": "qwen2.5:14b"})
+        assert res_model.status_code == 200
+        assert res_model.json()["active_model"] == "qwen2.5:14b"
+
+        # 4. Clear Local LLM config disables availability when no cloud keys exist
+        res_clear = client.post("/api/llm/local", json={"base_url": ""})
+        assert res_clear.status_code == 200
+        assert res_clear.json()["available"] is False
+        assert res_clear.json()["active_provider"] is None

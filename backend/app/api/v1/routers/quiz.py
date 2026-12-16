@@ -23,6 +23,7 @@ from ....domain.question_bank import (
     append_blank_aliases,
     append_first_class_question,
     append_questions_for_note,
+    append_standalone_questions,
     delete_question_for_note,
     delete_unlinked_questions,
     get_questions_for_note,
@@ -35,6 +36,7 @@ from ....domain.question_bank import (
 from ....domain.question_export import to_csv, to_markdown
 from ....domain.quiz_engine import (
     build_bridge_prompt,
+    build_grade_essay_prompt,
     build_question_explain_prompt,
     explain_question_via_llm,
     generate_questions_via_function_calling,
@@ -46,6 +48,7 @@ from ....domain.quiz_engine import (
 )
 from ....schemas.quiz import (
     BatchQuestionAttemptsRequest,
+    EssayGradePromptResponse,
     EssayGradeRequest,
     EssayGradeResponse,
     FillInBlankAcceptRequest,
@@ -292,6 +295,10 @@ def generate_quiz_questions(
         all_for_note = get_questions_for_note(db, db_note)
         return QuizResponse(questions=added or all_for_note, sources_used=["llm"])
 
+    if payload.save_standalone:
+        added, _ = append_standalone_questions(llm_qs, category=payload.category)
+        return QuizResponse(questions=added, sources_used=["llm"])
+
     return QuizResponse(questions=llm_qs, sources_used=["llm"])
 
 
@@ -400,6 +407,9 @@ def parse_quiz_reply(
     if not payload.save:
         return QuizParseResponse(questions=questions)
     if payload.note_id is None:
+        if payload.standalone:
+            added, skipped = append_standalone_questions(questions, category=payload.category)
+            return QuizParseResponse(questions=added, added=len(added), skipped=skipped)
         raise HTTPException(status_code=400, detail="note_id is required to save questions.")
     note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
     if not note:
@@ -408,21 +418,57 @@ def parse_quiz_reply(
     return QuizParseResponse(questions=added, added=len(added), skipped=skipped)
 
 
+def _resolve_grade_context(payload: EssayGradeRequest, db: Session) -> tuple[str, str]:
+    title = payload.title.strip()
+    content = payload.content
+    if payload.note_id is not None and (not content.strip() or not title):
+        db_note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
+        if db_note:
+            if not title:
+                title = db_note.title
+            if not content.strip():
+                content = db_note.content or ""
+    return title or "Study Note", content
+
+
+@router.post("/quiz/grade-essay-prompt", response_model=EssayGradePromptResponse)
+def build_quiz_grade_essay_prompt(
+    payload: EssayGradeRequest,
+    db: Session = Depends(get_db),
+):
+    """Prompt Bridge: builds a copyable grading prompt for free-text quiz answers."""
+    title, content = _resolve_grade_context(payload, db)
+    return EssayGradePromptResponse(
+        prompt=build_grade_essay_prompt(
+            title=title,
+            content=content,
+            prompt=payload.prompt,
+            user_answer=payload.user_answer,
+            reference_points=payload.reference_points,
+            reference_answer=payload.reference_answer,
+            language=payload.language,
+        )
+    )
+
+
 @router.post("/quiz/grade-essay", response_model=EssayGradeResponse)
 def grade_essay_question(
     payload: EssayGradeRequest,
     db: Session = Depends(get_db),
 ):
-    """Grades a short_essay / essay answer via Gemini Function Calling and records SM-2 review log."""
+    """Grades a short_essay / essay answer via LLM Function Calling and records SM-2 review log."""
+    title, content = _resolve_grade_context(payload, db)
     try:
         grade_res = grade_essay_via_function_calling(
-            title=payload.title,
-            content=payload.content,
+            title=title,
+            content=content,
             prompt=payload.prompt,
             user_answer=payload.user_answer,
             reference_points=payload.reference_points,
+            reference_answer=payload.reference_answer,
+            language=payload.language,
         )
-    except RuntimeError as exc:
+    except (RuntimeError, LLMNotConfiguredError) as exc:
         raise HTTPException(status_code=503, detail=str(exc))
 
     if payload.note_id is not None:

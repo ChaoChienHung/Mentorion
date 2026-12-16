@@ -490,8 +490,8 @@ export function ManualQuestionComposer({
         </div>
       )}
 
-      {/* Mode switcher (Manual vs AI) when creating a new note-linked question */}
-      {!isEditing && !isStandalone && (
+      {/* Mode switcher (Manual vs AI) when creating a new question (note-linked or standalone) */}
+      {!isEditing && (
         <div className="flex items-center justify-between gap-2">
           <div className="inline-flex items-center gap-1 rounded-xl bg-zinc-100/90 p-1">
             <button
@@ -521,10 +521,31 @@ export function ManualQuestionComposer({
         </div>
       )}
 
-      {note && !isEditing && aiOpen ? (
+      {isStandalone && (
+        <div className="space-y-2">
+          <label className="text-xs font-semibold tracking-wide text-zinc-500 block">
+            {zh ? "分類（選填，便於在綜合練習篩選）" : "Category (optional)"}
+          </label>
+          <CategoryCombobox
+            value={category}
+            onChange={setCategory}
+            categories={existingCategories}
+            lang={lang}
+            allowEmpty
+            placeholder={
+              zh
+                ? "選擇既有分類或輸入新分類（可留空）"
+                : "Pick or enter a category (optional)"
+            }
+          />
+        </div>
+      )}
+
+      {!isEditing && aiOpen ? (
         <>
           <AiQuestionPanel
             note={note}
+            category={isStandalone ? category : undefined}
             lang={lang}
             llmAvailable={llmAvailable}
             defaultType={qType}
@@ -543,25 +564,6 @@ export function ManualQuestionComposer({
         </>
       ) : (
         <>
-          {isStandalone && (
-            <div className="space-y-2">
-              <label className="text-xs font-semibold tracking-wide text-zinc-500 block">
-                {zh ? "分類（選填，便於在綜合練習篩選）" : "Category (optional)"}
-              </label>
-              <CategoryCombobox
-                value={category}
-                onChange={setCategory}
-                categories={existingCategories}
-                lang={lang}
-                allowEmpty
-                placeholder={
-                  zh
-                    ? "選擇既有分類或輸入新分類（可留空）"
-                    : "Pick or enter a category (optional)"
-                }
-              />
-            </div>
-          )}
 
           {/* Question Type Selector */}
           <div className="space-y-3">

@@ -419,12 +419,91 @@ GRADE_ESSAY_DECLARATION = types.FunctionDeclaration(
 )
 
 
+def build_grade_essay_prompt(
+    title: str,
+    content: str,
+    prompt: str,
+    user_answer: str,
+    reference_points: Sequence[str] = (),
+    reference_answer: str = "",
+    language: Optional[str] = "zh-Hant",
+) -> str:
+    """Build a copyable Prompt Bridge grading prompt for free-text answers."""
+    zh = not (language or "").lower().startswith("en")
+    clean_ref_ans = (reference_answer or "").strip()
+    clean_points = [str(pt).strip() for pt in reference_points if str(pt).strip()]
+    note_excerpt = (content or "").strip()[:12000]
+
+    if zh:
+        parts = [
+            "你是一位嚴謹但具鼓勵性的主動回想（Spaced Repetition）學習導師。請根據原筆記與參考標準，批改下方學生的作答。\n",
+            "## 評分標準（0–5 分制）",
+            "- **5 分**：完整、精確且切中核心概念",
+            "- **4 分**：大致正確，僅有次要細節遺漏",
+            "- **3 分**：核心觀念正確，但仍有明顯缺漏（`is_correct = true` 的及格線）",
+            "- **2 分**：僅記得部分概念或含重要誤區",
+            "- **1 分**：大多錯誤或偏題",
+            "- **0 分**：空白或完全無關",
+            "",
+            "## 請依下列結構輸出評比結果（全程使用繁體中文；數學公式請使用 LaTeX `$...$` / `$$...$$`）",
+            "1. **判定與分數**：`0–5` 分，並判定為「答對（`score >= 3`）」或「未熟（`score <= 2`）」",
+            "2. **正確要點**：學生回答準確的概念",
+            "3. **待補強與勘誤**：遺漏的關鍵點或觀念誤區，並直接給出正確說明",
+            "4. **改進建議與總評**：具體作答建議與簡潔總結",
+            "",
+            "## 題目與作答資訊",
+            f"- 題目：{prompt.strip()}",
+        ]
+        if clean_ref_ans:
+            parts.append(f"- 參考答案：{clean_ref_ans}")
+        if clean_points:
+            parts.append("- 參考要點：\n" + "\n".join(f"  - {pt}" for pt in clean_points))
+        elif not clean_ref_ans:
+            parts.append("- 參考要點：（題庫未另附要點，請依下方筆記內容評估）")
+        parts.append(f"- **學生作答**：\n{user_answer.strip()}")
+        parts.extend(["", f"## 所屬筆記：{title.strip() or '學習筆記'}"])
+        parts.append(note_excerpt or "（本次未附帶筆記原文，請依題目與參考標準評分）")
+        return "\n".join(parts)
+
+    parts = [
+        "You are a rigorous but encouraging spaced-repetition tutor. Grade the learner's free-text answer strictly against the reference criteria and source note.\n",
+        "## Rubric (0–5 SM-2 Scale)",
+        "- **5**: Thorough, accurate, and hits all core concepts",
+        "- **4**: Mostly accurate with minor omissions",
+        "- **3**: Core idea correct with noticeable gaps (passing threshold: `is_correct = true`)",
+        "- **2**: Partial recall with significant misconceptions or errors",
+        "- **1**: Mostly incorrect or off-topic",
+        "- **0**: Blank or irrelevant",
+        "",
+        "## Required Output Structure (respond in English; format math in LaTeX `$...$` / `$$...$$`)",
+        "1. **Verdict & Score**: `0–5` score and Mastered (`score >= 3`) vs. Needs Review (`score <= 2`)",
+        "2. **Correct Points**: Key ideas the learner explained accurately",
+        "3. **Gaps & Corrections**: Omitted essentials or misconceptions with clear corrections",
+        "4. **Suggestions & Summary**: Concrete next-step advice and concise overall feedback",
+        "",
+        "## Question & Response Context",
+        f"- Question: {prompt.strip()}",
+    ]
+    if clean_ref_ans:
+        parts.append(f"- Reference Answer: {clean_ref_ans}")
+    if clean_points:
+        parts.append("- Reference Points:\n" + "\n".join(f"  - {pt}" for pt in clean_points))
+    elif not clean_ref_ans:
+        parts.append("- Reference Points: (none provided; grade against the source note below)")
+    parts.append(f"- **Learner's Answer**:\n{user_answer.strip()}")
+    parts.extend(["", f"## Source Note: {title.strip() or 'Study Note'}"])
+    parts.append(note_excerpt or "(Note body omitted; grade against the question and reference criteria.)")
+    return "\n".join(parts)
+
+
 def grade_essay_via_function_calling(
     title: str,
     content: str,
     prompt: str,
     user_answer: str,
     reference_points: Sequence[str] = (),
+    reference_answer: str = "",
+    language: Optional[str] = "zh-Hant",
     client: Any = None,
     model: Optional[str] = None,
 ) -> EssayGradeResponse:
@@ -432,9 +511,16 @@ def grade_essay_via_function_calling(
     Uses structured Tool/Function Calling (`grade_essay_answer`) via the active LLM provider
     to evaluate a learner's short_essay / essay response on a 0-5 SM-2 scale.
     """
+    zh = not (language or "").lower().startswith("en")
+    ref_ans_block = f"Reference Answer: {reference_answer.strip()}\n" if (reference_answer or "").strip() else ""
     ref_block = ""
     if reference_points:
         ref_block = "Reference points:\n" + "\n".join(f"- {pt}" for pt in reference_points) + "\n\n"
+    lang_instr = (
+        "Write all feedback fields (`correct_points`, `corrections`, `suggestions`, `summary_feedback`) in Traditional Chinese (繁體中文), formatting math in LaTeX `$...$` where helpful.\n"
+        if zh
+        else "Write all feedback fields in English, formatting math in LaTeX `$...$` where helpful.\n"
+    )
 
     eval_prompt = (
         f"You are a rigorous but encouraging spaced-repetition tutor.\n"
@@ -442,10 +528,12 @@ def grade_essay_via_function_calling(
         f"5 = thorough & accurate; 4 = mostly accurate with minor gaps; 3 = core idea right but noticeable gaps; "
         f"2 = partial recall with errors; 1 = mostly incorrect; 0 = blank/irrelevant.\n"
         f"Set `is_correct` to true if the core answer is solid (score >= 3), otherwise false.\n"
+        f"{lang_instr}"
         f"Call `grade_essay_answer` with your structured evaluation.\n\n"
         f"Study Note Title: {title}\n"
         f"Source Note:\n{content[:12000]}\n\n"
         f"Question: {prompt}\n"
+        f"{ref_ans_block}"
         f"{ref_block}"
         f"Learner's Answer:\n{user_answer}"
     )

@@ -222,6 +222,8 @@ class QuizGenerateRequest(BaseModel):
     language: Optional[str] = None
     related_concepts: List[RelatedConceptContext] = Field(default_factory=list)
     avoid_duplicates: bool = True
+    save_standalone: bool = False
+    category: Optional[str] = None
 
 
 class QuizResponse(BaseModel):
@@ -231,11 +233,17 @@ class QuizResponse(BaseModel):
 
 class EssayGradeRequest(BaseModel):
     note_id: Optional[int] = None
-    title: str
-    content: str
+    title: str = ""
+    content: str = ""
     prompt: str
     user_answer: str = Field(..., min_length=1)
+    reference_answer: str = ""
     reference_points: List[str] = Field(default_factory=list)
+    language: str = "zh-Hant"
+
+
+class EssayGradePromptResponse(BaseModel):
+    prompt: str
 
 
 class EssayGradeResponse(BaseModel):
@@ -282,6 +290,8 @@ class QuizParseRequest(BaseModel):
     note_id: Optional[int] = None
     text: str
     save: bool = False
+    standalone: bool = False
+    category: Optional[str] = None
 
 
 class QuizParseIssue(BaseModel):

@@ -16,6 +16,7 @@ interface ProviderStatusItem {
   name: string;
   configured: boolean;
   model: string;
+  base_url?: string | null;
 }
 
 interface VaultStatusInfo {
@@ -39,6 +40,7 @@ export function SettingsModal({
   const [provider, setProvider] = useState<string>("gemini");
   const [model, setModel] = useState<string>("");
   const [apiKey, setApiKey] = useState<string>("");
+  const [localBaseUrl, setLocalBaseUrl] = useState<string>("");
   const [showKey, setShowKey] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
   const [providers, setProviders] = useState<ProviderStatusItem[]>([]);
@@ -57,13 +59,15 @@ export function SettingsModal({
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!data) return;
-        setProviders(data.providers || []);
+        const list = (data.providers || []) as ProviderStatusItem[];
+        setProviders(list);
         setActiveProvider(data.active_provider || null);
+        setLocalBaseUrl(list.find((p) => p.id === "local")?.base_url || "");
         if (data.active_provider) {
           setProvider(data.active_provider);
-          setModel(data.providers?.find((p: ProviderStatusItem) => p.id === data.active_provider)?.model || "");
+          setModel(list.find((p) => p.id === data.active_provider)?.model || "");
         } else {
-          setModel(data.providers?.find((p: ProviderStatusItem) => p.id === "gemini")?.model || "");
+          setModel(list.find((p) => p.id === "gemini")?.model || "");
         }
       })
       .catch(() => {});
@@ -108,9 +112,85 @@ export function SettingsModal({
           : "Configured"
         : "Claude 3.5 / 3.7",
     },
+    {
+      value: "local",
+      label: "Local LLM (Ollama / LM Studio / vLLM)",
+      description: providers.find((p) => p.id === "local")?.configured
+        ? zh
+          ? "已設定 · 本地免 Key"
+          : "Configured · Local"
+        : zh
+          ? "本地 OpenAI-compatible 端點（免 Key）"
+          : "Local OpenAI-compatible URL",
+    },
   ];
 
   const selectedMeta = providers.find((p) => p.id === provider);
+  const isLocalProvider = provider === "local";
+
+  const handleSaveLocal = async () => {
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const cleanedUrl = localBaseUrl.trim();
+      const res = await fetch("/api/llm/local", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          base_url: cleanedUrl,
+          model: model.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || (zh ? "儲存失敗" : "Failed to save Local LLM config"));
+      const list = (data.providers || []) as ProviderStatusItem[];
+      setProviders(list);
+      setActiveProvider(data.active_provider || null);
+      setLocalBaseUrl(list.find((p) => p.id === "local")?.base_url || "");
+      setNotice(
+        cleanedUrl
+          ? zh
+            ? "已儲存並啟用 Local LLM"
+            : "Saved and activated Local LLM"
+          : zh
+            ? "已清除 Local LLM 設定"
+            : "Local LLM configuration cleared",
+      );
+      onLlmStatusChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleActivateProvider = async () => {
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/llm/provider", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || (zh ? "切換失敗" : "Failed to switch provider"));
+      setProviders(data.providers || []);
+      setActiveProvider(data.active_provider || null);
+      setNotice(
+        zh
+          ? `已切換至 ${providerOptions.find((o) => o.value === provider)?.label || provider}`
+          : `Switched to ${providerOptions.find((o) => o.value === provider)?.label || provider}`,
+      );
+      onLlmStatusChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handleSaveKey = async () => {
     setSaving(true);
@@ -207,25 +287,41 @@ export function SettingsModal({
 
           <div className="border-t border-zinc-200" />
 
-          {/* LLM API Key Configuration */}
+          {/* LLM Provider & Local LLM Configuration */}
           <div className="space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <KeyRound size={16} className="text-zinc-900" />
                 <div className="text-[15px] font-medium text-zinc-950">
-                  {zh ? "LLM API Key 設定" : "LLM API Key"}
+                  {zh ? "LLM 引擎與 API 設定" : "LLM Provider & API"}
                 </div>
               </div>
-              {activeProvider && (
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-zinc-100 border border-zinc-200 text-zinc-700">
-                  {zh ? "啟用中" : "Active"}: {activeProvider}
-                </span>
-              )}
+              <div className="flex items-center gap-1.5">
+                {selectedMeta?.configured && activeProvider !== provider && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleActivateProvider()}
+                    className="text-[11px] font-medium px-2 py-0.5 rounded-md border border-zinc-300 bg-white hover:border-zinc-900 text-zinc-800 cursor-pointer disabled:opacity-40 transition-colors"
+                  >
+                    {zh ? "切換使用此引擎" : "Activate"}
+                  </button>
+                )}
+                {activeProvider && (
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-zinc-100 border border-zinc-200 text-zinc-700">
+                    {zh ? "啟用中" : "Active"}: {activeProvider}
+                  </span>
+                )}
+              </div>
             </div>
             <p className="text-xs text-zinc-500 leading-relaxed">
-              {zh
-                ? "選擇模型供應商並輸入 API Key，將僅儲存於本機 .env.local（不會提交至 Git），儲存後立即解鎖 AI 導師與 AI 出題。"
-                : "Select a provider and enter your API key. Saved locally to gitignored .env.local and applied immediately."}
+              {isLocalProvider
+                ? zh
+                  ? "輸入本機 Ollama / LM Studio / vLLM 的 OpenAI-compatible URL 與模型名稱，免 API Key 即可使用 AI 整理、出題、評比與深度解析（儲存於本機 .env.local）。"
+                  : "Enter your local Ollama / LM Studio / vLLM OpenAI-compatible base URL and model ID. Stored in gitignored .env.local without needing a cloud API key."
+                : zh
+                  ? "選擇模型供應商並輸入 API Key，將僅儲存於本機 .env.local（不會提交至 Git），儲存後立即解鎖 AI 導師、出題與評比。"
+                  : "Select a provider and enter your API key. Saved locally to gitignored .env.local and applied immediately."}
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
@@ -234,7 +330,11 @@ export function SettingsModal({
                   value={provider}
                   onChange={(val) => {
                     setProvider(val);
-                    setModel(providers.find((p) => p.id === val)?.model || "");
+                    const meta = providers.find((p) => p.id === val);
+                    setModel(meta?.model || "");
+                    if (val === "local") {
+                      setLocalBaseUrl(meta?.base_url || "");
+                    }
                     setNotice(null);
                     setError(null);
                   }}
@@ -242,45 +342,89 @@ export function SettingsModal({
                 />
               </div>
 
-              <div className="sm:col-span-7 relative">
-                <input
-                  type={showKey ? "text" : "password"}
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder={
-                    selectedMeta?.configured
-                      ? zh
-                        ? "已設定（輸入新 Key 覆蓋，留空儲存可清除）"
-                        : "Configured (enter new key to replace)"
-                      : zh
-                        ? "輸入 API Key..."
-                        : "Enter API key..."
-                  }
-                  className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm font-mono text-zinc-900"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowKey((v) => !v)}
-                  title={showKey ? (zh ? "隱藏 API Key" : "Hide API Key") : zh ? "顯示 API Key" : "Show API Key"}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-zinc-400 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors cursor-pointer"
-                >
-                  {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
-                </button>
-              </div>
+              {isLocalProvider ? (
+                <div className="sm:col-span-7">
+                  <input
+                    type="url"
+                    aria-label={zh ? "Local LLM Base URL" : "Local LLM Base URL"}
+                    value={localBaseUrl}
+                    onChange={(e) => setLocalBaseUrl(e.target.value)}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="http://localhost:11434/v1"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm font-mono text-zinc-900"
+                  />
+                </div>
+              ) : (
+                <div className="sm:col-span-7 relative">
+                  <input
+                    type={showKey ? "text" : "password"}
+                    value={apiKey}
+                    onChange={(e) => setApiKey(e.target.value)}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={
+                      selectedMeta?.configured
+                        ? zh
+                          ? "已設定（輸入新 Key 覆蓋，留空儲存可清除）"
+                          : "Configured (enter new key to replace)"
+                        : zh
+                          ? "輸入 API Key..."
+                          : "Enter API key..."
+                    }
+                    className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm font-mono text-zinc-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowKey((v) => !v)}
+                    title={showKey ? (zh ? "隱藏 API Key" : "Hide API Key") : zh ? "顯示 API Key" : "Show API Key"}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-zinc-400 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors cursor-pointer"
+                  >
+                    {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
+              )}
             </div>
+
+            {isLocalProvider && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="text-zinc-400">{zh ? "快速帶入：" : "Presets:"}</span>
+                {[
+                  { label: "Ollama :11434", url: "http://localhost:11434/v1", defaultModel: "qwen2.5:7b" },
+                  { label: "LM Studio :1234", url: "http://localhost:1234/v1", defaultModel: "" },
+                  { label: "vLLM :8000", url: "http://localhost:8000/v1", defaultModel: "" },
+                ].map((preset) => (
+                  <button
+                    key={preset.url}
+                    type="button"
+                    onClick={() => {
+                      setLocalBaseUrl(preset.url);
+                      if (!model.trim() && preset.defaultModel) {
+                        setModel(preset.defaultModel);
+                      }
+                    }}
+                    className={`px-2 py-0.5 rounded-md border font-mono cursor-pointer transition-colors ${
+                      localBaseUrl.trim() === preset.url
+                        ? "border-zinc-900 bg-zinc-950 text-white"
+                        : "border-zinc-200 bg-zinc-50 hover:border-zinc-400 text-zinc-700"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="flex gap-2 items-center">
               <input
                 aria-label={zh ? "模型名稱" : "Model ID"}
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                placeholder={zh ? "輸入模型名稱" : "Enter model ID"}
+                placeholder={isLocalProvider ? "qwen2.5:7b" : zh ? "輸入模型名稱" : "Enter model ID"}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm font-mono text-zinc-900"
               />
               <button type="button" disabled={saving || !model.trim()} onClick={() => void handleSaveModel()}
-                className="shrink-0 px-4 py-2 rounded-xl bg-zinc-950 text-white text-xs disabled:opacity-40">
+                className="shrink-0 px-4 py-2 rounded-xl bg-zinc-950 text-white text-xs disabled:opacity-40 cursor-pointer">
                 {zh ? "儲存模型" : "Save model"}
               </button>
             </div>
@@ -298,15 +442,35 @@ export function SettingsModal({
             )}
 
             <div className="flex justify-end">
-              <button
-                type="button"
-                disabled={saving || (!apiKey.trim() && !selectedMeta?.configured)}
-                onClick={() => void handleSaveKey()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer transition-colors"
-              >
-                {saving ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-                <span>{zh ? "儲存" : "Save"}</span>
-              </button>
+              {isLocalProvider ? (
+                <button
+                  type="button"
+                  disabled={saving || (!localBaseUrl.trim() && !selectedMeta?.configured)}
+                  onClick={() => void handleSaveLocal()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer transition-colors"
+                >
+                  {saving ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+                  <span>
+                    {!localBaseUrl.trim() && selectedMeta?.configured
+                      ? zh
+                        ? "清除設定"
+                        : "Clear Local LLM"
+                      : zh
+                        ? "儲存並啟用"
+                        : "Save & Activate"}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={saving || (!apiKey.trim() && !selectedMeta?.configured)}
+                  onClick={() => void handleSaveKey()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer transition-colors"
+                >
+                  {saving ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+                  <span>{zh ? "儲存" : "Save"}</span>
+                </button>
+              )}
             </div>
           </div>
 

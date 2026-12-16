@@ -168,3 +168,137 @@ def test_prompt_and_parse_endpoints(tmp_path, monkeypatch):
         assert client.post("/api/quiz/parse", json={"note_id": 999, "text": _reply(GOOD), "save": True}).status_code == 404
     finally:
         app.dependency_overrides.clear()
+
+
+def test_grade_essay_prompt_endpoint_inline_and_note_id_fallback(tmp_path, monkeypatch):
+    client, note_id = _client_with_note(tmp_path, monkeypatch)
+    try:
+        # 1. Inline context with reference_answer + reference_points
+        res_inline = client.post(
+            "/api/quiz/grade-essay-prompt",
+            json={
+                "title": "KL Penalty",
+                "content": "KL divergence acts as a brake on policy drift.",
+                "prompt": "Why is KL divergence called a brake?",
+                "user_answer": "It prevents the policy from drifting too far.",
+                "reference_answer": "KL keeps pi close to pi_ref.",
+                "reference_points": ["measures drift", "prevents reward hacking"],
+                "language": "zh-Hant",
+            },
+        )
+        assert res_inline.status_code == 200
+        prompt_zh = res_inline.json()["prompt"]
+        assert "Why is KL divergence called a brake?" in prompt_zh
+        assert "It prevents the policy from drifting too far." in prompt_zh
+        assert "KL keeps pi close to pi_ref." in prompt_zh
+        assert "measures drift" in prompt_zh
+        assert "prevents reward hacking" in prompt_zh
+        assert "0–5 分制" in prompt_zh
+
+        # 2. Blank title/content with note_id -> auto-populates from DBNote
+        res_db = client.post(
+            "/api/quiz/grade-essay-prompt",
+            json={
+                "note_id": note_id,
+                "prompt": "Explain clustering.",
+                "user_answer": "Grouping similar points without labels.",
+                "language": "en",
+            },
+        )
+        assert res_db.status_code == 200
+        prompt_en = res_db.json()["prompt"]
+        assert "Clustering" in prompt_en
+        assert "Clustering groups unlabeled points." in prompt_en
+        assert "Explain clustering." in prompt_en
+        assert "Grouping similar points without labels." in prompt_en
+        assert "0–5 SM-2 Scale" in prompt_en
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_standalone_prompt_parse_and_generate_save(tmp_path, monkeypatch):
+    client, _note_id = _client_with_note(tmp_path, monkeypatch)
+    try:
+        # 1. Prompt generation works without note_id
+        res_prompt = client.post(
+            "/api/quiz/prompt",
+            json={
+                "note_id": None,
+                "title": "AI / ML",
+                "content": "K-means partitions points into k clusters.",
+                "count": 4,
+                "question_types": ["mcq", "fill_in_blank"],
+                "language": "en",
+            },
+        )
+        assert res_prompt.status_code == 200
+        assert "K-means partitions points into k clusters." in res_prompt.json()["prompt"]
+
+        # 2. Parse + save as standalone questions persists with category and empty note_ids
+        res_save = client.post(
+            "/api/quiz/parse",
+            json={
+                "note_id": None,
+                "standalone": True,
+                "category": "AI / ML",
+                "text": _reply(GOOD),
+                "save": True,
+            },
+        )
+        assert res_save.status_code == 200
+        body = res_save.json()
+        assert body["added"] == 4 and body["skipped"] == 0
+        assert all(q["id"].startswith("q_standalone_") for q in body["questions"])
+        assert all(q["note_ids"] == [] and q["owner_note_id"] is None for q in body["questions"])
+        assert all(q["category"] == "AI / ML" for q in body["questions"])
+
+        # 3. Second save deduplicates against existing standalone questions
+        res_dup = client.post(
+            "/api/quiz/parse",
+            json={"standalone": True, "category": "AI / ML", "text": _reply(GOOD), "save": True},
+        )
+        assert res_dup.status_code == 200
+        assert res_dup.json()["added"] == 0 and res_dup.json()["skipped"] == 4
+
+        # 4. Missing both note_id and standalone=True still rejects with 400
+        res_bad = client.post("/api/quiz/parse", json={"text": _reply(GOOD), "save": True})
+        assert res_bad.status_code == 400
+
+        # 5. Direct /api/quiz/generate with save_standalone=True persists standalone questions
+        from backend.app.api.v1.routers import quiz as quiz_router
+
+        monkeypatch.setattr(
+            quiz_router,
+            "generate_questions_via_function_calling",
+            lambda **kwargs: parse_pasted_questions(
+                _reply(
+                    [
+                        {
+                            "type": "mcq",
+                            "prompt": "What minimizes within-cluster variance?",
+                            "options": ["K-means", "PCA"],
+                            "answer": "K-means",
+                        }
+                    ]
+                )
+            )[0],
+        )
+        res_gen = client.post(
+            "/api/quiz/generate",
+            json={
+                "title": "Clustering",
+                "content": "K-means minimizes within-cluster variance.",
+                "count": 1,
+                "question_types": ["mcq"],
+                "save_standalone": True,
+                "category": "AI / ML",
+            },
+        )
+        assert res_gen.status_code == 200
+        gen_qs = res_gen.json()["questions"]
+        assert len(gen_qs) == 1
+        assert gen_qs[0]["id"].startswith("q_standalone_")
+        assert gen_qs[0]["note_ids"] == []
+        assert gen_qs[0]["category"] == "AI / ML"
+    finally:
+        app.dependency_overrides.clear()

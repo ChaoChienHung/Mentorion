@@ -130,6 +130,7 @@ export interface GenreStat {
   totalNotes: number;
   completedSeries: number;
   completedNew?: number;
+  completedRevision?: number;
   completedPractice?: number;
   overdueCount?: number;
   completedTasks: number;

@@ -9,6 +9,7 @@ class LLMProviderInfo(BaseModel):
     name: str
     configured: bool
     model: str
+    base_url: Optional[str] = None
     supports_function_calling: bool
     supports_web_search: bool
 
@@ -37,7 +38,7 @@ class LLMStatusResponse(BaseModel):
 
 
 class LLMProviderSwitchRequest(BaseModel):
-    provider: str = Field(..., description="'gemini', 'openai', 'anthropic', or 'auto'")
+    provider: str = Field(..., description="'gemini', 'openai', 'anthropic', 'local', or 'auto'")
 
 
 class LLMModelSaveRequest(BaseModel):
@@ -48,6 +49,12 @@ class LLMModelSaveRequest(BaseModel):
 class LLMKeySaveRequest(BaseModel):
     provider: str = Field(..., description="'gemini', 'openai', or 'anthropic'")
     api_key: str = Field(..., description="API key string (empty string clears the key)")
+
+
+class LLMLocalConfigRequest(BaseModel):
+    base_url: str = Field(..., description="OpenAI-compatible Local LLM base URL (empty string clears)")
+    model: Optional[str] = Field(default=None, description="Optional local model ID (e.g. qwen2.5:7b)")
+    api_key: Optional[str] = Field(default=None, description="Optional bearer token if local proxy requires one")
 
 
 ResourceSourceType = Literal["paper", "docs", "video", "blog", "web"]

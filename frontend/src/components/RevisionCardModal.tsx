@@ -20,6 +20,7 @@ import {
   type QuizHudState,
   type QuizQuestion,
 } from "./QuizPanel";
+import { QuizProgressNav } from "./QuizProgressNav";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { CustomDatePicker } from "./CustomDatePicker";
@@ -68,6 +69,7 @@ export function RevisionCardModal({
   const [quizSubmitted, setQuizSubmitted] = useState(false);
   const [quizHud, setQuizHud] = useState<QuizHudState | null>(null);
   const quizSubmitRef = useRef<(() => void) | null>(null);
+  const quizJumpRef = useRef<((index: number) => void) | null>(null);
 
   // Custom Monochrome Delete Scope Modal (replaces native browser confirm)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -645,9 +647,14 @@ export function RevisionCardModal({
                   : formatQuizDuration(quizHud.elapsedSeconds);
               return (
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  <span className="px-2 py-1 rounded-lg bg-white border border-zinc-200 text-[11px] font-mono font-medium text-zinc-700">
-                    {quizHud.answeredCount} / {quizHud.totalCount}
-                  </span>
+                  <QuizProgressNav
+                    variant="external"
+                    answeredCount={quizHud.answeredCount}
+                    totalCount={quizHud.totalCount}
+                    items={quizHud.questions}
+                    onJump={(idx) => quizJumpRef.current?.(idx)}
+                    lang={lang}
+                  />
                   <span
                     className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-mono font-medium ${
                       isOvertime
@@ -848,6 +855,7 @@ export function RevisionCardModal({
                 externalHud
                 onHudStateChange={setQuizHud}
                 submitTriggerRef={quizSubmitRef}
+                jumpToQuestionRef={quizJumpRef}
                 collapseQuestionsOnSubmit
                 onStatsChanged={onRefresh}
                 onSessionSubmitted={(summary) => {

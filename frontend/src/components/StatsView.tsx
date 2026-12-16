@@ -108,8 +108,8 @@ export function StatsView({
       </div>
 
       {/* Stats Main Hero Grid (Monochrome, Generous Scale) */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-5 text-left">
-        <div className="bg-white rounded-2xl p-6 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 text-left">
+        <div className="bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
           <span className="text-xs text-zinc-500 font-semibold block">
             {lang === "zh-Hant" ? "總筆記數" : "Total Notes"}
           </span>
@@ -121,7 +121,7 @@ export function StatsView({
           </span>
         </div>
 
-        <div className="bg-white rounded-2xl p-6 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
+        <div className="bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
           <span className="text-xs text-zinc-500 font-semibold block">
             {lang === "zh-Hant" ? "已完成系列" : "Completed Series"}
           </span>
@@ -133,7 +133,7 @@ export function StatsView({
           </span>
         </div>
 
-        <div className="bg-white rounded-2xl p-6 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
+        <div className="bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
           <span className="text-xs text-zinc-500 font-semibold block">
             {t.metricNew}
           </span>
@@ -143,7 +143,17 @@ export function StatsView({
           <span className="text-xs text-zinc-400 block">2 pt</span>
         </div>
 
-        <div className="bg-white rounded-2xl p-6 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
+        <div className="bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
+          <span className="text-xs text-zinc-500 font-semibold block">
+            {lang === "zh-Hant" ? "已複習次數" : "Revisions"}
+          </span>
+          <p className="text-4xl font-semibold font-mono text-zinc-950">
+            {displayStats?.totalCompletedRevision || 0}
+          </p>
+          <span className="text-xs text-zinc-400 block">1 pt</span>
+        </div>
+
+        <div className="bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
           <span className="text-xs text-zinc-500 font-semibold block">
             {lang === "zh-Hant" ? "練習次數" : "Practice"}
           </span>
@@ -153,7 +163,7 @@ export function StatsView({
           <span className="text-xs text-zinc-400 block">1 pt</span>
         </div>
 
-        <div className="bg-white rounded-2xl p-6 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
+        <div className="bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
           <span className="text-xs text-zinc-500 font-semibold block">
             {t.overdue}
           </span>
@@ -185,6 +195,7 @@ export function StatsView({
                   <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "總筆記" : "Notes"}</th>
                   <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "已完成系列" : "Series"}</th>
                   <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "已學習" : "New"}</th>
+                  <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "已複習" : "Revisions"}</th>
                   <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "練習次數" : "Practice"}</th>
                   <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "逾期" : "Overdue"}</th>
                   <th className="py-2 pl-3 font-medium text-right">{lang === "zh-Hant" ? "答題數" : "Questions"}</th>
@@ -197,6 +208,7 @@ export function StatsView({
                     <td className="py-2.5 px-3 text-right font-mono text-zinc-700">{row.totalNotes}</td>
                     <td className="py-2.5 px-3 text-right font-mono font-semibold text-zinc-950">{row.completedSeries}</td>
                     <td className="py-2.5 px-3 text-right font-mono text-zinc-700">{row.completedNew ?? 0}</td>
+                    <td className="py-2.5 px-3 text-right font-mono text-zinc-700">{row.completedRevision ?? 0}</td>
                     <td className="py-2.5 px-3 text-right font-mono text-zinc-700">{row.completedPractice ?? 0}</td>
                     <td className="py-2.5 px-3 text-right font-mono text-zinc-700">{row.overdueCount ?? 0}</td>
                     <td className="py-2.5 pl-3 text-right font-mono text-zinc-700">{row.questionsAnswered}</td>

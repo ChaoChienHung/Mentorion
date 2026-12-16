@@ -4,19 +4,26 @@ import os
 from typing import Any, Dict, List, Optional
 
 from .base import BaseLLMProvider, LLMNotConfiguredError
-from .providers import AnthropicProvider, GeminiProvider, OpenAIProvider
+from .providers import AnthropicProvider, GeminiProvider, LocalLLMProvider, OpenAIProvider
 
 _PROVIDERS: Dict[str, BaseLLMProvider] = {
     "gemini": GeminiProvider(),
     "openai": OpenAIProvider(),
     "anthropic": AnthropicProvider(),
+    "local": LocalLLMProvider(),
 }
 
-_PRIORITY_ORDER = ("gemini", "openai", "anthropic")
+_PRIORITY_ORDER = ("gemini", "openai", "anthropic", "local")
 _PROVIDER_ENV_MAP: Dict[str, str] = {
     "gemini": "GEMINI_API_KEY",
     "openai": "OPENAI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
+}
+_MODEL_ENV_MAP: Dict[str, tuple[str, str]] = {
+    "gemini": ("GEMINI_MODEL", "MODEL"),
+    "openai": ("OPENAI_MODEL", "OPENAI_MODEL"),
+    "anthropic": ("ANTHROPIC_MODEL", "ANTHROPIC_MODEL"),
+    "local": ("LOCAL_LLM_MODEL", "LOCAL_LLM_MODEL"),
 }
 _RUNTIME_PROVIDER_OVERRIDE: Optional[str] = None
 
@@ -85,16 +92,72 @@ def save_provider_model(provider_id: str, model: str, persist_env_file: bool = T
     from ..config import settings
 
     pid = provider_id.strip().lower()
-    if pid not in _PROVIDER_ENV_MAP:
+    if pid not in _MODEL_ENV_MAP:
         raise ValueError("Unknown LLM provider")
     cleaned = model.strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", cleaned):
         raise ValueError("Invalid model ID")
-    env_key = f"{pid.upper()}_MODEL"
+    env_key, setting_attr = _MODEL_ENV_MAP[pid]
     if persist_env_file:
         _upsert_env_local(env_key, cleaned)
     os.environ[env_key] = cleaned
-    setattr(settings, "MODEL" if pid == "gemini" else env_key, cleaned)
+    setattr(settings, setting_attr, cleaned)
+    return get_llm_status()
+
+
+def save_local_llm_config(
+    base_url: str,
+    model: Optional[str] = None,
+    api_key: Optional[str] = None,
+    persist_env_file: bool = True,
+) -> Dict[str, Any]:
+    """Configure or clear Local LLM (Ollama / LM Studio / vLLM) endpoint settings."""
+    import re
+    from ..config import settings
+
+    cleaned_url = base_url.strip()
+    if cleaned_url:
+        if not (cleaned_url.startswith("http://") or cleaned_url.startswith("https://")) or re.search(r"[\s\r\n\x00-\x1f]", cleaned_url):
+            raise ValueError("Local LLM Base URL must start with http:// or https:// and contain no whitespace.")
+
+    cleaned_model: Optional[str] = None
+    if model is not None and model.strip():
+        cleaned_model = model.strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", cleaned_model):
+            raise ValueError("Invalid model ID")
+
+    if cleaned_url:
+        os.environ["LOCAL_LLM_BASE_URL"] = cleaned_url
+        setattr(settings, "LOCAL_LLM_BASE_URL", cleaned_url)
+        if persist_env_file:
+            _upsert_env_local("LOCAL_LLM_BASE_URL", cleaned_url)
+
+        if cleaned_model is not None:
+            os.environ["LOCAL_LLM_MODEL"] = cleaned_model
+            setattr(settings, "LOCAL_LLM_MODEL", cleaned_model)
+            if persist_env_file:
+                _upsert_env_local("LOCAL_LLM_MODEL", cleaned_model)
+
+        if api_key is not None:
+            cleaned_key = api_key.strip()
+            if cleaned_key:
+                os.environ["LOCAL_LLM_API_KEY"] = cleaned_key
+                setattr(settings, "LOCAL_LLM_API_KEY", cleaned_key)
+            else:
+                os.environ.pop("LOCAL_LLM_API_KEY", None)
+                setattr(settings, "LOCAL_LLM_API_KEY", None)
+            if persist_env_file:
+                _upsert_env_local("LOCAL_LLM_API_KEY", cleaned_key)
+
+        set_runtime_provider("local")
+    else:
+        os.environ.pop("LOCAL_LLM_BASE_URL", None)
+        setattr(settings, "LOCAL_LLM_BASE_URL", None)
+        if persist_env_file:
+            _upsert_env_local("LOCAL_LLM_BASE_URL", "")
+        if _RUNTIME_PROVIDER_OVERRIDE == "local":
+            set_runtime_provider(None)
+
     return get_llm_status()
 
 
@@ -150,7 +213,7 @@ def require_active_provider(preferred_provider: Optional[str] = None) -> BaseLLM
     prov = get_active_provider(preferred_provider)
     if prov is None:
         raise LLMNotConfiguredError(
-            "No LLM API key detected. Configure GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY."
+            "No LLM API key or Local LLM configured. Set GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, or LOCAL_LLM_BASE_URL."
         )
     return prov
 
@@ -166,6 +229,7 @@ def get_llm_status() -> Dict[str, Any]:
                 "name": prov.display_name,
                 "configured": prov.is_configured(),
                 "model": prov.get_model_name(),
+                "base_url": prov.get_base_url() if hasattr(prov, "get_base_url") else None,
                 "supports_function_calling": prov.capabilities.function_calling,
                 "supports_web_search": prov.capabilities.web_search,
             }
@@ -175,7 +239,7 @@ def get_llm_status() -> Dict[str, Any]:
     supports_fc = bool(active and active.capabilities.function_calling)
     supports_web = bool(active and active.capabilities.web_search)
 
-    llm_lock_reason = None if available else "未偵測到任何 LLM API Key"
+    llm_lock_reason = None if available else "未偵測到任何 LLM API Key 或 Local LLM 設定"
     web_lock_reason = (
         None
         if supports_web

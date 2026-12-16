@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { MathText } from "./MathText";
-import { Check, CheckCircle2, ChevronDown, ChevronUp, Clock, Loader2, Lock, Send, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import { Check, CheckCircle2, ChevronDown, ChevronUp, Clock, Loader2, Lock, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { useToast } from "../context/toastContext";
 import type { Note, QuestionMasteryItem, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
@@ -8,11 +8,14 @@ import { formatQuizDuration, toLocalDateStr } from "../utils/date";
 import {
   isFillInBlankCorrect,
   isMultiSelectCorrect,
+  resolveFreeTextReference,
   splitBlankVariants,
 } from "../utils/quizSelection";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { QuestionExplainDrawer } from "./QuestionExplainDrawer";
+import { QuestionGradeDrawer } from "./QuestionGradeDrawer";
 import { QuestionRemediateDrawer } from "./QuestionRemediateDrawer";
+import { QuizProgressNav, type QuizProgressItem } from "./QuizProgressNav";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 
 // Answer feedback is the one place Studio Minimal uses color: green for the correct
@@ -52,9 +55,12 @@ export interface QuizSessionSummary {
   elapsedSeconds?: number;
 }
 
+export type { QuizProgressItem };
+
 export interface QuizHudState {
   answeredCount: number;
   totalCount: number;
+  questions: QuizProgressItem[];
   elapsedSeconds: number;
   timeLimitSeconds: number | null;
   submittingSession: boolean;
@@ -113,6 +119,7 @@ interface QuizPanelProps {
   externalHud?: boolean;
   onHudStateChange?: (hud: QuizHudState) => void;
   submitTriggerRef?: MutableRefObject<(() => void) | null>;
+  jumpToQuestionRef?: MutableRefObject<((index: number) => void) | null>;
   collapseQuestionsOnSubmit?: boolean;
   onPracticeLogged?: () => Promise<void> | void;
   onStatsChanged?: () => Promise<void> | void;
@@ -144,6 +151,7 @@ export function QuizPanel({
   externalHud = false,
   onHudStateChange,
   submitTriggerRef,
+  jumpToQuestionRef,
   collapseQuestionsOnSubmit = false,
   onPracticeLogged,
   onStatsChanged,
@@ -173,6 +181,7 @@ export function QuizPanel({
   const [socraticByIdx, setSocraticByIdx] = useState<Record<number, SocraticState>>({});
   const [socraticLoadingIdx, setSocraticLoadingIdx] = useState<number | null>(null);
   const [activeToolByIdx, setActiveToolByIdx] = useState<Record<number, "explain" | "remediate" | null>>({});
+  const [gradeDrawerByIdx, setGradeDrawerByIdx] = useState<Record<number, boolean>>({});
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [llmAvailable, setLlmAvailable] = useState<boolean>(true);
 
@@ -185,6 +194,8 @@ export function QuizPanel({
   const [acceptingBlankIdx, setAcceptingBlankIdx] = useState<number | null>(null);
   const summaryRef = useRef<HTMLDivElement | null>(null);
   const questionRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const [highlightedIdx, setHighlightedIdx] = useState<number | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
   const [submittingSession, setSubmittingSession] = useState(false);
   const [sessionSubmitted, setSessionSubmitted] = useState(false);
   const [reviewExpanded, setReviewExpanded] = useState(false);
@@ -203,6 +214,40 @@ export function QuizPanel({
   const timeLimitSeconds = effectiveTimeLimitMinutes ? effectiveTimeLimitMinutes * 60 : null;
   const answeredCount = Object.keys(pendingOutcomes).length;
   const totalCount = displayedQuestions.length;
+
+  const hudQuestions = useMemo<QuizProgressItem[]>(
+    () =>
+      displayedQuestions.map((_, idx) => {
+        const outcome = pendingOutcomes[idx];
+        return {
+          index: idx,
+          status: outcome ? (outcome.is_correct ? "correct" : "wrong") : "unanswered",
+        };
+      }),
+    [displayedQuestions, pendingOutcomes],
+  );
+
+  const jumpToQuestion = useCallback((index: number) => {
+    const target = questionRefs.current[index];
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
+    setHighlightedIdx(index);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedIdx((prev) => (prev === index ? null : prev));
+      highlightTimerRef.current = null;
+    }, 1200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (stage !== "quiz" || sessionSubmitted || timerPaused || totalCount === 0) return;
@@ -233,6 +278,7 @@ export function QuizPanel({
     onHudStateChange?.({
       answeredCount,
       totalCount,
+      questions: hudQuestions,
       elapsedSeconds,
       timeLimitSeconds,
       submittingSession,
@@ -242,6 +288,7 @@ export function QuizPanel({
     onHudStateChange,
     answeredCount,
     totalCount,
+    hudQuestions,
     elapsedSeconds,
     timeLimitSeconds,
     submittingSession,
@@ -292,6 +339,7 @@ export function QuizPanel({
     setEssayGrades({});
     setSocraticByIdx({});
     setActiveToolByIdx({});
+    setGradeDrawerByIdx({});
     setPendingOutcomes({});
     setSavedIndices({});
     savedIdxRef.current.clear();
@@ -602,29 +650,41 @@ export function QuizPanel({
     };
   }, [submitTriggerRef]);
 
+  useEffect(() => {
+    if (!jumpToQuestionRef) return;
+    jumpToQuestionRef.current = jumpToQuestion;
+    return () => {
+      jumpToQuestionRef.current = null;
+    };
+  }, [jumpToQuestionRef, jumpToQuestion]);
+
   const handleGradeEssay = async (idx: number, q: QuizQuestion) => {
     const answerText = (essayDrafts[idx] || "").trim();
     if (!answerText) return;
     setGradingIdx(idx);
     setError(null);
+    const resolvedNoteId = resolveQuestionNoteId(q);
+    const resolvedTitle =
+      q.owner_note_title ||
+      q.former_note_title ||
+      q.category ||
+      (note.id > 0 ? note.title : zh ? "獨立題目" : "Standalone Question");
+    const resolvedContent =
+      resolvedNoteId !== null && resolvedNoteId === note.id ? note.content : "";
+    const { reference_answer, reference_points } = resolveFreeTextReference(q);
     try {
       const res = await fetch("/api/quiz/grade-essay", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          note_id: note.id,
-          title: note.title,
-          content: note.content,
+          note_id: resolvedNoteId,
+          title: resolvedTitle,
+          content: resolvedContent,
           prompt: q.prompt,
           user_answer: answerText,
-          reference_points:
-            q.reference_points && q.reference_points.length > 0
-              ? q.reference_points
-              : q.rubric && q.rubric.length > 0
-                ? q.rubric
-                : q.answer
-                  ? [String(q.answer)]
-                  : [],
+          reference_answer,
+          reference_points,
+          language: lang,
         }),
       });
       const data = await res.json();
@@ -844,7 +904,7 @@ export function QuizPanel({
                   : formatQuizDuration(remaining)
                 : formatQuizDuration(elapsedSeconds);
             return (
-              <div className="sticky top-0 z-20 -mx-1 rounded-xl border border-zinc-200/90 bg-white/95 backdrop-blur-md shadow-[0_6px_20px_-12px_rgba(15,23,42,0.14)] overflow-hidden">
+              <div className="sticky top-0 z-20 -mx-1 rounded-xl border border-zinc-200/90 bg-white/95 backdrop-blur-md shadow-[0_6px_20px_-12px_rgba(15,23,42,0.14)]">
                 <div className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     {!initialQuestions ? (
@@ -863,9 +923,14 @@ export function QuizPanel({
                   </div>
 
                   <div className="flex items-center gap-2 font-mono text-xs">
-                    <span className="px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 font-medium">
-                      {answeredCount} / {totalCount}
-                    </span>
+                    <QuizProgressNav
+                      variant="inline"
+                      answeredCount={answeredCount}
+                      totalCount={totalCount}
+                      items={hudQuestions}
+                      onJump={jumpToQuestion}
+                      lang={lang}
+                    />
                     <span
                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-medium ${
                         isOvertime
@@ -903,7 +968,7 @@ export function QuizPanel({
                     <span>{zh ? "完成本次測驗" : "Finish Session"}</span>
                   </button>
                 </div>
-                <div className="h-0.5 w-full bg-zinc-100">
+                <div className="h-0.5 w-full bg-zinc-100 rounded-b-xl overflow-hidden">
                   <div
                     className="h-full bg-zinc-950 transition-all duration-300"
                     style={{ width: `${progressPct}%` }}
@@ -942,7 +1007,11 @@ export function QuizPanel({
                 ref={(el) => {
                   questionRefs.current[idx] = el;
                 }}
-                className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-5 space-y-4"
+                className={`rounded-xl border p-5 space-y-4 scroll-mt-24 transition-all ${
+                  highlightedIdx === idx
+                    ? "border-zinc-400 bg-white ring-2 ring-zinc-900/20"
+                    : "border-zinc-200 bg-zinc-50/70"
+                }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
                   <div className="flex flex-wrap items-center gap-1.5 font-mono">
@@ -1302,21 +1371,24 @@ export function QuizPanel({
                       className="w-full px-4 py-3 rounded-xl border border-zinc-200 bg-white focus:border-zinc-900 focus:outline-none disabled:bg-zinc-100 disabled:text-zinc-600 text-sm leading-relaxed"
                     />
                     <div className="flex flex-wrap items-center gap-2.5">
-                      {llmAvailable && (
-                        <button
-                          type="button"
-                          disabled={gradingIdx === idx || freeTextLocked || !(essayDrafts[idx] || "").trim()}
-                          onClick={() => void handleGradeEssay(idx, q)}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer"
-                        >
-                          {gradingIdx === idx ? (
-                            <Loader2 size={13} className="animate-spin" />
-                          ) : (
-                            <Send size={13} />
-                          )}
-                          <span>{zh ? "AI 批改" : "Grade"}</span>
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        aria-expanded={Boolean(gradeDrawerByIdx[idx])}
+                        onClick={() =>
+                          setGradeDrawerByIdx((prev) => ({
+                            ...prev,
+                            [idx]: !prev[idx],
+                          }))
+                        }
+                        className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-medium cursor-pointer transition-colors ${
+                          gradeDrawerByIdx[idx]
+                            ? "bg-zinc-950 border-zinc-950 text-white"
+                            : "bg-white border-zinc-300 hover:border-zinc-900 text-zinc-800"
+                        }`}
+                      >
+                        <Sparkles size={13} />
+                        <span>{zh ? "AI 評比" : "AI Grading"}</span>
+                      </button>
                       {llmAvailable && isEssay && (
                         <button
                           type="button"
@@ -1343,6 +1415,22 @@ export function QuizPanel({
                       )}
                     </div>
 
+                    <QuestionGradeDrawer
+                      key={`grade-${q.id || idx}`}
+                      open={Boolean(gradeDrawerByIdx[idx])}
+                      onClose={() =>
+                        setGradeDrawerByIdx((prev) => ({ ...prev, [idx]: false }))
+                      }
+                      note={note}
+                      question={q}
+                      userAnswer={essayDrafts[idx] || ""}
+                      lang={lang}
+                      llmAvailable={llmAvailable}
+                      grading={gradingIdx === idx}
+                      locked={freeTextLocked}
+                      onGradeWithApi={() => handleGradeEssay(idx, q)}
+                    />
+
                     {socraticByIdx[idx] && (
                       <div className="rounded-xl border border-zinc-300 bg-white p-4 space-y-2 text-sm">
                         <div className="flex items-center justify-between text-xs font-mono uppercase tracking-wider text-zinc-500">
@@ -1357,17 +1445,19 @@ export function QuizPanel({
                               </span>
                             )}
                         </div>
-                        <p className="text-zinc-800">{socraticByIdx[idx].summary}</p>
+                        <p className="text-zinc-800">
+                          <MathText text={socraticByIdx[idx].summary} />
+                        </p>
                         {socraticByIdx[idx].hint && (
                           <p className="text-xs text-zinc-600">
                             <strong className="text-zinc-900">{zh ? "提示：" : "Hint: "}</strong>
-                            {socraticByIdx[idx].hint}
+                            <MathText text={socraticByIdx[idx].hint} />
                           </p>
                         )}
                         {socraticByIdx[idx].followup_question && (
                           <p className="text-xs font-medium text-zinc-900 bg-zinc-50 border border-zinc-200 rounded-lg px-3 py-2">
                             {zh ? "追問：" : "Follow-up: "}
-                            {socraticByIdx[idx].followup_question}
+                            <MathText text={socraticByIdx[idx].followup_question} />
                           </p>
                         )}
                       </div>
@@ -1394,7 +1484,9 @@ export function QuizPanel({
                             </span>
                           </div>
                         </div>
-                        <p className="text-zinc-700 leading-relaxed">{grade.summary_feedback}</p>
+                        <p className="text-zinc-700 leading-relaxed">
+                          <MathText text={grade.summary_feedback} />
+                        </p>
                         {grade.correct_points.length > 0 && (
                           <div>
                             <div className="text-xs font-semibold tracking-wide text-zinc-500 mb-1">
@@ -1402,7 +1494,7 @@ export function QuizPanel({
                             </div>
                             <ul className="list-disc pl-5 space-y-0.5 text-zinc-700">
                               {grade.correct_points.map((pt, i) => (
-                                <li key={i}>{pt}</li>
+                                <li key={i}><MathText text={pt} /></li>
                               ))}
                             </ul>
                           </div>
@@ -1414,7 +1506,7 @@ export function QuizPanel({
                             </div>
                             <ul className="list-disc pl-5 space-y-0.5 text-zinc-700">
                               {grade.corrections.map((pt, i) => (
-                                <li key={i}>{pt}</li>
+                                <li key={i}><MathText text={pt} /></li>
                               ))}
                             </ul>
                           </div>
@@ -1426,7 +1518,7 @@ export function QuizPanel({
                             </div>
                             <ul className="list-disc pl-5 space-y-0.5 text-zinc-600">
                               {grade.suggestions.map((pt, i) => (
-                                <li key={i}>{pt}</li>
+                                <li key={i}><MathText text={pt} /></li>
                               ))}
                             </ul>
                           </div>
@@ -1444,13 +1536,13 @@ export function QuizPanel({
                         <strong className="text-zinc-950">
                           {zh ? "參考答案：" : "Answer: "}
                         </strong>
-                        {String(q.answer)}
+                        <MathText text={String(q.answer)} />
                       </p>
                     )}
                     {q.reference_points && q.reference_points.length > 0 && (
                       <ul className="list-disc pl-5 space-y-1">
                         {q.reference_points.map((pt, i) => (
-                          <li key={i}>{pt}</li>
+                          <li key={i}><MathText text={pt} /></li>
                         ))}
                       </ul>
                     )}

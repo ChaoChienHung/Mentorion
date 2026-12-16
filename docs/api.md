@@ -89,9 +89,10 @@ Request body（概念）：
 
 ## Multi-LLM Status & Switching
 
-- `GET /api/llm/status`：回傳目前偵測到的各 LLM Provider（`gemini` / `openai` / `anthropic`）、啟用引擎、功能能力開關（`quiz_generation`、`essay_grading`、`study_mentor`、`resource_discovery`、`resource_summarize`）與鎖定原因。
-- `POST /api/llm/model`：儲存供應商模型 ID（`{"provider": "gemini" | "openai" | "anthropic", "model": "..."}`）至本機 `.env.local`，立即生效且不改動 API Key。
-- `POST /api/llm/provider`：執行期切換啟用中的已設定 Provider（`{"provider": "gemini" | "openai" | "anthropic" | "auto"}`）。
+- `GET /api/llm/status`：回傳目前偵測到的各 LLM Provider（`gemini` / `openai` / `anthropic` / `local`）、啟用引擎、功能能力開關（`quiz_generation`、`essay_grading`、`study_mentor`、`resource_discovery`、`resource_summarize`）與鎖定原因。
+- `POST /api/llm/model`：儲存供應商模型 ID（`{"provider": "gemini" | "openai" | "anthropic" | "local", "model": "..."}`）至本機 `.env.local`，立即生效且不改動 API Key。
+- `POST /api/llm/local`：設定或清除本地 OpenAI-compatible LLM（Ollama／LM Studio／vLLM）端點（`{"base_url": "http://localhost:11434/v1", "model?": "qwen2.5:7b", "api_key?": "..."}`；`base_url=""` 清除），寫入本機 `.env.local`（`LOCAL_LLM_BASE_URL` / `LOCAL_LLM_MODEL` / `LOCAL_LLM_API_KEY`）並立即啟用 `local` 策略（支援原生 tool calling 並自動退回 JSON 解析 fallback）。
+- `POST /api/llm/provider`：執行期切換啟用中的已設定 Provider（`{"provider": "gemini" | "openai" | "anthropic" | "local" | "auto"}`）。
 
 ## AI Mentor Research & External Resources（Read-Only Notes）
 
@@ -106,14 +107,16 @@ Request body（概念）：
 
 題目支援選填 1–5 星難度 `difficulty`（整數 `1 | 2 | 3 | 4 | 5`，並向下相容讀取舊字串 `beginner→2`、`medium→3`、`hard→4`）。手動新增可指定，AI 出題會被要求標示；舊題及未標示的題目保留為 null，不會自動推測分級。
 
-`POST /api/quiz/generate` 接受選填 `difficulties?: (1|2|3|4|5)[]`（多選難度目標；空陣列代表不限，並向下相容單選 `difficulty?`）與 `avoid_duplicates`（預設 `true`，自動帶入該筆記最多 100 題既有題幹以避免重複出題）；回傳標籤由模型提供，並非保證符合目標。未提供或空陣列時讓模型按題目判斷。
+`POST /api/quiz/generate` 接受選填 `difficulties?: (1|2|3|4|5)[]`（多選難度目標；空陣列代表不限，並向下相容單選 `difficulty?`）、`avoid_duplicates`（預設 `true`，自動帶入該筆記最多 100 題既有題幹以避免重複出題）、以及選填 `save_standalone?: bool`＋`category?: string`（未綁定筆記時可將生成題目去重後直接存為獨立題目）；回傳標籤由模型提供，並非保證符合目標。未提供或空陣列時讓模型按題目判斷。
 
 ### Prompt Bridge（無 API Key 也能 AI 出題）
 
 - `POST /api/quiz/prompt`：`QuizPromptRequest`（`note_id?`、`title`、`content`、`count` 1–100、`question_types`、`language?`、`prompt_language?`、`difficulties?` 多選 / 相容 `difficulty?`、`related_concepts?`、`avoid_duplicates` 預設 `true`）→ `{ "prompt": str }`。`language` 是題目語言；`prompt_language`（`en`／`zh-Hant`，省略時跟 `language`，沒有對應版本則用英文）只決定 Prompt 說明文字的語言，要求回傳的 JSON 範例與欄位名稱在兩種語言下完全相同。出題規則與 `/api/quiz/generate` 共用（`quiz_engine._question_rules`，中英兩版文字在 `_RULES_TEXT`；Function Calling 固定用英文版）；當 `avoid_duplicates=true` 時會自動帶入該筆記最多 100 題既有題目避免重複或換句話說（設為 `false` 則不帶入，方便用不同題型重考同一批概念），但要求模型直接回覆 `{"questions": [...]}` JSON，而非呼叫 Function。內容空白回 `400`。
-- `POST /api/quiz/parse`：`QuizParseRequest`（`note_id?`、`text`、`save`）。`text` 是外部 LLM 的整段回答，可包在 ```` ```json ```` 區塊或前後有說明文字；接受 `{"questions": [...]}` 或直接的題目陣列；填空題除 `___` + `blanks` 外也接受 `{{答案}}` 標記。每題以 `QuizQuestionItem` 驗證（`source` 為 `llm`）。任何一題錯就整批拒絕：`422`，`{ detail: message, code: "validation_error", issues: [{ index, field, message }] }`（`index` 為 1 起算題號，`null` 表示整段回答）。`save=false` 只回傳預覽 `QuizParseResponse { questions }`；`save=true` 需 `note_id`（缺少 `400`、找不到 `404`），經 `append_questions_for_note` 去重後存入集中題庫，回傳 `{ questions: 新增的題目, added, skipped }`。
+- `POST /api/quiz/parse`：`QuizParseRequest`（`note_id?`、`text`、`save`、`standalone?`、`category?`）。`text` 是外部 LLM 的整段回答，可包在 ```` ```json ```` 區塊或前後有說明文字；接受 `{"questions": [...]}` 或直接的題目陣列；填空題除 `___` + `blanks` 外也接受 `{{答案}}` 標記。每題以 `QuizQuestionItem` 驗證（`source` 為 `llm`）。任何一題錯就整批拒絕：`422`，`{ detail: message, code: "validation_error", issues: [{ index, field, message }] }`（`index` 為 1 起算題號，`null` 表示整段回答）。`save=false` 只回傳預覽 `QuizParseResponse { questions }`；`save=true` 需提供 `note_id`（經 `append_questions_for_note` 去重存入）或帶 `standalone=true`＋選填 `category`（經 `append_standalone_questions` 去重存為獨立題目；兩者皆缺回 `400`、筆記找不到回 `404`），回傳 `{ questions: 新增的題目, added, skipped }`。
 - `POST /api/quiz/explain-prompt`：`QuestionExplainRequest`（`note_id?`、`title`、`content?`、`question_type`、`prompt`、`options`、`correct_answer`、`user_answer`、`is_correct?`、`existing_explanation`、`followup_question`、`language?`）→ `{ "prompt": str }`。免 API Key 即可組合含題目、所有選項、正答、使用者作答與選填追問／筆記上下文的深度解題 Prompt（當 `content` 留空且帶 `note_id` 時自動由資料庫補入該筆記內容）。
 - `POST /api/quiz/explain`：`QuestionExplainRequest` → `{ "explanation": str }`。經由 `BaseLLMProvider.generate_text` 即時生成單題深度解析，支援在前端渲染 Markdown 與 LaTeX；無可用 API Key 回 `503`。
+- `POST /api/quiz/grade-essay-prompt`：`EssayGradeRequest`（`note_id?`、`title?`、`content?`、`prompt`、`user_answer`、`reference_answer?`、`reference_points?`、`language?`）→ `{ "prompt": str }`。免 API Key 即可組合含題目、參考答案／要點、學生作答與筆記上下文的 0–5 分制 AI 評比 Prompt（當 `content` 留空且帶 `note_id` 時自動由資料庫補入筆記）。
+- `POST /api/quiz/grade-essay`：`EssayGradeRequest` → `EssayGradeResponse`（`score` 0–5、`is_correct`、`correct_points`、`corrections`、`suggestions`、`summary_feedback`）。透過 `BaseLLMProvider` Tool Calling 即時批改簡答／開放／申論題並寫入復習紀錄；無可用 API Key 回 `503`。
 - `POST /api/coach/remediate-prompt`：`RemediateRequest`（`note_id`、`missed_prompt`、`user_answer?`、`gap_notes?`、`count` 1–10、`language?`）→ `{ "prompt": str }`。免 API Key 的弱點補強 Prompt Bridge：載入所屬筆記與最多 100 題既有題目去重，產生要求外部 LLM 回覆 `{"questions": [...]}` JSON 的補強出題 Prompt，回覆可直接經 `POST /api/quiz/parse`（`save=true`）存入題庫。
 
 ### 筆記 AI 結構化整理（Note Structuring + Prompt Bridge）

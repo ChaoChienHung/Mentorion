@@ -18,7 +18,8 @@ import { DifficultyPicker } from "./DifficultyPicker";
 type AiQuestionType = QuizQuestion["type"];
 
 interface AiQuestionPanelProps {
-  note: Note;
+  note?: Note | null;
+  category?: string;
   lang: MentorionLang;
   llmAvailable: boolean;
   defaultType: AiQuestionType;
@@ -38,9 +39,20 @@ const QUICK_COUNTS = [3, 5, 10, 15, 20];
  * 2. Prompt Bridge：產生 Prompt（/api/quiz/prompt）貼到任何 LLM，回答貼回後由後端解析驗證（/api/quiz/parse），
  *    先預覽，確認後再存入題庫。
  */
-export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficulty, existingQuestionCount, onCreated }: AiQuestionPanelProps) {
+export function AiQuestionPanel({
+  note,
+  category,
+  lang,
+  llmAvailable,
+  defaultType,
+  difficulty,
+  existingQuestionCount,
+  onCreated,
+}: AiQuestionPanelProps) {
   const zh = lang === "zh-Hant";
+  const isStandalone = !note;
   const { showToast } = useToast();
+  const [standaloneContent, setStandaloneContent] = useState("");
   const [types, setTypes] = useState<AiQuestionType[]>([defaultType]);
   const [countInput, setCountInput] = useState("3");
   const parsedPromptCount = parseDigitCount(countInput, 1, 100, 1);
@@ -76,18 +88,25 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
     setIssues([]);
   };
 
-  const existingCount = existingQuestionCount ?? note.question_ids?.length ?? 0;
+  const existingCount = isStandalone ? 0 : (existingQuestionCount ?? note?.question_ids?.length ?? 0);
   const includedCount = Math.min(existingCount, 100);
 
+  const effectiveTitle = note
+    ? note.title
+    : category?.trim() || (zh ? "獨立題目" : "Standalone Questions");
+  const effectiveContent = note ? note.content : standaloneContent.trim();
+  const canGenerate = !isStandalone || Boolean(effectiveContent);
+  const cleanCategory = isStandalone ? category?.trim() || null : null;
+
   const request = {
-    note_id: note.id,
-    title: note.title,
-    content: note.content,
+    note_id: note ? note.id : null,
+    title: effectiveTitle,
+    content: effectiveContent,
     count: parsedPromptCount,
     question_types: types,
     difficulties: targetDifficulties,
     language: questionLang,
-    avoid_duplicates: avoidDuplicates,
+    avoid_duplicates: !isStandalone && avoidDuplicates,
   };
 
   const post = async (url: string, body: unknown) => {
@@ -101,10 +120,15 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
   };
 
   const generateWithApi = async () => {
+    if (!canGenerate) return;
     reset();
     setBusy("api");
     try {
-      const { ok, data } = await post("/api/quiz/generate", { ...request, count: parsedApiCount });
+      const { ok, data } = await post("/api/quiz/generate", {
+        ...request,
+        count: parsedApiCount,
+        ...(isStandalone ? { save_standalone: true, category: cleanCategory } : {}),
+      });
       if (!ok) throw new Error(readApiError(data, zh ? "AI 生成題目失敗" : "Failed to generate questions").message);
       const n = Array.isArray(data.questions) ? data.questions.length : 0;
       setSuccess(zh ? `已由 AI 生成 ${n} 題並加入題庫` : `Generated ${n} question(s) and saved to the bank`);
@@ -117,6 +141,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
   };
 
   const buildPrompt = async () => {
+    if (!canGenerate) return;
     reset();
     if (copiedTimerRef.current !== null) {
       window.clearTimeout(copiedTimerRef.current);
@@ -165,7 +190,12 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
     reset();
     setBusy(save ? "save" : "parse");
     try {
-      const { ok, data } = await post("/api/quiz/parse", { note_id: note.id, text: reply, save });
+      const { ok, data } = await post("/api/quiz/parse", {
+        note_id: note ? note.id : null,
+        ...(isStandalone ? { standalone: true, category: cleanCategory } : {}),
+        text: reply,
+        save,
+      });
       if (!ok) {
         const detail = readApiError(data, zh ? "解析失敗" : "Parsing failed");
         setIssues(detail.issues);
@@ -199,6 +229,25 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
 
   return (
     <div className="space-y-4 rounded-2xl border border-zinc-200/80 bg-zinc-50/70 shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-5">
+      {isStandalone && (
+        <div className="space-y-2">
+          <label className="text-xs font-semibold tracking-wide text-zinc-500 block">
+            {zh ? "出題素材 / 主題說明" : "Source Material / Topic"}
+          </label>
+          <textarea
+            rows={4}
+            value={standaloneContent}
+            onChange={(e) => setStandaloneContent(e.target.value)}
+            placeholder={
+              zh
+                ? "貼上學習內容、摘要、原文或想考的主題說明（必填，AI 將依此出題）..."
+                : "Paste study material, excerpt, or describe the topic to generate questions from..."
+            }
+            className={`${inputClass} bg-white`}
+          />
+        </div>
+      )}
+
       <div className="space-y-2">
         <span className="text-xs font-semibold tracking-wide text-zinc-500 block">
           {zh ? "AI 出題的題型（可多選）" : "Question types (multi-select)"}
@@ -290,6 +339,7 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
 
       <DifficultyPicker lang={lang} value={targetDifficulties} onChange={setTargetDifficulties} />
 
+      {!isStandalone && (
       <button
         type="button"
         role="checkbox"
@@ -320,12 +370,13 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
           </span>
         </span>
       </button>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative group">
           <button
             type="button"
-            disabled={!llmAvailable || busy !== ""}
+            disabled={!llmAvailable || !canGenerate || busy !== ""}
             onClick={() => void generateWithApi()}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer shadow-xs transition-all"
           >
@@ -335,14 +386,21 @@ export function AiQuestionPanel({ note, lang, llmAvailable, defaultType, difficu
         </div>
         <button
           type="button"
-          disabled={busy !== ""}
+          disabled={!canGenerate || busy !== ""}
           onClick={() => void buildPrompt()}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-200/90 bg-white hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 text-zinc-900 text-xs font-medium cursor-pointer shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-200/90 bg-white hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 disabled:cursor-not-allowed text-zinc-900 text-xs font-medium cursor-pointer shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all"
         >
           {busy === "prompt" ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}
           <span>{zh ? "產生 Prompt（貼到任何 LLM）" : "Build prompt for any LLM"}</span>
         </button>
       </div>
+      {!canGenerate && (
+        <p className="text-[11px] text-zinc-500">
+          {zh
+            ? "請先在上方輸入出題素材或主題說明，即可透過 LLM API 或 Prompt Bridge 出題。"
+            : "Enter source material or a topic above to generate questions via LLM API or Prompt Bridge."}
+        </p>
+      )}
       {!llmAvailable && (
         <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
           <Lock size={11} className="shrink-0" />

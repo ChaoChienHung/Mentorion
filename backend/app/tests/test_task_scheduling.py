@@ -1146,6 +1146,8 @@ def test_stats_completed_series_and_multi_genre_filter():
         assert multi_stats["totalQuestionsAnswered"] == 1
         assert multi_stats["selectedGenres"] == ["Caching", "Computer Vision"]
         assert len(multi_stats["genreStats"]) == 2
+        assert all(isinstance(row["completedRevision"], int) for row in multi_stats["genreStats"])
+        assert sum(row["completedRevision"] for row in all_stats["genreStats"]) == all_stats["totalCompletedRevision"]
     finally:
         app.dependency_overrides.clear()
 

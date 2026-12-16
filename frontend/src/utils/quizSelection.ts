@@ -237,3 +237,21 @@ export function isFillInBlankCorrect(input: string, expected: string): boolean {
     (variant) => normalizeBlankAnswer(variant) === normInput,
   );
 }
+
+/** Extracts reference answer and reference points/rubric for free-text grading. */
+export function resolveFreeTextReference(q: QuizQuestion): {
+  reference_answer: string;
+  reference_points: string[];
+} {
+  const reference_answer =
+    q.type === "short_answer" && q.answer !== undefined && q.answer !== null
+      ? String(q.answer).trim()
+      : "";
+  const reference_points =
+    q.reference_points && q.reference_points.length > 0
+      ? q.reference_points
+      : q.rubric && q.rubric.length > 0
+        ? q.rubric
+        : [];
+  return { reference_answer, reference_points };
+}

@@ -966,6 +966,7 @@ def get_stats(
     activity_by_date: dict[str, dict[str, Any]] = {}
     completed_tasks_by_note: dict[int, int] = {}
     completed_new_by_note: dict[int, int] = {}
+    completed_revision_by_note: dict[int, int] = {}
     completed_practice_by_note: dict[int, int] = {}
     overdue_by_note: dict[int, int] = {}
 
@@ -993,6 +994,10 @@ def get_stats(
             if act_date == today_str:
                 today_load_revision += 1
                 today_due_rev_completed += 1
+            if c.note_id is not None:
+                completed_revision_by_note[c.note_id] = (
+                    completed_revision_by_note.get(c.note_id, 0) + 1
+                )
         elif c.task_type == "practice":
             completed_practice += 1
             if act_date == today_str:
@@ -1105,6 +1110,7 @@ def get_stats(
                 "totalNotes": 0,
                 "completedSeries": 0,
                 "completedNew": 0,
+                "completedRevision": 0,
                 "completedPractice": 0,
                 "overdueCount": 0,
                 "completedTasks": 0,
@@ -1114,6 +1120,7 @@ def get_stats(
         entry["totalNotes"] += 1
         entry["completedSeries"] += completed_series_by_note.get(n.id, 0)
         entry["completedNew"] += completed_new_by_note.get(n.id, 0)
+        entry["completedRevision"] += completed_revision_by_note.get(n.id, 0)
         entry["completedPractice"] += completed_practice_by_note.get(n.id, 0)
         entry["overdueCount"] += overdue_by_note.get(n.id, 0)
         entry["completedTasks"] += completed_tasks_by_note.get(n.id, 0)
