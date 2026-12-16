@@ -2,10 +2,10 @@
 
 ## 快照（Snapshot）
 
-- Updated: 2026-12-15. Branch: `main`.
-- Stopping point: (1) 完成「AI 結構化整理」雙軌流程、`Soft Studio Minimal` 介面元件與 375px 手機版月曆格線修正；(2) 完成前後端架構重構（`routes.py` 拆為 7 個領域路由 + Schemas SSOT；`App.tsx` 拆出 4 大視圖 + `React.lazy()` + 動態 `firebase` import + `typescript-eslint`）；(3) 完成分類 suffix 顯示、`mentorion.*` 原生 ID 命名空間隔離與外部 Vault 防撞守衛、僅限本機自建筆記的就地編輯（`PATCH /api/library/notes/{note_id}` + `is_editable`），以及後端 SSOT 的「**今日學習量（Study Load）**」（`New +2 pt`、`Revision +1 pt`、`Practice +1 pt`，取代寫死 `5.0 pt` 進度條並以實際完成日計算）。
-- 驗證狀態：`./venv/bin/python -m pytest backend/app/tests`（148 passed）、`npx tsc --noEmit`、`npm run lint`（0 errors）、`npm run build` 全部通過；即時瀏覽器互動檢查（桌面／375px）因本機未開啟 Chrome remote debugging（`DevToolsActivePort`）暫未執行。
-- Working tree: 已整理並推送本次更新；作者原有的 `REVIEW.md`、`TODO.md`、`tools/check_docs.py` 未更動、留於本地工作區。
+- Updated: 2026-12-16. Branch: `main`.
+- Stopping point: 題庫改存 SQLite（`questions` / `note_questions`，啟動時一次性匯入 `questions.json` 並改名 `.migrated`），新增不綁筆記的 `/api/questions*` 端點與主導覽「題庫」頁（`QuestionBankView`）；`UnlinkedQuestionsModal` 已移除。細節與驗收重點見 `REVIEW.md` 2026-12-16 項。
+- 驗證狀態：`pytest` 172 passed、`npx tsc --noEmit`、`npm run lint`、`npm run build` 通過；瀏覽器以 Vault 副本（scratchpad，:8010／:5180）桌面與 375px 操作過題庫主要流程。作者 Vault 已在執行中的 `--reload` 後端完成匯入（941 題，與備份逐欄比對無差異）。
+- Working tree: 題庫變更尚未 commit。
 
 ## 進行中工作（In-progress work）
 

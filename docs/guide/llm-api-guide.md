@@ -65,7 +65,7 @@ Backend Domain Layer
    ├── backend/app/core/ai_client.py      → create_gemini_client() (google.genai.Client)
    ├── backend/app/domain/quiz_engine.py  → Function Calling 出題與批改
    ├── backend/app/schemas/quiz.py        → Pydantic Schema SSOT
-   └── backend/app/domain/question_bank.py → 集中題庫 data/questions.json 與去重
+   └── backend/app/domain/question_bank.py → 集中題庫（SQLite questions / note_questions）與去重
 ```
 
 ---
@@ -88,7 +88,7 @@ Mentorion **不依賴自由文本 JSON 解析**，而是強制模型呼叫宣告
 
 ### 3.3 五大 Study Coach Function Calling 工具（`backend/app/domain/study_coach.py`）
 
-所有工具皆只讀寫 Mentorion 自己的 SQLite 與 `data/questions.json`，絕不修改外部 Markdown Vault：
+所有工具皆只讀寫 Mentorion 自己的 SQLite（含題庫），絕不修改外部 Markdown Vault：
 
 | 工具名稱 | 對應 API | 用途 |
 | :--- | :--- | :--- |

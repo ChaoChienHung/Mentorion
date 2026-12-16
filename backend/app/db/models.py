@@ -1,6 +1,8 @@
 from .base import Base
 from sqlalchemy.types import JSON
-from sqlalchemy import Column, Integer, String, Float, ForeignKey, Boolean
+from sqlalchemy import Column, Integer, String, Float, ForeignKey, Boolean, Text
+from sqlalchemy import literal_column
+from sqlalchemy.orm import object_session
 
 class Item(Base):
     __tablename__ = "items"
@@ -40,7 +42,9 @@ class Note(Base):
     source_id = Column(Integer, ForeignKey("schema_sources.id", ondelete="SET NULL"), nullable=True)
     source_doc_id = Column(String, nullable=True, index=True)
     file_path = Column(String, nullable=True)
-    question_ids = Column(JSON, nullable=False, default=list)
+    # Legacy pre-DB-bank mirror of linked question IDs; read only by the one-time
+    # questions.json import. Links now live in `note_questions` (see `question_ids`).
+    legacy_question_ids = Column("question_ids", JSON, nullable=False, default=list)
     title = Column(String, nullable=False, index=True)
     content = Column(String, nullable=False, default="")
     category = Column(String, nullable=False, default="Other")
@@ -53,6 +57,49 @@ class Note(Base):
     ease_factor = Column(Float, nullable=False, default=2.5)
     interval_days = Column(Integer, nullable=False, default=0)
     repetitions = Column(Integer, nullable=False, default=0)
+
+    @property
+    def question_ids(self) -> list[str]:
+        """Ordered question IDs linked to this note, read live from `note_questions`."""
+        session = object_session(self)
+        if session is None or self.id is None:
+            return []
+        rows = (
+            session.query(NoteQuestion.question_id)
+            .join(Question, Question.id == NoteQuestion.question_id)
+            .filter(NoteQuestion.note_id == self.id)
+            .order_by(literal_column("questions.rowid").asc())
+            .all()
+        )
+        return [row[0] for row in rows]
+
+
+class Question(Base):
+    """First-class question bank row. `payload` stores the validated QuizQuestionItem body;
+    note links live only in `note_questions` (SSOT for `note_ids` / `owner_note_id`)."""
+
+    __tablename__ = "questions"
+
+    id = Column(String, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, server_default="1", index=True)
+    type = Column(String, nullable=False, index=True)
+    prompt = Column(Text, nullable=False)
+    category = Column(String, nullable=True, index=True)
+    difficulty = Column(Integer, nullable=True)
+    source = Column(String, nullable=False, default="llm")
+    payload = Column(JSON, nullable=False, default=dict)
+    created_at = Column(String, nullable=False)
+    updated_at = Column(String, nullable=False)
+
+
+class NoteQuestion(Base):
+    """Ordered many-to-many link; the lowest `position` is the question's owner note."""
+
+    __tablename__ = "note_questions"
+
+    note_id = Column(Integer, ForeignKey("notes.id", ondelete="CASCADE"), primary_key=True, index=True)
+    question_id = Column(String, ForeignKey("questions.id", ondelete="CASCADE"), primary_key=True, index=True)
+    position = Column(Integer, nullable=False, default=0)
 
 class Task(Base):
     __tablename__ = "tasks"

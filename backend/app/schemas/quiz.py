@@ -319,6 +319,8 @@ class QuizPoolRequest(BaseModel):
     note_ids: List[int] = Field(default_factory=list)
     include_unlinked: bool = False
     categories: List[str] = Field(default_factory=list)
+    # When non-empty, the pool is exactly these questions (Question Bank "practice selected").
+    question_ids: List[str] = Field(default_factory=list)
 
 
 class QuestionLinksUpdateRequest(BaseModel):
@@ -388,3 +390,82 @@ class QuestionExplainPromptResponse(BaseModel):
 class QuestionExplainResponse(BaseModel):
     explanation: str
 
+
+
+# ---------------------------------------------------------------------------
+# Question Bank (note-independent management)
+# ---------------------------------------------------------------------------
+
+QuestionBankLinkFilter = Literal["all", "linked", "unlinked"]
+QuestionBankMasteryFilter = Literal["all", "unseen", "weak", "fair", "mastered"]
+QuestionBankSort = Literal["newest", "oldest", "mastery_asc", "mastery_desc"]
+
+
+class QuestionBankLinkedNote(BaseModel):
+    id: int
+    title: str
+    category: Optional[str] = None
+
+
+class QuestionBankEntry(BaseModel):
+    question: QuizQuestionItem
+    effective_category: str
+    linked_notes: List[QuestionBankLinkedNote] = Field(default_factory=list)
+    mastery_score: Optional[int] = None
+    attempts: int = 0
+    correct_count: int = 0
+    last_practiced_at: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class QuestionBankFacetCount(BaseModel):
+    value: str
+    count: int
+
+
+class QuestionBankNoteFacet(BaseModel):
+    id: int
+    title: str
+    count: int
+
+
+class QuestionBankFacets(BaseModel):
+    categories: List[QuestionBankFacetCount] = Field(default_factory=list)
+    notes: List[QuestionBankNoteFacet] = Field(default_factory=list)
+    types: List[QuestionBankFacetCount] = Field(default_factory=list)
+    unlinked_count: int = 0
+
+
+class QuestionBankListResponse(BaseModel):
+    total: int
+    count: int
+    items: List[QuestionBankEntry]
+    facets: QuestionBankFacets
+
+
+class QuestionContentUpdateRequest(QuestionPayloadBase):
+    category: Optional[str] = None
+
+
+class QuestionBatchUpdateRequest(BaseModel):
+    question_ids: List[str] = Field(..., min_length=1)
+    category: Optional[str] = None
+    note_ids: Optional[List[int]] = None
+    link_mode: Literal["set", "add", "remove"] = "set"
+
+    @model_validator(mode="after")
+    def require_change(self) -> "QuestionBatchUpdateRequest":
+        if self.note_ids is None and not (self.category and self.category.strip()):
+            raise ValueError("Provide a category and/or note_ids to update")
+        return self
+
+
+class QuestionBatchDeleteRequest(BaseModel):
+    question_ids: List[str] = Field(..., min_length=1)
+
+
+class QuestionBatchResponse(BaseModel):
+    ok: bool = True
+    updated_count: int = 0
+    deleted_count: int = 0

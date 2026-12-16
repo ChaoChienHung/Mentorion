@@ -110,6 +110,52 @@ export interface QuizQuestion {
   mastery_score?: number;
 }
 
+/** Mirrors backend `schemas/quiz.py` QuestionBank* models (GET /api/questions). */
+export interface QuestionBankLinkedNote {
+  id: number;
+  title: string;
+  category?: string | null;
+}
+
+export interface QuestionBankEntry {
+  question: QuizQuestion;
+  effective_category: string;
+  linked_notes: QuestionBankLinkedNote[];
+  mastery_score: number | null;
+  attempts: number;
+  correct_count: number;
+  last_practiced_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface QuestionBankFacetCount {
+  value: string;
+  count: number;
+}
+
+export interface QuestionBankListResponse {
+  total: number;
+  count: number;
+  items: QuestionBankEntry[];
+  facets: {
+    categories: QuestionBankFacetCount[];
+    notes: { id: number; title: string; count: number }[];
+    types: QuestionBankFacetCount[];
+    unlinked_count: number;
+  };
+}
+
+export type QuestionBankLinkFilter = "all" | "linked" | "unlinked";
+export type QuestionBankMasteryFilter = "all" | "unseen" | "weak" | "fair" | "mastered";
+export type QuestionBankSort = "newest" | "oldest" | "mastery_asc" | "mastery_desc";
+
+/** Pre-applied filter when another view opens the Question Bank tab. */
+export interface QuestionBankInitialFilter {
+  link?: QuestionBankLinkFilter;
+  noteId?: number;
+}
+
 export interface QuestionMasteryItem {
   mastery_score: number;
   attempts: number;

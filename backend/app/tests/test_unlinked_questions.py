@@ -12,7 +12,7 @@ from backend.app.tests.test_task_scheduling import _make_test_client
 
 def _setup_api(tmp_path, monkeypatch):
     bank_path = tmp_path / "questions.json"
-    monkeypatch.setattr(qb_domain, "DEFAULT_QUESTION_BANK_PATH", bank_path)
+    monkeypatch.setattr(qb_domain, "LEGACY_QUESTION_BANK_PATH", bank_path)
     client, SessionLocal = _make_test_client()
     return client, SessionLocal, bank_path
 
@@ -69,7 +69,7 @@ def test_delete_note_unlinks_questions_and_preserves_mastery_and_consistency(tmp
 
         db = SessionLocal()
         try:
-            assert qb_domain.verify_bidirectional_consistency(db, bank_path) == []
+            assert qb_domain.verify_question_links(db) == []
             m = db.query(DBQuestionMastery).filter(DBQuestionMastery.question_id == q1_id).first()
             assert m is not None and m.note_id is None and m.mastery_score == 1
         finally:
@@ -109,7 +109,7 @@ def test_reassign_unlinked_questions_migrates_mastery_and_attempts(tmp_path, mon
 
         db = SessionLocal()
         try:
-            assert qb_domain.verify_bidirectional_consistency(db, bank_path) == []
+            assert qb_domain.verify_question_links(db) == []
             m = db.query(DBQuestionMastery).filter(DBQuestionMastery.question_id == q_id).first()
             a = db.query(DBQuestionAttempt).filter(DBQuestionAttempt.question_id == q_id).first()
             assert m is not None and m.note_id == target_id
@@ -137,7 +137,7 @@ def test_delete_unlinked_questions_clears_bank_and_mastery(tmp_path, monkeypatch
 
         db = SessionLocal()
         try:
-            assert qb_domain.load_question_bank(bank_path) == []
+            assert qb_domain.load_question_bank(db) == []
             assert db.query(DBQuestionMastery).filter(DBQuestionMastery.question_id == q_id).count() == 0
         finally:
             db.close()
@@ -145,7 +145,7 @@ def test_delete_unlinked_questions_clears_bank_and_mastery(tmp_path, monkeypatch
         app.dependency_overrides.clear()
 
 
-def test_list_unlinked_self_heals_dangling_owner_ids(tmp_path, monkeypatch):
+def test_legacy_json_import_turns_dangling_owner_into_unlinked(tmp_path, monkeypatch):
     client, SessionLocal, bank_path = _setup_api(tmp_path, monkeypatch)
     try:
         bank_path.write_text(
@@ -169,6 +169,16 @@ def test_list_unlinked_self_heals_dangling_owner_ids(tmp_path, monkeypatch):
             encoding="utf-8",
         )
 
+        db = SessionLocal()
+        try:
+            assert qb_domain.import_legacy_question_bank(db, bank_path) == 1
+            # Idempotent: the JSON file is renamed and the table is no longer empty.
+            assert qb_domain.import_legacy_question_bank(db, bank_path) == 0
+        finally:
+            db.close()
+        assert not bank_path.exists()
+        assert (tmp_path / "questions.json.migrated").exists()
+
         res = client.get("/api/questions/unlinked").json()
         assert res["count"] == 1
         q = res["questions"][0]
@@ -179,7 +189,7 @@ def test_list_unlinked_self_heals_dangling_owner_ids(tmp_path, monkeypatch):
 
         db = SessionLocal()
         try:
-            assert qb_domain.verify_bidirectional_consistency(db, bank_path) == []
+            assert qb_domain.verify_question_links(db) == []
         finally:
             db.close()
     finally:
@@ -204,7 +214,7 @@ def test_unlink_single_question_from_note(tmp_path, monkeypatch):
         try:
             note = db.get(DBNote, n_id)
             assert note.question_ids == []
-            assert qb_domain.verify_bidirectional_consistency(db, bank_path) == []
+            assert qb_domain.verify_question_links(db) == []
         finally:
             db.close()
     finally:
@@ -286,7 +296,7 @@ def test_first_class_standalone_and_multi_note_question_lifecycle(tmp_path, monk
 
         db = SessionLocal()
         try:
-            assert qb_domain.verify_bidirectional_consistency(db, bank_path) == []
+            assert qb_domain.verify_question_links(db) == []
         finally:
             db.close()
 
@@ -313,7 +323,7 @@ def test_first_class_standalone_and_multi_note_question_lifecycle(tmp_path, monk
 
         db = SessionLocal()
         try:
-            assert qb_domain.verify_bidirectional_consistency(db, bank_path) == []
+            assert qb_domain.verify_question_links(db) == []
         finally:
             db.close()
     finally:

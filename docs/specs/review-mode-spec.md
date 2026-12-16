@@ -9,7 +9,7 @@
 | 層級 | 權責 | 資料來源 | 核心規則 |
 | --- | --- | --- | --- |
 | **任務層（Task-Level Schedule）** | 決定某篇筆記「何時」該出現在 Calendar 複習 | `notes`、`tasks`、`review_logs`（SQLite） | Pattern A（`2ⁿ`）、Pattern B（`3ⁿ`）、Pattern C（SM-2）；每篇筆記最多一筆未完成 Revision；`≥ 365` 天畢業；`Practice` 為單次 +1 pt 不改排程 |
-| **單題層（Question-Level Mastery & Pool）** | 決定進入測驗時「抽哪些題目、怎麼排序」 | `questions.json` + `question_mastery` / `question_attempts`（SQLite） | 題目不綁定筆記的 `2ⁿ / 3ⁿ` pattern；純對 `+1` / 錯 `-1`（`0–5`）；按提交批次寫入；依 `last_practiced_at` 與熟練度過濾／排序當日可複習題目池 |
+| **單題層（Question-Level Mastery & Pool）** | 決定進入測驗時「抽哪些題目、怎麼排序」 | `questions` / `note_questions` + `question_mastery` / `question_attempts`（SQLite） | 題目不綁定筆記的 `2ⁿ / 3ⁿ` pattern；純對 `+1` / 錯 `-1`（`0–5`）；按提交批次寫入；依 `last_practiced_at` 與熟練度過濾／排序當日可複習題目池 |
 
 ---
 
@@ -60,7 +60,7 @@
 
 ### 3.2 單題熟練度啟發式與逐題即時寫入
 
-- 單題熟練度記錄於 SQLite `question_mastery` 與 `question_attempts`（絕不寫入唯讀外部 vault 或污染 `questions.json`）。
+- 單題熟練度記錄於 SQLite `question_mastery` 與 `question_attempts`（絕不寫入唯讀外部 vault，也不寫進題目本身的 `questions` 資料列）。
 - **純對錯啟發式（`0–5`）**：
   - 答對（選擇／是非／填空正確、簡答／開放／申論題 AI 判定 `is_correct == true`，或無 LLM 時／直接查看答案後自評「答對」）：`mastery_score = min(5, mastery_score + 1)`。
   - 答錯（或 AI 判定 `is_correct == false`、自由作答自評「未熟」）：`mastery_score = max(0, mastery_score - 1)`。
@@ -88,7 +88,7 @@
 ### 4.2 逐題綜合強化練習（Interleaved Recall）
 
 - **入口與目標**：位於左側主導覽列「綜合強化練習（Interleaved Recall）」獨立分頁，允許使用者一次勾選**多篇筆記／多個待辦任務**、**未連結／獨立題目池**與多種題型，打破單一任務邊界進行跨主題交錯練習。
-- **一等公民題目模型（`note_ids: int[]` + `category` 兜底）**：每道題目在集中題庫 `questions.json` 中皆為獨立實體，可連結 `0..N` 篇筆記（`note_ids`，並同步維護 `owner_note_id` 供舊端點相容）；跨多篇筆記的題目在綜合練習會自動依題目 ID 去重且只保留單一份 `question_mastery`；`note_ids` 為空時以題目自身的 `category`（解除連結時自動繼承原筆記分類）作為歸類依據，可透過綜合練習的「未連結／獨立題目」來源卡直接納入練習與更新熟練度。
+- **一等公民題目模型（`note_ids: int[]` + `category` 兜底）**：每道題目都是 SQLite `questions` 資料表中的獨立實體，可連結 `0..N` 篇筆記；連結只存在 `note_questions`（`position` 最小者為 owner），`note_ids`、`owner_note_id` 與 `Note.question_ids` 都從它推導，不再有需要雙向同步的副本；跨多篇筆記的題目在綜合練習會自動依題目 ID 去重且只保留單一份 `question_mastery`；`note_ids` 為空時以題目自身的 `category`（解除連結時自動繼承原筆記分類）作為歸類依據，可透過綜合練習的「未連結／獨立題目」來源卡直接納入練習與更新熟練度。新增獨立題目統一在題庫頁（§4.3）。
 - **題目池組合**：
   - 呼叫 `POST /api/quiz/pool` 彙整選定筆記的題目與單題熟練度，依 `last_practiced_at` + `mastery_score` 過濾出當日可複習的題目池，合併後洗牌或依熟練度優先排序。
   - 若該筆記目前綁定有 Revision 任務，題卡顯示其對應排程 Pattern（Pattern A `2ⁿ` / Pattern B `3ⁿ` / Pattern C `SM-2`）；若無 Revision 任務，則顯示 `SM-2`，題卡同時標註來源筆記名稱。
@@ -96,12 +96,13 @@
   - 作答期間每題已透過 `POST /api/questions/attempt` 即時更新各題真正所屬筆記的 `question_attempts` 與 `question_mastery`；按「完成本次測驗」後彙整本輪準確率與 Stats 分佈（僅對尚未入帳的題目以 `attempts/batch` 補送），整輪結束後才將任務計為完成。
   - 提交後一鍵於 Calendar 寫入一筆今日已完成的 `Practice` 任務（`note_id: null`，標示為「綜合強化練習 · Interleaved Recall」，計入 `+1 pt`，且不污染筆記庫目錄或 `totalNotes`），不改動各筆記既有的 Revision 排程日期。
 
-### 4.3 集中題庫管理模式（Question Bank Manager）
+### 4.3 集中題庫管理模式（Question Bank）
 
-- **入口位置**：閱讀頁側欄「題庫管理」與 `RevisionCardModal` 工具列「題庫」，開啟黑白極簡 `QuestionBankManagerModal`。
+- **題庫頁（主導覽「題庫」，`QuestionBankView`）**：和筆記庫同級的一等入口，以題目而非筆記為單位管理整個題庫（`GET /api/questions`）。可依分類、筆記、連結狀態、題型、熟練度與關鍵字篩選並排序；逐題編輯內容（已連結或未連結皆可，`PUT /api/questions/{id}`）、改筆記連結、刪除；多選後批次改分類、設定／加入／移除筆記連結、刪除，或直接「練習所選」（`POST /api/quiz/pool` 帶 `question_ids`，沿用 `QuizSetupPanel` + `QuizPanel`）。新增題目（含不連結任何筆記的獨立題目）與匯出整個題庫（JSON／CSV／Markdown）也在這裡。
+- **單篇筆記的題目管理（捷徑）**：閱讀頁側欄「題庫管理」與 `RevisionCardModal` 工具列「題庫」開啟 `QuestionBankManagerModal`，只列出這篇筆記的題目；編輯同樣走 `PUT /api/questions/{id}`。
 - **完整 CRUD 與 AI 擴充**：支援依關鍵字與題型篩選現有題目、編輯既有題目（題目敘述、選項、正解、填空挖空、參考要點、補充解析、1–5★ 難度）、刪除題目（同步清理該題 `question_mastery`，保留歷史統計），以及手動新增或依題型 AI 生成題目。
-- **唯讀外部 Vault 保護**：所有題目查詢、修改與刪除透過 `GET / PUT / DELETE /api/notes/{note_id}/questions` 直接讀寫 Mentorion 集中題庫 `questions.json` 與 SQLite `note.question_ids`，絕不寫入外部 Markdown Vault。
-- **未連結題目隔離區（Unlinked Questions）**：當筆記被刪除（`DELETE /api/notes/{id}` 或 `DELETE /api/library/notes/{note_id}`）或單題執行解除連結（`POST /api/notes/{note_id}/questions/{question_id}/unlink`）時，題目不會靜默變成死指標或遺失熟練度，而是主動轉為 `owner_note_id: null`、保留 `former_note_title` / `former_source_doc_id` 並隔離於未連結區（不混入筆記複習測驗）。使用者可於閱讀頁「未連結題目隔離區（`UnlinkedQuestionsModal`）」檢視、批次分配給其他目標筆記（同步遷移 `question_mastery` 與 `question_attempts` 的 `note_id`），或確認過時後永久刪除。
+- **唯讀外部 Vault 保護**：所有題目查詢、修改與刪除只讀寫 Mentorion SQLite 的 `questions` / `note_questions`，絕不寫入外部 Markdown Vault。舊版 `questions.json` 在 `questions` 表為空時於啟動時匯入一次（連結取 `note_ids`、舊 `notes.question_ids` 與 `source_doc_id` 的聯集，只留存在的筆記），成功後改名為 `questions.json.migrated` 備份。
+- **未連結題目隔離區（Unlinked Questions）**：當筆記被刪除（`DELETE /api/notes/{id}` 或 `DELETE /api/library/notes/{note_id}`）或單題執行解除連結（`POST /api/notes/{note_id}/questions/{question_id}/unlink`）時，題目不會靜默變成死指標或遺失熟練度，而是主動轉為 `owner_note_id: null`、保留 `former_note_title` / `former_source_doc_id` 並隔離於未連結區（不混入筆記複習測驗）。使用者可從閱讀頁「未連結題目」按鈕直接進入題庫頁並預先篩選「未連結」，在那裡編輯、批次連結到其他筆記（同步遷移 `question_mastery` 與 `question_attempts` 的 `note_id`），或確認過時後永久刪除。
 
 ### 4.4 雙軌目標、完成系列統計與多領域（Genre）篩選
 

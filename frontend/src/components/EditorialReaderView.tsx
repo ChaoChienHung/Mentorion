@@ -19,10 +19,9 @@ import {
   Trash2,
   Unlink,
 } from "lucide-react";
-import type { Note, QuizQuestion, Task } from "../types";
+import type { Note, QuestionBankInitialFilter, QuizQuestion, Task } from "../types";
 import { QuizPanel } from "./QuizPanel";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
-import { UnlinkedQuestionsModal } from "./UnlinkedQuestionsModal";
 import { AiNoteComposerPanel, type StructuredNoteDraft } from "./AiNoteComposerPanel";
 import { CategoryCombobox, type CategoryOption } from "./CategoryCombobox";
 import { CategoryFilterDropdown } from "./CategoryFilterDropdown";
@@ -50,6 +49,8 @@ interface EditorialReaderViewProps {
   onNoteCreated: () => Promise<void> | void;
   onPracticeLogged?: () => Promise<void> | void;
   onOpenRevisionTask?: (task: Task) => void;
+  /** Jump to the Question Bank tab (e.g. pre-filtered to unlinked questions). */
+  onOpenQuestionBank?: (filter: QuestionBankInitialFilter) => void;
 }
 
 export function EditorialReaderView({
@@ -61,6 +62,7 @@ export function EditorialReaderView({
   onNoteCreated,
   onPracticeLogged,
   onOpenRevisionTask,
+  onOpenQuestionBank,
 }: EditorialReaderViewProps) {
   const t = MENTORION_COPY[lang];
   const { notifySuccess, notifyError } = useActionNotify();
@@ -73,18 +75,14 @@ export function EditorialReaderView({
   const [rawSelectedCategories, setRawSelectedCategories] = useState<string[] | null>(null);
   const [quizOpen, setQuizOpen] = useState(false);
   const [questionManagerOpen, setQuestionManagerOpen] = useState(false);
-  const [unlinkedModalOpen, setUnlinkedModalOpen] = useState(false);
-  const [unlinkedQuestions, setUnlinkedQuestions] = useState<QuizQuestion[]>([]);
-  const [unlinkedLoaded, setUnlinkedLoaded] = useState(false);
-  const unlinkedCount = unlinkedQuestions.length;
+  const [unlinkedCount, setUnlinkedCount] = useState(0);
 
   const refreshUnlinkedCount = useCallback(async () => {
     try {
       const res = await fetch("/api/questions/unlinked");
       if (!res.ok) return;
       const data = await res.json();
-      setUnlinkedQuestions((data.questions || []) as QuizQuestion[]);
-      setUnlinkedLoaded(true);
+      setUnlinkedCount(Number(data.count ?? (data.questions || []).length) || 0);
     } catch {
       // Ignore network hiccup on badge refresh
     }
@@ -594,7 +592,8 @@ export function EditorialReaderView({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => setUnlinkedModalOpen(true)}
+              onClick={() => onOpenQuestionBank?.({ link: "unlinked" })}
+              title={lang === "zh-Hant" ? "到題庫查看未連結題目" : "Open unlinked questions in the Question Bank"}
               className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium cursor-pointer shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all ${
                 unlinkedCount > 0
                   ? "border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
@@ -736,19 +735,6 @@ export function EditorialReaderView({
               );
             })}
           </div>
-        )}
-
-        {unlinkedModalOpen && (
-          <UnlinkedQuestionsModal
-            notes={notes}
-            initialQuestions={unlinkedLoaded ? unlinkedQuestions : undefined}
-            lang={lang}
-            onChanged={() => {
-              void refreshUnlinkedCount();
-              onNoteCreated();
-            }}
-            onClose={() => setUnlinkedModalOpen(false)}
-          />
         )}
       </div>
     );
@@ -1322,27 +1308,14 @@ export function EditorialReaderView({
         />
       )}
 
-      {unlinkedModalOpen && (
-        <UnlinkedQuestionsModal
-          notes={notes}
-          initialQuestions={unlinkedLoaded ? unlinkedQuestions : undefined}
-          lang={lang}
-          onChanged={() => {
-            void refreshUnlinkedCount();
-            onNoteCreated();
-          }}
-          onClose={() => setUnlinkedModalOpen(false)}
-        />
-      )}
-
       <ConfirmDialog
         open={Boolean(pendingDeleteNote)}
         title={lang === "zh-Hant" ? "從筆記庫移除筆記" : "Remove Note from Library"}
         message={
           pendingDeleteNote
             ? lang === "zh-Hant"
-              ? `確定要從筆記庫移除「${pendingDeleteNote.title}」及其待辦排程嗎？既有題目會自動保留並轉入「未連結題目」供日後重新分配（外部原始檔案不會被刪除）。`
-              : `Remove "${pendingDeleteNote.title}" and its pending tasks from Library? Its existing questions will safely move to "Unlinked Qs" for later reassignment (external Markdown files are never deleted).`
+              ? `確定要從筆記庫移除「${pendingDeleteNote.title}」及其待辦排程嗎？既有題目會自動保留在「題庫」並標為未連結，日後可重新連結（外部原始檔案不會被刪除）。`
+              : `Remove "${pendingDeleteNote.title}" and its pending tasks from Library? Its questions stay in the Question Bank as unlinked, ready to relink later (external Markdown files are never deleted).`
             : ""
         }
         confirmLabel={lang === "zh-Hant" ? "確認移除" : "Remove"}

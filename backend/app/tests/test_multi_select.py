@@ -86,7 +86,7 @@ def test_manual_multi_select_question(tmp_path, monkeypatch):
     from backend.app.main import app
 
     limiter.store.clear()
-    monkeypatch.setattr(qb_domain, "DEFAULT_QUESTION_BANK_PATH", tmp_path / "questions.json")
+    monkeypatch.setattr(qb_domain, "LEGACY_QUESTION_BANK_PATH", tmp_path / "questions.json")
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     Base.metadata.create_all(bind=engine)
@@ -102,7 +102,7 @@ def test_manual_multi_select_question(tmp_path, monkeypatch):
     try:
         db = Session()
         db.add(DBUser(username="local", email="l@m.app", hashed_password="x", is_active=True, created_at="2026-12-14T00:00:00Z"))
-        note = DBNote(user_id=1, question_ids=[], title="Speed", content="fast quick rapid", type="new",
+        note = DBNote(user_id=1, title="Speed", content="fast quick rapid", type="new",
                       pattern="C", created_at="2026-12-14T00:00:00Z", first_date="2026-12-14")
         db.add(note)
         db.commit()

@@ -1,0 +1,939 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ArrowLeft,
+  ChevronDown,
+  Download,
+  Link2,
+  ListChecks,
+  Loader2,
+  Pencil,
+  Play,
+  Plus,
+  Search,
+  Tag,
+  Trash2,
+  Unlink,
+  X,
+} from "lucide-react";
+import type { MentorionLang } from "../i18n";
+import type {
+  Note,
+  QuestionBankEntry,
+  QuestionBankInitialFilter,
+  QuestionBankLinkFilter,
+  QuestionBankListResponse,
+  QuestionBankMasteryFilter,
+  QuestionBankSort,
+  QuestionMasteryItem,
+  QuizQuestion,
+} from "../types";
+import { useActionNotify } from "../hooks/useActionNotify";
+import { useDelayedLoading } from "../hooks/useDelayedLoading";
+import { readApiError } from "../utils/apiError";
+import { getCategorySuffix } from "../utils/category";
+import { toLocalDateStr } from "../utils/date";
+import { getMasteryDotMeta, getQuestionTypeLabel } from "../utils/questionMeta";
+import { CategoryCombobox, type CategoryOption } from "./CategoryCombobox";
+import { CategoryFilterDropdown } from "./CategoryFilterDropdown";
+import { CustomSelect } from "./CustomSelect";
+import { ManualQuestionComposer } from "./ManualQuestionComposer";
+import { MathText } from "./MathText";
+import { ModalShell } from "./ModalShell";
+import { QuestionContentViewer } from "./QuestionContentViewer";
+import { QuestionLinkPickerModal, type LinkMode } from "./QuestionLinkPickerModal";
+import { QuizPanel } from "./QuizPanel";
+import { QuizSetupPanel } from "./QuizSetupPanel";
+
+interface QuestionBankViewProps {
+  notes: Note[];
+  lang: MentorionLang;
+  initialFilter?: QuestionBankInitialFilter | null;
+  onRefresh: () => Promise<void>;
+}
+
+interface Filters {
+  categories: string[] | null;
+  noteId: string;
+  link: QuestionBankLinkFilter;
+  type: string;
+  mastery: QuestionBankMasteryFilter;
+  sort: QuestionBankSort;
+}
+
+const DEFAULT_FILTERS: Filters = {
+  categories: null,
+  noteId: "",
+  link: "all",
+  type: "",
+  mastery: "all",
+  sort: "newest",
+};
+
+type PendingAction =
+  | { kind: "links"; ids: string[]; initial: number[]; batch: boolean }
+  | { kind: "category"; ids: string[] }
+  | { kind: "delete"; ids: string[] }
+  | null;
+
+function buildQuery(filters: Filters, search: string): string {
+  const params = new URLSearchParams();
+  for (const c of filters.categories ?? []) params.append("category", c);
+  if (filters.noteId) params.append("note_id", filters.noteId);
+  if (filters.link !== "all") params.set("link", filters.link);
+  if (filters.type) params.append("type", filters.type);
+  if (filters.mastery !== "all") params.set("mastery", filters.mastery);
+  if (filters.sort !== "newest") params.set("sort", filters.sort);
+  if (search.trim()) params.set("q", search.trim());
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
+}
+
+async function postJson(url: string, body: unknown, method = "POST") {
+  const res = await fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(readApiError(data, `Request failed (${res.status})`).message);
+  return data;
+}
+
+export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: QuestionBankViewProps) {
+  const zh = lang === "zh-Hant";
+  const { notifySuccess, notifyError } = useActionNotify();
+
+  const [filters, setFilters] = useState<Filters>(() => ({
+    ...DEFAULT_FILTERS,
+    link: initialFilter?.link ?? "all",
+    noteId: initialFilter?.noteId ? String(initialFilter.noteId) : "",
+  }));
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [data, setData] = useState<QuestionBankListResponse | null>(null);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [composer, setComposer] = useState<{ editing: QuizQuestion | null } | null>(null);
+  const [pending, setPending] = useState<PendingAction>(null);
+  const [batchCategory, setBatchCategory] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [practice, setPractice] = useState<{
+    stage: "setup" | "quiz";
+    questions: QuizQuestion[];
+    mastery: Record<string, QuestionMasteryItem>;
+    session: QuizQuestion[];
+    timeLimit: number | null;
+  } | null>(null);
+  const [practiceLoading, setPracticeLoading] = useState(false);
+
+  // Debounce free-text search so typing does not refetch per keystroke.
+  useEffect(() => {
+    const t = window.setTimeout(() => setSearch(searchInput), 250);
+    return () => window.clearTimeout(t);
+  }, [searchInput]);
+
+  const queryKey = `${buildQuery(filters, search)}#${reloadTick}`;
+  const loading = loadedKey !== queryKey;
+  const showSpinner = useDelayedLoading(loading && data === null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/questions${buildQuery(filters, search)}`)
+      .then(async (res) => {
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(readApiError(body, `Failed to load questions (${res.status})`).message);
+        return body as QuestionBankListResponse;
+      })
+      .then((body) => {
+        if (cancelled) return;
+        setData(body);
+        setError(null);
+        setLoadedKey(queryKey);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : String(err));
+        setLoadedKey(queryKey);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filters, search, queryKey]);
+
+  const reload = useCallback(() => setReloadTick((t) => t + 1), []);
+  const afterMutation = useCallback(async () => {
+    reload();
+    await onRefresh();
+  }, [reload, onRefresh]);
+
+  const items = useMemo(() => data?.items ?? [], [data]);
+  const visibleIds = useMemo(() => items.map((e) => e.question.id).filter(Boolean) as string[], [items]);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
+  const selectedIds = useMemo(() => [...selected], [selected]);
+
+  const categoryOptions = useMemo(
+    () =>
+      (data?.facets.categories ?? []).map((c) => ({ key: c.value, label: c.value, count: c.count })),
+    [data],
+  );
+  const composerCategories = useMemo<CategoryOption[]>(() => {
+    const counts = new Map<string, number>();
+    for (const c of data?.facets.categories ?? []) counts.set(c.value, c.count);
+    for (const n of notes) {
+      const cat = (n.category || "").trim();
+      if (cat && !counts.has(cat)) counts.set(cat, 0);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([name, count]) => ({ name, count }));
+  }, [data, notes]);
+
+  const noteOptions = useMemo(
+    () => [
+      { value: "", label: zh ? "全部筆記" : "All notes" },
+      ...(data?.facets.notes ?? []).map((n) => ({ value: String(n.id), label: `${n.title} (${n.count})` })),
+    ],
+    [data, zh],
+  );
+  const typeOptions = useMemo(
+    () => [
+      { value: "", label: zh ? "全部題型" : "All types" },
+      ...(data?.facets.types ?? []).map((t) => ({
+        value: t.value,
+        label: `${getQuestionTypeLabel(t.value, lang)} (${t.count})`,
+      })),
+    ],
+    [data, zh, lang],
+  );
+  const linkOptions = [
+    { value: "all", label: zh ? "全部連結狀態" : "Any link state" },
+    { value: "linked", label: zh ? "已連結筆記" : "Linked" },
+    {
+      value: "unlinked",
+      label: zh ? `未連結 (${data?.facets.unlinked_count ?? 0})` : `Unlinked (${data?.facets.unlinked_count ?? 0})`,
+    },
+  ];
+  const masteryOptions = [
+    { value: "all", label: zh ? "全部熟練度" : "Any mastery" },
+    { value: "unseen", label: zh ? "未練過" : "Unseen" },
+    { value: "weak", label: zh ? "不熟 (1–2)" : "Weak (1–2)" },
+    { value: "fair", label: zh ? "模糊 (3)" : "Fair (3)" },
+    { value: "mastered", label: zh ? "精熟 (4–5)" : "Mastered (4–5)" },
+  ];
+  const sortOptions = [
+    { value: "newest", label: zh ? "最新建立" : "Newest" },
+    { value: "oldest", label: zh ? "最早建立" : "Oldest" },
+    { value: "mastery_asc", label: zh ? "熟練度低→高" : "Mastery ↑" },
+    { value: "mastery_desc", label: zh ? "熟練度高→低" : "Mastery ↓" },
+  ];
+  const filtersActive =
+    JSON.stringify(filters) !== JSON.stringify({ ...DEFAULT_FILTERS, sort: filters.sort }) || search.trim() !== "";
+
+  const patchFilters = (patch: Partial<Filters>) => setFilters((prev) => ({ ...prev, ...patch }));
+
+  const toggleSelected = (id: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const toggleExpanded = (id: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const toggleSelectVisible = () =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) for (const id of visibleIds) next.delete(id);
+      else for (const id of visibleIds) next.add(id);
+      return next;
+    });
+
+  const runAction = async (fn: () => Promise<string>) => {
+    setSaving(true);
+    try {
+      const msg = await fn();
+      notifySuccess(msg);
+      setPending(null);
+      // Edited questions may leave the current filter; start the next batch from a clean slate.
+      setSelected(new Set());
+      await afterMutation();
+    } catch (err) {
+      notifyError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submitLinks = (ids: string[], noteIds: number[], mode: LinkMode) =>
+    runAction(async () => {
+      const res = await postJson("/api/questions/batch/update", {
+        question_ids: ids,
+        note_ids: noteIds,
+        link_mode: mode,
+      });
+      return zh ? `已更新 ${res.updated_count} 題的筆記連結` : `Updated links on ${res.updated_count} question(s)`;
+    });
+
+  const submitCategory = (ids: string[], category: string) =>
+    runAction(async () => {
+      const res = await postJson("/api/questions/batch/update", { question_ids: ids, category });
+      return zh ? `已將 ${res.updated_count} 題移到「${category}」` : `Moved ${res.updated_count} to "${category}"`;
+    });
+
+  const submitDelete = (ids: string[]) =>
+    runAction(async () => {
+      const res = await postJson("/api/questions/batch/delete", { question_ids: ids });
+      return zh ? `已刪除 ${res.deleted_count} 題` : `Deleted ${res.deleted_count} question(s)`;
+    });
+
+  const startPractice = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    setPracticeLoading(true);
+    try {
+      const body = await postJson("/api/quiz/pool", { question_ids: ids });
+      setPractice({
+        stage: "setup",
+        questions: (body.questions || []) as QuizQuestion[],
+        mastery: (body.mastery || {}) as Record<string, QuestionMasteryItem>,
+        session: [],
+        timeLimit: null,
+      });
+    } catch (err) {
+      notifyError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPracticeLoading(false);
+    }
+  };
+
+  const practiceNote: Note = useMemo(
+    () => ({
+      id: 0,
+      title: zh ? "題庫練習" : "Question Bank Practice",
+      content: "",
+      category: "Practice",
+      type: "practice",
+      pattern: "C",
+      created_at: "",
+      first_date: toLocalDateStr(),
+      ease_factor: 2.5,
+      interval_days: 0,
+      repetitions: 0,
+    }),
+    [zh],
+  );
+
+  if (practice) {
+    return (
+      <div className="max-w-4xl mx-auto space-y-5 text-left">
+        <div className="bg-white rounded-2xl border border-zinc-200 p-5 sm:p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-200">
+            <button
+              type="button"
+              onClick={() =>
+                practice.stage === "quiz" ? setPractice({ ...practice, stage: "setup" }) : setPractice(null)
+              }
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer"
+            >
+              <ArrowLeft size={13} />
+              <span>
+                {practice.stage === "quiz" ? (zh ? "返回練習設定" : "Back to setup") : zh ? "返回題庫" : "Back to bank"}
+              </span>
+            </button>
+            <span className="text-xs font-mono text-zinc-400">
+              {zh ? `已選 ${practice.questions.length} 題` : `${practice.questions.length} selected`}
+            </span>
+          </div>
+          {practice.stage === "setup" ? (
+            <QuizSetupPanel
+              questions={practice.questions}
+              masteryMap={practice.mastery}
+              lang={lang}
+              onCancel={() => setPractice(null)}
+              onStart={(picked, opts) =>
+                setPractice({ ...practice, stage: "quiz", session: picked, timeLimit: opts?.timeLimitMinutes ?? null })
+              }
+            />
+          ) : (
+            <QuizPanel
+              note={practiceNote}
+              lang={lang}
+              initialQuestions={practice.session}
+              standalone={false}
+              isInterleaved
+              mode="practice"
+              timeLimitMinutes={practice.timeLimit}
+              collapseQuestionsOnSubmit
+              onStatsChanged={afterMutation}
+              onPracticeLogged={afterMutation}
+              onBackToSetup={() => setPractice({ ...practice, stage: "setup" })}
+              onClose={() => setPractice(null)}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-5xl mx-auto space-y-5 text-left pb-24 md:pb-6">
+      {/* Header */}
+      <div className="bg-white rounded-2xl border border-zinc-200 p-6 sm:p-7">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-2xl font-bold font-display tracking-tight text-zinc-950">
+              {zh ? "題庫" : "Question Bank"}
+            </h2>
+            <p className="text-xs text-zinc-500 mt-1">
+              {zh
+                ? "統一管理所有題目：編輯內容、搬移分類與筆記連結、挑題練習。"
+                : "Manage every question: edit content, move categories and note links, practice a selection."}
+            </p>
+            {data && (
+              <p className="text-[11px] font-mono text-zinc-400 mt-2">
+                {zh
+                  ? `共 ${data.total} 題 · 未連結 ${data.facets.unlinked_count} 題`
+                  : `${data.total} questions · ${data.facets.unlinked_count} unlinked`}
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <ExportMenu lang={lang} />
+            <button
+              type="button"
+              onClick={() => setComposer({ editing: null })}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer transition-colors"
+            >
+              <Plus size={14} />
+              <span>{zh ? "新增題目" : "New Question"}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="bg-white rounded-2xl border border-zinc-200 p-4 sm:p-5 space-y-3">
+        <div className="relative">
+          <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" />
+          <input
+            type="search"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder={zh ? "搜尋題目、選項或解析..." : "Search prompts, options, explanations..."}
+            aria-label={zh ? "搜尋題目" : "Search questions"}
+            className="w-full h-[38px] pl-9 pr-4 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-xs"
+          />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <div className="grow basis-[8rem] min-w-0">
+            <CategoryFilterDropdown
+              options={categoryOptions}
+              selectedKeys={filters.categories}
+              onChange={(next) => patchFilters({ categories: next && next.length > 0 ? next : null })}
+              allLabel={zh ? "全部分類" : "All categories"}
+              lang={lang}
+              className="w-full"
+            />
+          </div>
+          <div className="grow basis-[8rem] min-w-0">
+            <CustomSelect
+              value={filters.noteId}
+              options={noteOptions}
+              onChange={(v) => patchFilters({ noteId: v, link: v ? "all" : filters.link })}
+              ariaLabel={zh ? "依筆記篩選" : "Filter by note"}
+              size="sm"
+            />
+          </div>
+          <div className="grow basis-[8rem] min-w-0">
+            <CustomSelect
+              value={filters.link}
+              options={linkOptions}
+              onChange={(v) => patchFilters({ link: v as QuestionBankLinkFilter, noteId: v === "unlinked" ? "" : filters.noteId })}
+              ariaLabel={zh ? "連結狀態" : "Link state"}
+              size="sm"
+            />
+          </div>
+          <div className="grow basis-[8rem] min-w-0">
+            <CustomSelect
+              value={filters.type}
+              options={typeOptions}
+              onChange={(v) => patchFilters({ type: v })}
+              ariaLabel={zh ? "題型" : "Type"}
+              size="sm"
+            />
+          </div>
+          <div className="grow basis-[8rem] min-w-0">
+            <CustomSelect
+              value={filters.mastery}
+              options={masteryOptions}
+              onChange={(v) => patchFilters({ mastery: v as QuestionBankMasteryFilter })}
+              ariaLabel={zh ? "熟練度" : "Mastery"}
+              size="sm"
+            />
+          </div>
+          <div className="grow basis-[8rem] min-w-0">
+            <CustomSelect
+              value={filters.sort}
+              options={sortOptions}
+              onChange={(v) => patchFilters({ sort: v as QuestionBankSort })}
+              ariaLabel={zh ? "排序" : "Sort"}
+              size="sm"
+            />
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <label className="inline-flex items-center gap-2 text-xs text-zinc-600 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={allVisibleSelected}
+              onChange={toggleSelectVisible}
+              disabled={visibleIds.length === 0}
+              className="w-4 h-4 accent-zinc-950 cursor-pointer"
+            />
+            <span>
+              {zh ? `全選目前結果（${data?.count ?? 0} 題）` : `Select all results (${data?.count ?? 0})`}
+            </span>
+          </label>
+          <div className="flex items-center gap-2">
+            {loading && data !== null && <Loader2 size={13} className="animate-spin text-zinc-400" />}
+            {filtersActive && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilters((prev) => ({ ...DEFAULT_FILTERS, sort: prev.sort }));
+                  setSearchInput("");
+                  setSearch("");
+                }}
+                className="text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer"
+              >
+                {zh ? "清除篩選" : "Clear filters"}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {error && (
+        <div className="px-4 py-3 rounded-xl border border-zinc-300 bg-zinc-100 text-xs text-zinc-700">{error}</div>
+      )}
+
+      {/* List */}
+      {data === null ? (
+        showSpinner ? (
+          <div className="bg-white rounded-2xl border border-zinc-200 p-10 flex items-center justify-center gap-2 text-xs text-zinc-500">
+            <Loader2 size={15} className="animate-spin" />
+            <span>{zh ? "載入題庫中..." : "Loading question bank..."}</span>
+          </div>
+        ) : null
+      ) : items.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-zinc-200 p-10 text-center space-y-3">
+          <ListChecks size={26} className="mx-auto text-zinc-400" />
+          <p className="text-xs text-zinc-500">
+            {data.total === 0
+              ? zh
+                ? "題庫還沒有題目，先新增一題吧。"
+                : "The bank is empty. Add your first question."
+              : zh
+                ? "沒有符合篩選條件的題目。"
+                : "No questions match these filters."}
+          </p>
+        </div>
+      ) : (
+        <ul className="space-y-2.5">
+          {items.map((entry) => (
+            <QuestionRow
+              key={entry.question.id}
+              entry={entry}
+              lang={lang}
+              selected={selected.has(entry.question.id || "")}
+              expanded={expanded.has(entry.question.id || "")}
+              onToggleSelected={() => entry.question.id && toggleSelected(entry.question.id)}
+              onToggleExpanded={() => entry.question.id && toggleExpanded(entry.question.id)}
+              onEdit={() => setComposer({ editing: entry.question })}
+              onLinks={() =>
+                entry.question.id &&
+                setPending({
+                  kind: "links",
+                  ids: [entry.question.id],
+                  initial: entry.linked_notes.map((n) => n.id),
+                  batch: false,
+                })
+              }
+              onDelete={() => entry.question.id && setPending({ kind: "delete", ids: [entry.question.id] })}
+              onFilterNote={(id) => patchFilters({ noteId: String(id), link: "all" })}
+            />
+          ))}
+        </ul>
+      )}
+
+      {/* Batch bar */}
+      {selected.size > 0 && (
+        // Below md the window scrolls (fixed); from md up the workspace pane scrolls (sticky keeps it clear of the sidebar).
+        <div className="fixed inset-x-3 bottom-3 z-40 md:sticky md:inset-x-auto md:bottom-5 md:z-30">
+          <div className="max-w-3xl mx-auto rounded-2xl bg-zinc-950 text-white shadow-2xl px-3 py-2.5 flex flex-wrap items-center gap-1.5">
+            <span className="px-2 text-xs font-mono">
+              {zh ? `已選 ${selected.size} 題` : `${selected.size} selected`}
+            </span>
+            <BatchButton
+              icon={<Play size={13} />}
+              label={zh ? "練習" : "Practice"}
+              busy={practiceLoading}
+              onClick={() => void startPractice(selectedIds)}
+            />
+            <BatchButton
+              icon={<Tag size={13} />}
+              label={zh ? "改分類" : "Category"}
+              onClick={() => {
+                setBatchCategory("");
+                setPending({ kind: "category", ids: selectedIds });
+              }}
+            />
+            <BatchButton
+              icon={<Link2 size={13} />}
+              label={zh ? "筆記連結" : "Links"}
+              onClick={() => setPending({ kind: "links", ids: selectedIds, initial: [], batch: true })}
+            />
+            <BatchButton
+              icon={<Trash2 size={13} />}
+              label={zh ? "刪除" : "Delete"}
+              onClick={() => setPending({ kind: "delete", ids: selectedIds })}
+            />
+            <button
+              type="button"
+              onClick={() => setSelected(new Set())}
+              className="ml-auto p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              aria-label={zh ? "取消選取" : "Clear selection"}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {composer && (
+        <ManualQuestionComposer
+          key={composer.editing?.id ?? "new"}
+          note={null}
+          lang={lang}
+          existingCategories={composerCategories}
+          defaultCategory={filters.categories?.length === 1 ? filters.categories[0] : ""}
+          editingQuestion={composer.editing}
+          onCreated={() => void afterMutation()}
+          onSaved={() => {
+            if (composer.editing) setComposer(null);
+          }}
+          onClose={() => setComposer(null)}
+        />
+      )}
+
+      {pending?.kind === "links" && (
+        <QuestionLinkPickerModal
+          open
+          notes={notes}
+          lang={lang}
+          questionCount={pending.ids.length}
+          initialNoteIds={pending.initial}
+          allowModes={pending.batch}
+          saving={saving}
+          onSubmit={(noteIds, mode) => void submitLinks(pending.ids, noteIds, mode)}
+          onClose={() => setPending(null)}
+        />
+      )}
+
+      {pending?.kind === "category" && (
+        <ModalShell open onClose={() => setPending(null)} tier="nested" dismissDisabled={saving}>
+          <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-5 shadow-2xl space-y-4">
+            <div>
+              <h3 className="text-base font-bold font-display text-zinc-950">{zh ? "改分類" : "Change Category"}</h3>
+              <p className="text-[11px] text-zinc-500 mt-0.5">
+                {zh
+                  ? `套用到 ${pending.ids.length} 題（題目自身的分類，不會改動筆記）`
+                  : `Applies to ${pending.ids.length} question(s); notes are not changed`}
+              </p>
+            </div>
+            <CategoryCombobox
+              value={batchCategory}
+              onChange={setBatchCategory}
+              categories={composerCategories}
+              lang={lang}
+              placeholder={zh ? "選擇既有分類或輸入新分類" : "Pick or enter a category"}
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPending(null)}
+                disabled={saving}
+                className="px-3.5 py-2 rounded-xl border border-zinc-200 text-xs font-medium text-zinc-600 hover:bg-zinc-100 cursor-pointer"
+              >
+                {zh ? "取消" : "Cancel"}
+              </button>
+              <button
+                type="button"
+                disabled={saving || !batchCategory.trim()}
+                onClick={() => void submitCategory(pending.ids, batchCategory.trim())}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+              >
+                {saving && <Loader2 size={13} className="animate-spin" />}
+                <span>{zh ? "套用" : "Apply"}</span>
+              </button>
+            </div>
+          </div>
+        </ModalShell>
+      )}
+
+      {pending?.kind === "delete" && (
+        <ModalShell open onClose={() => setPending(null)} tier="confirm" dismissDisabled={saving}>
+          <div className="w-full max-w-sm rounded-2xl border border-zinc-200 bg-white p-5 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold font-display text-zinc-950">
+              {zh ? `永久刪除 ${pending.ids.length} 題？` : `Delete ${pending.ids.length} question(s)?`}
+            </h3>
+            <p className="text-xs text-zinc-600 leading-relaxed">
+              {zh
+                ? "題目與它的熟練度紀錄會一起刪除，無法復原。若只是想從筆記拿掉，請改用「筆記連結」。"
+                : "The question and its mastery record are removed permanently. To only detach it from notes, use Links instead."}
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPending(null)}
+                disabled={saving}
+                className="px-3.5 py-2 rounded-xl border border-zinc-200 text-xs font-medium text-zinc-600 hover:bg-zinc-100 cursor-pointer"
+              >
+                {zh ? "取消" : "Cancel"}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void submitDelete(pending.ids)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+              >
+                {saving && <Loader2 size={13} className="animate-spin" />}
+                <span>{zh ? "永久刪除" : "Delete"}</span>
+              </button>
+            </div>
+          </div>
+        </ModalShell>
+      )}
+    </div>
+  );
+}
+
+function BatchButton({
+  icon,
+  label,
+  onClick,
+  busy = false,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  onClick: () => void;
+  busy?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={busy}
+      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-100 hover:bg-white/10 disabled:opacity-50 cursor-pointer"
+    >
+      {busy ? <Loader2 size={13} className="animate-spin" /> : icon}
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function ExportMenu({ lang }: { lang: MentorionLang }) {
+  const zh = lang === "zh-Hant";
+  const [open, setOpen] = useState(false);
+  const formats = [
+    { fmt: "json", label: zh ? "JSON（Vault 備份）" : "JSON (Vault backup)" },
+    { fmt: "csv", label: zh ? "CSV（試算表／Anki）" : "CSV (spreadsheet / Anki)" },
+    { fmt: "md", label: zh ? "Markdown 考卷" : "Markdown exam" },
+  ];
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-200 bg-white hover:border-zinc-900 text-xs font-medium text-zinc-800 cursor-pointer transition-colors"
+      >
+        <Download size={13} />
+        <span>{zh ? "匯出" : "Export"}</span>
+        <ChevronDown size={12} />
+      </button>
+      {open && (
+        <div className="absolute right-0 mt-1.5 z-30 w-52 rounded-xl border border-zinc-200 bg-white shadow-lg p-1">
+          {formats.map((f) => (
+            <a
+              key={f.fmt}
+              href={`/api/questions/export?format=${f.fmt}`}
+              onClick={() => setOpen(false)}
+              className="block px-3 py-2 rounded-lg text-xs text-zinc-700 hover:bg-zinc-100"
+            >
+              {f.label}
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function QuestionRow({
+  entry,
+  lang,
+  selected,
+  expanded,
+  onToggleSelected,
+  onToggleExpanded,
+  onEdit,
+  onLinks,
+  onDelete,
+  onFilterNote,
+}: {
+  entry: QuestionBankEntry;
+  lang: MentorionLang;
+  selected: boolean;
+  expanded: boolean;
+  onToggleSelected: () => void;
+  onToggleExpanded: () => void;
+  onEdit: () => void;
+  onLinks: () => void;
+  onDelete: () => void;
+  onFilterNote: (noteId: number) => void;
+}) {
+  const zh = lang === "zh-Hant";
+  const q = entry.question;
+  const mastery = getMasteryDotMeta(entry.mastery_score ?? undefined, lang);
+  const difficulty = typeof q.difficulty === "number" && q.difficulty >= 1 ? q.difficulty : null;
+  const actions = (
+    <>
+      <IconButton label={zh ? "編輯" : "Edit"} onClick={onEdit} icon={<Pencil size={14} />} />
+      <IconButton label={zh ? "筆記連結" : "Links"} onClick={onLinks} icon={<Link2 size={14} />} />
+      <IconButton label={zh ? "刪除" : "Delete"} onClick={onDelete} icon={<Trash2 size={14} />} danger />
+    </>
+  );
+
+  return (
+    <li
+      className={`rounded-2xl border bg-white transition-colors ${
+        selected ? "border-zinc-950 ring-1 ring-zinc-950" : "border-zinc-200"
+      }`}
+    >
+      <div className="flex items-start gap-3 p-3.5 sm:p-4">
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={onToggleSelected}
+          aria-label={zh ? "選取題目" : "Select question"}
+          className="mt-1 w-4 h-4 shrink-0 accent-zinc-950 cursor-pointer"
+        />
+        <div className="min-w-0 flex-1 space-y-2">
+          <button
+            type="button"
+            onClick={onToggleExpanded}
+            aria-expanded={expanded}
+            className="w-full text-left cursor-pointer"
+          >
+            <MathText
+              text={q.prompt}
+              className={`text-sm text-zinc-900 leading-relaxed ${expanded ? "" : "line-clamp-2"}`}
+            />
+          </button>
+          <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+            <span className="px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-700 font-medium">
+              {getQuestionTypeLabel(q.type, lang)}
+            </span>
+            <span className="px-1.5 py-0.5 rounded border border-zinc-200 text-zinc-600 font-mono" title={entry.effective_category}>
+              {getCategorySuffix(entry.effective_category)}
+            </span>
+            {difficulty && (
+              <span className="px-1.5 py-0.5 rounded bg-zinc-50 text-zinc-500 font-mono">{"★".repeat(difficulty)}</span>
+            )}
+            <span className={`inline-flex items-center gap-1 ${mastery.textClass}`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${mastery.dotClass}`} />
+              {mastery.label}
+            </span>
+            {entry.linked_notes.length > 0 ? (
+              entry.linked_notes.map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => onFilterNote(n.id)}
+                  title={zh ? "只看這篇筆記的題目" : "Filter by this note"}
+                  className="inline-flex items-center gap-1 max-w-[14rem] px-1.5 py-0.5 rounded bg-zinc-950/5 text-zinc-700 hover:bg-zinc-950/10 cursor-pointer"
+                >
+                  <Link2 size={10} className="shrink-0" />
+                  <span className="truncate">{n.title}</span>
+                </button>
+              ))
+            ) : (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800">
+                <Unlink size={10} />
+                <span className="truncate max-w-[14rem]">
+                  {q.former_note_title
+                    ? zh
+                      ? `未連結 · 原屬「${q.former_note_title}」`
+                      : `Unlinked · was "${q.former_note_title}"`
+                    : zh
+                      ? "未連結"
+                      : "Unlinked"}
+                </span>
+              </span>
+            )}
+          </div>
+          <div className="flex sm:hidden items-center justify-end gap-0.5 -mb-1 -mr-1">{actions}</div>
+        </div>
+        {/* Desktop: actions on the right; mobile: under the metadata so the prompt keeps full width. */}
+        <div className="hidden sm:flex shrink-0 items-center gap-0.5">{actions}</div>
+      </div>
+      {expanded && (
+        <div className="border-t border-zinc-100 px-4 sm:px-5 py-4 bg-zinc-50/60 rounded-b-2xl">
+          <QuestionContentViewer question={q} lang={lang} compact />
+          {entry.attempts > 0 && (
+            <p className="mt-3 text-[11px] font-mono text-zinc-400">
+              {zh
+                ? `作答 ${entry.attempts} 次 · 答對 ${entry.correct_count} 次`
+                : `${entry.attempts} attempts · ${entry.correct_count} correct`}
+            </p>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function IconButton({
+  label,
+  icon,
+  onClick,
+  danger = false,
+}: {
+  label: string;
+  icon: React.ReactNode;
+  onClick: () => void;
+  danger?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={label}
+      aria-label={label}
+      className={`p-2 rounded-lg cursor-pointer transition-colors ${
+        danger ? "text-zinc-400 hover:text-rose-600 hover:bg-rose-50" : "text-zinc-400 hover:text-zinc-950 hover:bg-zinc-100"
+      }`}
+    >
+      {icon}
+    </button>
+  );
+}
+

@@ -104,7 +104,7 @@ def test_parse_rejects_non_json_and_empty():
 
 def _client_with_note(tmp_path, monkeypatch):
     limiter.store.clear()
-    monkeypatch.setattr(qb_domain, "DEFAULT_QUESTION_BANK_PATH", tmp_path / "questions.json")
+    monkeypatch.setattr(qb_domain, "LEGACY_QUESTION_BANK_PATH", tmp_path / "questions.json")
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     Base.metadata.create_all(bind=engine)
@@ -121,7 +121,7 @@ def _client_with_note(tmp_path, monkeypatch):
     try:
         db.add(DBUser(username="local", email="local@mentorion.app", hashed_password="local", is_active=True, created_at="2026-12-08T00:00:00Z"))
         note = DBNote(
-            user_id=1, source_doc_id="doc.clustering", file_path="wiki/AI/clustering/index.md", question_ids=[],
+            user_id=1, source_doc_id="doc.clustering", file_path="wiki/AI/clustering/index.md",
             title="Clustering", content="Clustering groups unlabeled points.", category="AI / ML", type="new",
             pattern="C", created_at="2026-11-26T00:00:00Z", first_date="2026-11-26",
         )

@@ -380,8 +380,8 @@ export function ManualQuestionComposer({
     setSaving(true);
     try {
       const endpoint =
-        isEditing && editingQuestion?.id && note
-          ? `/api/notes/${note.id}/questions/${encodeURIComponent(editingQuestion.id)}`
+        isEditing && editingQuestion?.id
+          ? `/api/questions/${encodeURIComponent(editingQuestion.id)}`
           : "/api/questions/manual";
       const res = await fetch(endpoint, {
         method: isEditing ? "PUT" : "POST",
@@ -449,7 +449,11 @@ export function ManualQuestionComposer({
       {!embedded && (
         <div className="flex items-center justify-between border-b border-zinc-200 pb-4">
           <h3 className="text-lg font-bold font-display text-zinc-950">
-            {isStandalone
+            {isEditing && isStandalone
+              ? zh
+                ? "編輯題目"
+                : "Edit Question"
+              : isStandalone
               ? zh
                 ? "新增獨立題目"
                 : "Add Standalone Question"
@@ -507,7 +511,7 @@ export function ManualQuestionComposer({
       {isStandalone && (
         <div className="space-y-2">
           <label className="text-xs font-semibold tracking-wide text-zinc-500 block">
-            {zh ? "分類（選填，便於在綜合練習篩選）" : "Category (optional)"}
+            {zh ? "分類（選填，便於在題庫與綜合練習篩選）" : "Category (optional)"}
           </label>
           <CategoryCombobox
             value={category}

@@ -339,7 +339,7 @@ def _client_with_isolated_storage(tmp_path, monkeypatch):
     lib_dir = tmp_path / "library"
     lib_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(settings, "LIBRARY_DIR", str(lib_dir))
-    monkeypatch.setattr(qb_domain, "DEFAULT_QUESTION_BANK_PATH", tmp_path / "questions.json")
+    monkeypatch.setattr(qb_domain, "LEGACY_QUESTION_BANK_PATH", tmp_path / "questions.json")
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)

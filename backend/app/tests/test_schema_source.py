@@ -2,7 +2,7 @@ import tempfile
 from pathlib import Path
 
 from backend.app.core.config import settings
-from backend.app.db.models import Note as DBNote, SchemaSource as DBSchemaSource, Task as DBTask, User as DBUser
+from backend.app.db.models import Note as DBNote, NoteQuestion as DBNoteQuestion, Question as DBQuestion, SchemaSource as DBSchemaSource, Task as DBTask, User as DBUser
 from backend.app.domain.schema_source import (
     DocumentSchemaMapping,
     load_schema_by_name,
@@ -197,7 +197,6 @@ def test_schema_sync_import_blocks_overwrite_of_legacy_native_note(monkeypatch):
                     source_id=None,
                     source_doc_id="note.transformer",
                     file_path=str(native_md.resolve()),
-                    question_ids=[],
                     title="Native Transformer",
                     content="Original native body.",
                     category="AI",
@@ -393,7 +392,6 @@ def test_external_review_endpoints_ignore_mentorion_native_notes(monkeypatch):
                     user_id=user_id,
                     source_doc_id="note.legacy",
                     file_path=str(legacy_md.resolve()),
-                    question_ids=[],
                     title="Legacy Native",
                     content="Body",
                     category="CS",
@@ -406,7 +404,6 @@ def test_external_review_endpoints_ignore_mentorion_native_notes(monkeypatch):
                     user_id=user_id,
                     source_doc_id="doc.nexus_real",
                     file_path=str((root / "Nexus-Vault" / "wiki" / "CS" / "real" / "index.md").resolve()),
-                    question_ids=[],
                     title="Nexus Real",
                     content="Body",
                     category="CS",
@@ -508,7 +505,6 @@ def test_get_notes_reports_is_editable_accurately(monkeypatch):
                         user_id=user_id,
                         source_doc_id="note.legacy_edit",
                         file_path=str(legacy_md.resolve()),
-                        question_ids=[],
                         title="Legacy Edit",
                         content="Body",
                         category="CS",
@@ -521,7 +517,6 @@ def test_get_notes_reports_is_editable_accurately(monkeypatch):
                         user_id=user_id,
                         source_doc_id=None,
                         file_path=None,
-                        question_ids=[],
                         title="DB Only Note",
                         content="Body",
                         category="CS",
@@ -534,7 +529,6 @@ def test_get_notes_reports_is_editable_accurately(monkeypatch):
                         user_id=user_id,
                         source_doc_id="doc.stub_ro",
                         file_path=None,
-                        question_ids=[],
                         title="External Stub RO",
                         content="Body",
                         category="CS",
@@ -581,7 +575,13 @@ def test_patch_library_note_updates_db_and_markdown_preserving_metadata(monkeypa
                 db_note.ease_factor = 2.75
                 db_note.interval_days = 12
                 db_note.repetitions = 3
-                db_note.question_ids = ["q_keep_1"]
+                db.add(
+                    DBQuestion(
+                        id="q_keep_1", type="true_false", prompt="Keep?", source="manual",
+                        payload={"answer": True}, created_at="2026-12-16", updated_at="2026-12-16",
+                    )
+                )
+                db.add(DBNoteQuestion(note_id=db_note.id, question_id="q_keep_1", position=0))
                 db.commit()
             finally:
                 db.close()

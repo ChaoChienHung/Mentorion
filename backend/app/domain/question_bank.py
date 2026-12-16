@@ -1,24 +1,52 @@
+"""Mentorion's first-class question bank, persisted in SQLite.
+
+Storage SSOT:
+- `questions` holds one row per question; `payload` is the validated `QuizQuestionItem` body.
+- `note_questions` holds the ordered note links; the lowest `position` is the owner note.
+  `QuizQuestionItem.note_ids` / `owner_note_id` and `Note.question_ids` are always derived from it.
+
+Every write validates through the Pydantic schemas in `schemas/quiz.py` first.
+`questions.json` is only read once by `import_legacy_question_bank` and then renamed.
+"""
+
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Literal, Optional, Sequence, Tuple
 
 from pydantic import TypeAdapter
+from sqlalchemy import delete, insert, literal_column
 from sqlalchemy.orm import Session
 
 from ..core.config import settings
 from ..db.models import (
     Note as DBNote,
+    NoteQuestion as DBNoteQuestion,
+    Question as DBQuestion,
     QuestionAttempt as DBQuestionAttempt,
     QuestionMastery as DBQuestionMastery,
 )
 from ..schemas.quiz import QuizQuestionItem
 
-DEFAULT_QUESTION_BANK_PATH = Path(settings.DATABASE) / "questions.json"
+logger = logging.getLogger(__name__)
+
+LEGACY_QUESTION_BANK_PATH = Path(settings.DATABASE) / "questions.json"
+_ITEM_ADAPTER = TypeAdapter(QuizQuestionItem)
 _QUESTION_LIST_ADAPTER = TypeAdapter(List[QuizQuestionItem])
+_LINK_FIELDS = {"id", "note_ids", "owner_note_id"}
+_ROWID = literal_column("questions.rowid")
+
+LinkMode = Literal["set", "add", "remove"]
+
+
+# ---------------------------------------------------------------------------
+# Duplicate detection
+# ---------------------------------------------------------------------------
 
 
 def _normalize_text(text: str) -> str:
@@ -55,98 +83,191 @@ def is_duplicate_prompt(
     return False
 
 
-def load_question_bank(bank_path: Optional[Path] = None) -> List[QuizQuestionItem]:
-    resolved_path = bank_path or DEFAULT_QUESTION_BANK_PATH
-    if not resolved_path.is_file():
-        return []
-    raw = json.loads(resolved_path.read_text(encoding="utf-8"))
-    items = raw.get("questions", []) if isinstance(raw, dict) else raw
-    return _QUESTION_LIST_ADAPTER.validate_python(items)
+# ---------------------------------------------------------------------------
+# Row <-> item mapping
+# ---------------------------------------------------------------------------
 
 
-def save_question_bank(
-    questions: Sequence[QuizQuestionItem],
-    bank_path: Optional[Path] = None,
-) -> None:
-    resolved_path = bank_path or DEFAULT_QUESTION_BANK_PATH
-    resolved_path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "version": 1,
-        "questions": [q.model_dump() for q in questions],
-    }
-    resolved_path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _clean(value: Optional[str]) -> Optional[str]:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _links_for(db: Session, question_ids: Optional[Iterable[str]] = None) -> Dict[str, List[int]]:
+    """Ordered live note links per question (links to deleted notes are ignored)."""
+    query = (
+        db.query(DBNoteQuestion.question_id, DBNoteQuestion.note_id)
+        .join(DBNote, DBNote.id == DBNoteQuestion.note_id)
+        .order_by(DBNoteQuestion.question_id.asc(), DBNoteQuestion.position.asc())
     )
+    if question_ids is not None:
+        ids = list(question_ids)
+        if not ids:
+            return {}
+        query = query.filter(DBNoteQuestion.question_id.in_(ids))
+    links: Dict[str, List[int]] = {}
+    for qid, nid in query.all():
+        links.setdefault(qid, []).append(nid)
+    return links
 
 
-def _question_note_ids(q: QuizQuestionItem) -> List[int]:
-    ids: List[int] = []
-    for nid in q.note_ids or []:
-        if isinstance(nid, int) and nid > 0 and nid not in ids:
-            ids.append(nid)
-    if not ids and q.owner_note_id is not None and q.owner_note_id > 0:
-        ids = [q.owner_note_id]
-    return ids
-
-
-def _is_owned_by_note(q: QuizQuestionItem, note: DBNote) -> bool:
-    note_ids = _question_note_ids(q)
-    return note.id in note_ids or bool(
-        not note_ids and note.source_doc_id and q.source_doc_id == note.source_doc_id
+def _row_to_item(row: DBQuestion, note_ids: List[int]) -> QuizQuestionItem:
+    data = dict(row.payload or {})
+    data.update(
+        {
+            "id": row.id,
+            "type": row.type,
+            "prompt": row.prompt,
+            "category": row.category,
+            "difficulty": row.difficulty,
+            "source": row.source,
+            "note_ids": list(note_ids),
+            "owner_note_id": note_ids[0] if note_ids else None,
+        }
     )
+    return _ITEM_ADAPTER.validate_python(data)
 
 
-def get_questions_for_note(
-    db: Session,
-    note: DBNote,
-    bank_path: Optional[Path] = None,
-) -> List[QuizQuestionItem]:
-    """
-    Loads questions owned by `note` from Mentorion's centralized `questions.json`:
-    1. Primary path: O(1) lookup via `note.question_ids`.
-    2. Fallback & self-healing: filters `questions.json` by `owner_note_id == note.id`
-       (or matching `source_doc_id`), reconciling `note.question_ids` if drifted.
-    """
-    all_questions = load_question_bank(bank_path)
-    by_id: Dict[str, QuizQuestionItem] = {q.id: q for q in all_questions if q.id}
+def _save_item(db: Session, item: QuizQuestionItem) -> QuizQuestionItem:
+    """Upserts `item` (row + ordered note links). Does not commit."""
+    if not item.id:
+        raise ValueError("question id is required to persist")
+    now = _utc_now_iso()
+    payload = item.model_dump(mode="json", exclude=_LINK_FIELDS)
+    row = db.query(DBQuestion).filter(DBQuestion.id == item.id).first()
+    if row is None:
+        row = DBQuestion(id=item.id, created_at=now)
+        db.add(row)
+    row.type = item.type
+    row.prompt = item.prompt
+    row.category = _clean(item.category)
+    row.difficulty = item.difficulty
+    row.source = item.source
+    row.payload = payload
+    row.updated_at = now
 
-    stored_ids: List[str] = list(note.question_ids or [])
-    matched_by_ids = [by_id[qid] for qid in stored_ids if qid in by_id]
+    db.flush()
+    link_table = DBNoteQuestion.__table__
+    db.execute(delete(link_table).where(link_table.c.question_id == item.id))
+    rows = [
+        {"note_id": nid, "question_id": item.id, "position": position}
+        for position, nid in enumerate(item.note_ids or [])
+    ]
+    if rows:
+        db.execute(insert(link_table), rows)
+    return item
 
-    # Fallback: filter directly by ownership in centralized questions.json
-    owned_in_bank = [q for q in all_questions if _is_owned_by_note(q, note)]
 
-    # Reconcile if stored_ids is missing or drifted from bank ownership
-    reconciled_ids = [q.id for q in owned_in_bank if q.id]
-    if reconciled_ids != stored_ids:
-        note.question_ids = reconciled_ids
-        db.add(note)
+def _delete_items(db: Session, question_ids: Sequence[str]) -> None:
+    """Deletes question rows, their links and mastery state. Does not commit."""
+    ids = [qid for qid in question_ids if qid]
+    if not ids:
+        return
+    db.query(DBNoteQuestion).filter(DBNoteQuestion.question_id.in_(ids)).delete(
+        synchronize_session=False
+    )
+    db.query(DBQuestionMastery).filter(DBQuestionMastery.question_id.in_(ids)).delete(
+        synchronize_session=False
+    )
+    db.query(DBQuestion).filter(DBQuestion.id.in_(ids)).delete(synchronize_session="fetch")
+    db.flush()
+
+
+def _sync_progress_owner(db: Session, question_id: str, primary_note_id: Optional[int]) -> None:
+    """Keeps `QuestionMastery.note_id` / `QuestionAttempt.note_id` on the current owner note."""
+    db.query(DBQuestionMastery).filter(DBQuestionMastery.question_id == question_id).update(
+        {DBQuestionMastery.note_id: primary_note_id}, synchronize_session=False
+    )
+    if primary_note_id is not None:
+        db.query(DBQuestionAttempt).filter(
+            DBQuestionAttempt.question_id == question_id,
+            DBQuestionAttempt.note_id.is_(None),
+        ).update({DBQuestionAttempt.note_id: primary_note_id}, synchronize_session=False)
+    else:
+        db.query(DBQuestionAttempt).filter(DBQuestionAttempt.question_id == question_id).update(
+            {DBQuestionAttempt.note_id: None}, synchronize_session=False
+        )
+
+
+# ---------------------------------------------------------------------------
+# Reads
+# ---------------------------------------------------------------------------
+
+
+def load_question_bank(db: Session) -> List[QuizQuestionItem]:
+    """All questions in creation order, with live note links."""
+    rows = db.query(DBQuestion).order_by(_ROWID.asc()).all()
+    links = _links_for(db)
+    return [_row_to_item(row, links.get(row.id, [])) for row in rows]
+
+
+def get_question(db: Session, question_id: str) -> Optional[QuizQuestionItem]:
+    row = db.query(DBQuestion).filter(DBQuestion.id == question_id).first()
+    if row is None:
+        return None
+    return _row_to_item(row, _links_for(db, [question_id]).get(question_id, []))
+
+
+def count_questions(db: Session) -> int:
+    return db.query(DBQuestion).count()
+
+
+def get_questions_for_note(db: Session, note: DBNote) -> List[QuizQuestionItem]:
+    """Questions linked to `note`, in creation order."""
+    rows = (
+        db.query(DBQuestion)
+        .join(DBNoteQuestion, DBNoteQuestion.question_id == DBQuestion.id)
+        .filter(DBNoteQuestion.note_id == note.id)
+        .order_by(_ROWID.asc())
+        .all()
+    )
+    links = _links_for(db, [r.id for r in rows])
+    return [_row_to_item(row, links.get(row.id, [])) for row in rows]
+
+
+def list_unlinked_questions(db: Session) -> List[QuizQuestionItem]:
+    """Questions without any live note link, in creation order."""
+    prune_dangling_links(db)
+    return [q for q in load_question_bank(db) if not q.note_ids]
+
+
+def prune_dangling_links(db: Session) -> int:
+    """Removes link rows whose note or question no longer exists (FK cascade safety net)."""
+    live_notes = db.query(DBNote.id)
+    live_questions = db.query(DBQuestion.id)
+    removed = (
+        db.query(DBNoteQuestion)
+        .filter(
+            ~DBNoteQuestion.note_id.in_(live_notes) | ~DBNoteQuestion.question_id.in_(live_questions)
+        )
+        .delete(synchronize_session=False)
+    )
+    if removed:
         db.commit()
-        return owned_in_bank
+    return removed
 
-    return matched_by_ids
+
+# ---------------------------------------------------------------------------
+# Creates
+# ---------------------------------------------------------------------------
 
 
 def append_questions_for_note(
     db: Session,
     note: DBNote,
     new_questions: Sequence[QuizQuestionItem],
-    bank_path: Optional[Path] = None,
 ) -> Tuple[List[QuizQuestionItem], int]:
     """
-    Deduplicates `new_questions` against existing questions for `note`,
-    stamps ownership (`owner_note_id`, `source_doc_id`),
-    appends to centralized `questions.json`, and updates `note.question_ids` bidirectionally.
+    Deduplicates `new_questions` against `note`'s questions, stamps ownership
+    (`note_ids=[note.id]`, `source_doc_id`, fallback `category`) and persists them.
     Returns (added_questions, skipped_duplicates_count).
     """
-    all_questions = load_question_bank(bank_path)
-    existing_for_note = [
-        q for q in all_questions if _is_owned_by_note(q, note)
-    ]
-    existing_prompts = [q.prompt for q in existing_for_note]
-    current_ids = list(note.question_ids or [])
-
+    existing_prompts = [q.prompt for q in get_questions_for_note(db, note)]
     added: List[QuizQuestionItem] = []
     skipped = 0
 
@@ -154,29 +275,21 @@ def append_questions_for_note(
         if is_duplicate_prompt(q.prompt, existing_prompts):
             skipped += 1
             continue
-
-        qid = f"q_{note.id}_{uuid.uuid4().hex[:8]}"
         stamped = q.model_copy(
             update={
-                "id": qid,
+                "id": f"q_{note.id}_{uuid.uuid4().hex[:8]}",
                 "note_ids": [note.id],
                 "owner_note_id": note.id,
                 "category": q.category or note.category,
                 "source_doc_id": note.source_doc_id,
             }
         )
-        all_questions.append(stamped)
+        _save_item(db, stamped)
         existing_prompts.append(stamped.prompt)
-        if qid not in current_ids:
-            current_ids.append(qid)
         added.append(stamped)
 
     if added:
-        save_question_bank(all_questions, bank_path)
-        note.question_ids = current_ids
-        db.add(note)
         db.commit()
-
     return added, skipped
 
 
@@ -185,24 +298,22 @@ def append_first_class_question(
     target_notes: Sequence[DBNote],
     question: QuizQuestionItem,
     category: Optional[str] = None,
-    bank_path: Optional[Path] = None,
 ) -> Tuple[Optional[QuizQuestionItem], bool]:
     """
-    Create a standalone (`target_notes=[]`) or multi-note (`target_notes=[n1, ...]`)
-    question, keeping `note_ids`, `owner_note_id`, `category`, and each linked note's
-    `question_ids` bidirectionally synced. Returns `(added_question, is_duplicate)`.
+    Create a standalone (`target_notes=[]`) or multi-note question.
+    Returns `(added_question, is_duplicate)`.
     """
-    all_questions = load_question_bank(bank_path)
-    target_ids = [n.id for n in target_notes]
+    target_ids: List[int] = []
+    for n in target_notes:
+        if n.id not in target_ids:
+            target_ids.append(n.id)
     target_set = set(target_ids)
 
-    if target_notes:
-        existing_pool = [
-            q for q in all_questions if any(nid in target_set for nid in _question_note_ids(q))
-        ]
+    pool = load_question_bank(db)
+    if target_ids:
+        existing_pool = [q for q in pool if target_set & set(q.note_ids)]
     else:
-        existing_pool = [q for q in all_questions if not _question_note_ids(q)]
-
+        existing_pool = [q for q in pool if not q.note_ids]
     if is_duplicate_prompt(question.prompt, [q.prompt for q in existing_pool]):
         return None, True
 
@@ -212,52 +323,35 @@ def append_first_class_question(
         if primary is not None
         else f"q_standalone_{uuid.uuid4().hex[:8]}"
     )
-    resolved_category = (
-        (category.strip() if isinstance(category, str) and category.strip() else None)
-        or question.category
-        or (primary.category if primary is not None else None)
-    )
     stamped = question.model_copy(
         update={
             "id": qid,
             "note_ids": target_ids,
             "owner_note_id": primary.id if primary is not None else None,
             "source_doc_id": primary.source_doc_id if primary is not None else None,
-            "category": resolved_category,
+            "category": _clean(category)
+            or question.category
+            or (primary.category if primary is not None else None),
             "former_note_title": None,
             "former_source_doc_id": None,
         }
     )
-    all_questions.append(stamped)
-    save_question_bank(all_questions, bank_path)
-
-    for note in target_notes:
-        current_ids = list(note.question_ids or [])
-        if qid not in current_ids:
-            current_ids.append(qid)
-            note.question_ids = current_ids
-            db.add(note)
-    if target_notes:
-        db.commit()
-
+    _save_item(db, stamped)
+    db.commit()
     return stamped, False
 
 
 def append_standalone_questions(
+    db: Session,
     new_questions: Sequence[QuizQuestionItem],
     category: Optional[str] = None,
-    bank_path: Optional[Path] = None,
 ) -> Tuple[List[QuizQuestionItem], int]:
     """
-    Deduplicates `new_questions` against existing standalone questions, stamps
-    `q_standalone_<uuid8>` IDs with empty `note_ids` and optional fallback `category`,
-    and persists once to the centralized question bank.
-    Returns `(added_questions, skipped_duplicates_count)`.
+    Deduplicates `new_questions` against existing standalone questions and persists them
+    with `q_standalone_<uuid8>` IDs, empty `note_ids` and optional fallback `category`.
     """
-    all_questions = load_question_bank(bank_path)
-    existing_prompts = [q.prompt for q in all_questions if not _question_note_ids(q)]
-    clean_category = category.strip() if isinstance(category, str) and category.strip() else None
-
+    existing_prompts = [q.prompt for q in load_question_bank(db) if not q.note_ids]
+    clean_category = _clean(category)
     added: List[QuizQuestionItem] = []
     skipped = 0
 
@@ -265,42 +359,38 @@ def append_standalone_questions(
         if is_duplicate_prompt(q.prompt, existing_prompts):
             skipped += 1
             continue
-
-        qid = f"q_standalone_{uuid.uuid4().hex[:8]}"
-        resolved_category = clean_category or q.category
         stamped = q.model_copy(
             update={
-                "id": qid,
+                "id": f"q_standalone_{uuid.uuid4().hex[:8]}",
                 "note_ids": [],
                 "owner_note_id": None,
                 "source_doc_id": None,
-                "category": resolved_category,
+                "category": clean_category or q.category,
                 "former_note_title": None,
                 "former_source_doc_id": None,
             }
         )
-        all_questions.append(stamped)
+        _save_item(db, stamped)
         existing_prompts.append(stamped.prompt)
         added.append(stamped)
 
     if added:
-        save_question_bank(all_questions, bank_path)
-
+        db.commit()
     return added, skipped
 
 
-def update_question_links(
+# ---------------------------------------------------------------------------
+# Updates
+# ---------------------------------------------------------------------------
+
+
+def _relink_item(
     db: Session,
-    question_id: str,
+    q: QuizQuestionItem,
     target_notes: Sequence[DBNote],
-    category: Optional[str] = None,
-    bank_path: Optional[Path] = None,
-) -> Optional[QuizQuestionItem]:
-    """
-    Update a question's linked notes (`note_ids`, 0..N) and optional fallback `category`,
-    keeping `notes.question_ids`, `owner_note_id`, and `QuestionMastery` / `QuestionAttempt` synced.
-    """
-    all_questions = load_question_bank(bank_path)
+    category: Optional[str],
+) -> QuizQuestionItem:
+    """Returns `q` relinked to `target_notes` (0..N) with provenance/category kept coherent."""
     new_ids: List[int] = []
     unique_targets: List[DBNote] = []
     for n in target_notes:
@@ -308,95 +398,145 @@ def update_question_links(
             new_ids.append(n.id)
             unique_targets.append(n)
 
-    updated_item: Optional[QuizQuestionItem] = None
-    old_ids: List[int] = []
-    next_questions: List[QuizQuestionItem] = []
+    next_category = _clean(category) or q.category
+    if not new_ids:
+        former_title = q.former_note_title
+        former_doc = q.former_source_doc_id
+        if q.note_ids:
+            former_note = db.query(DBNote).filter(DBNote.id == q.note_ids[0]).first()
+            if former_note:
+                former_title = former_note.title
+                former_doc = former_note.source_doc_id
+                next_category = next_category or former_note.category
+        return q.model_copy(
+            update={
+                "note_ids": [],
+                "owner_note_id": None,
+                "source_doc_id": None,
+                "category": next_category,
+                "former_note_title": former_title,
+                "former_source_doc_id": former_doc,
+            }
+        )
 
-    for q in all_questions:
-        if q.id == question_id and updated_item is None:
-            old_ids = _question_note_ids(q)
-            primary = unique_targets[0] if unique_targets else None
+    primary = unique_targets[0]
+    return q.model_copy(
+        update={
+            "note_ids": new_ids,
+            "owner_note_id": primary.id,
+            "source_doc_id": primary.source_doc_id,
+            "category": next_category or primary.category,
+            "former_note_title": None,
+            "former_source_doc_id": None,
+        }
+    )
 
-            explicit_cat = (
-                category.strip() if isinstance(category, str) and category.strip() else None
-            )
-            next_category = explicit_cat or q.category
-            former_title = q.former_note_title
-            former_doc = q.former_source_doc_id
 
-            if not new_ids:
-                if old_ids:
-                    former_note = db.query(DBNote).filter(DBNote.id == old_ids[0]).first()
-                    if former_note:
-                        former_title = former_note.title
-                        former_doc = former_note.source_doc_id
-                        if not next_category:
-                            next_category = former_note.category
-                updated_item = q.model_copy(
-                    update={
-                        "note_ids": [],
-                        "owner_note_id": None,
-                        "source_doc_id": None,
-                        "category": next_category,
-                        "former_note_title": former_title,
-                        "former_source_doc_id": former_doc,
-                    }
-                )
-            else:
-                if not next_category and primary is not None:
-                    next_category = primary.category
-                updated_item = q.model_copy(
-                    update={
-                        "note_ids": new_ids,
-                        "owner_note_id": primary.id if primary else None,
-                        "source_doc_id": primary.source_doc_id if primary else None,
-                        "category": next_category,
-                        "former_note_title": None,
-                        "former_source_doc_id": None,
-                    }
-                )
-            next_questions.append(updated_item)
-        else:
-            next_questions.append(q)
-
-    if updated_item is None:
+def update_question_links(
+    db: Session,
+    question_id: str,
+    target_notes: Sequence[DBNote],
+    category: Optional[str] = None,
+) -> Optional[QuizQuestionItem]:
+    """Sets a question's linked notes (0..N) and optional fallback `category`."""
+    q = get_question(db, question_id)
+    if q is None:
         return None
-
-    save_question_bank(next_questions, bank_path)
-
-    old_set = set(old_ids)
-    new_set = set(new_ids)
-    removed_ids = old_set - new_set
-    if removed_ids:
-        for removed_note in db.query(DBNote).filter(DBNote.id.in_(list(removed_ids))).all():
-            removed_note.question_ids = [
-                qid for qid in (removed_note.question_ids or []) if qid != question_id
-            ]
-            db.add(removed_note)
-
-    for target_note in unique_targets:
-        current_ids = list(target_note.question_ids or [])
-        if question_id not in current_ids:
-            current_ids.append(question_id)
-            target_note.question_ids = current_ids
-            db.add(target_note)
-
-    primary_note_id = new_ids[0] if new_ids else None
-    db.query(DBQuestionMastery).filter(
-        DBQuestionMastery.question_id == question_id
-    ).update({DBQuestionMastery.note_id: primary_note_id}, synchronize_session=False)
-    if primary_note_id is not None:
-        db.query(DBQuestionAttempt).filter(
-            DBQuestionAttempt.question_id == question_id,
-            DBQuestionAttempt.note_id.is_(None),
-        ).update({DBQuestionAttempt.note_id: primary_note_id}, synchronize_session=False)
-    else:
-        db.query(DBQuestionAttempt).filter(
-            DBQuestionAttempt.question_id == question_id
-        ).update({DBQuestionAttempt.note_id: None}, synchronize_session=False)
-
+    updated = _relink_item(db, q, target_notes, category)
+    _save_item(db, updated)
+    _sync_progress_owner(db, question_id, updated.owner_note_id)
     db.commit()
-    return updated_item
+    return updated
+
+
+def batch_update_questions(
+    db: Session,
+    question_ids: Sequence[str],
+    *,
+    category: Optional[str] = None,
+    target_notes: Optional[Sequence[DBNote]] = None,
+    link_mode: LinkMode = "set",
+) -> List[QuizQuestionItem]:
+    """
+    Applies one category change and/or one link change to many questions in one transaction.
+    `link_mode`: `set` replaces links, `add` appends missing notes, `remove` detaches them.
+    """
+    clean_category = _clean(category)
+    updated: List[QuizQuestionItem] = []
+    notes_by_id: Dict[int, DBNote] = {n.id: n for n in (target_notes or [])}
+
+    for qid in dict.fromkeys(question_ids):
+        q = get_question(db, qid)
+        if q is None:
+            continue
+        if target_notes is None:
+            next_item = q.model_copy(update={"category": clean_category}) if clean_category else q
+        else:
+            current = list(q.note_ids)
+            requested = [n.id for n in target_notes]
+            if link_mode == "add":
+                next_ids = current + [nid for nid in requested if nid not in current]
+            elif link_mode == "remove":
+                next_ids = [nid for nid in current if nid not in set(requested)]
+            else:
+                next_ids = requested
+            missing = [nid for nid in next_ids if nid not in notes_by_id]
+            if missing:
+                for n in db.query(DBNote).filter(DBNote.id.in_(missing)).all():
+                    notes_by_id[n.id] = n
+            ordered = [notes_by_id[nid] for nid in next_ids if nid in notes_by_id]
+            next_item = _relink_item(db, q, ordered, clean_category)
+        _save_item(db, next_item)
+        _sync_progress_owner(db, qid, next_item.owner_note_id)
+        updated.append(next_item)
+
+    if updated:
+        db.commit()
+    return updated
+
+
+def update_question_content(
+    db: Session,
+    question_id: str,
+    updated_item: QuizQuestionItem,
+    category: Optional[str] = None,
+) -> Optional[QuizQuestionItem]:
+    """Replaces a question's content while preserving its ID, links, source and provenance."""
+    existing = get_question(db, question_id)
+    if existing is None:
+        return None
+    replaced = updated_item.model_copy(
+        update={
+            "id": question_id,
+            "note_ids": existing.note_ids,
+            "owner_note_id": existing.owner_note_id,
+            "source_doc_id": existing.source_doc_id,
+            "former_note_title": existing.former_note_title,
+            "former_source_doc_id": existing.former_source_doc_id,
+            "category": _clean(category) or updated_item.category or existing.category,
+            "source": existing.source,
+        }
+    )
+    _save_item(db, replaced)
+    db.commit()
+    return replaced
+
+
+def update_question_for_note(
+    db: Session,
+    note: DBNote,
+    question_id: str,
+    updated_item: QuizQuestionItem,
+) -> Optional[QuizQuestionItem]:
+    """Note-scoped variant of `update_question_content` (404 when not linked to `note`)."""
+    existing = get_question(db, question_id)
+    if existing is None or note.id not in existing.note_ids:
+        return None
+    return update_question_content(
+        db,
+        question_id,
+        updated_item.model_copy(update={"category": updated_item.category or existing.category or note.category}),
+    )
 
 
 _FULLWIDTH_BLANK_TRANS = str.maketrans("（），：；＝＋－／", "(),:;=+-/")
@@ -423,46 +563,37 @@ def _normalize_blank_for_match(raw: str) -> str:
 
 
 def append_blank_aliases(
+    db: Session,
     question_id: str,
     user_blanks: Sequence[str],
-    bank_path: Optional[Path] = None,
 ) -> Tuple[Optional[QuizQuestionItem], List[str]]:
     """
     Append user-supplied fill-in-the-blank answers as `|`-separated aliases on `q.blanks`
     when not already matched after LaTeX/whitespace normalization.
     """
-    all_questions = load_question_bank(bank_path)
-    updated_item: Optional[QuizQuestionItem] = None
-    added_aliases: List[str] = []
-    next_questions: List[QuizQuestionItem] = []
-
-    for q in all_questions:
-        if q.id == question_id and updated_item is None:
-            if q.type != "fill_in_blank" or not getattr(q, "blanks", None):
-                return None, []
-            new_blanks = list(q.blanks)
-            for idx, raw_user in enumerate(user_blanks):
-                if idx >= len(new_blanks):
-                    break
-                candidate = str(raw_user).replace("|", "").strip()
-                norm_cand = _normalize_blank_for_match(candidate)
-                if not norm_cand:
-                    continue
-                existing_variants = [p.strip() for p in new_blanks[idx].split("|") if p.strip()]
-                if any(_normalize_blank_for_match(v) == norm_cand for v in existing_variants):
-                    continue
-                new_blanks[idx] = f"{new_blanks[idx]}|{candidate}" if new_blanks[idx] else candidate
-                added_aliases.append(candidate)
-            updated_item = q.model_copy(update={"blanks": new_blanks})
-            next_questions.append(updated_item)
-        else:
-            next_questions.append(q)
-
-    if updated_item is None:
+    q = get_question(db, question_id)
+    if q is None or q.type != "fill_in_blank" or not getattr(q, "blanks", None):
         return None, []
 
+    new_blanks = list(q.blanks)
+    added_aliases: List[str] = []
+    for idx, raw_user in enumerate(user_blanks):
+        if idx >= len(new_blanks):
+            break
+        candidate = str(raw_user).replace("|", "").strip()
+        norm_cand = _normalize_blank_for_match(candidate)
+        if not norm_cand:
+            continue
+        existing_variants = [p.strip() for p in new_blanks[idx].split("|") if p.strip()]
+        if any(_normalize_blank_for_match(v) == norm_cand for v in existing_variants):
+            continue
+        new_blanks[idx] = f"{new_blanks[idx]}|{candidate}" if new_blanks[idx] else candidate
+        added_aliases.append(candidate)
+
+    updated_item = q.model_copy(update={"blanks": new_blanks})
     if added_aliases:
-        save_question_bank(next_questions, bank_path)
+        _save_item(db, updated_item)
+        db.commit()
     return updated_item, added_aliases
 
 
@@ -471,401 +602,416 @@ def update_and_dedup_note_questions(
     note: DBNote,
     bloom_tags: Dict[str, str],
     drop_ids: Sequence[str],
-    bank_path: Optional[Path] = None,
 ) -> Tuple[int, List[str]]:
-    """
-    Applies Bloom's taxonomy `bloom_level` tags and drops duplicate question IDs owned by `note`,
-    keeping `data/questions.json` and SQLite `note.question_ids` bidirectionally synced.
-    """
-    all_questions = load_question_bank(bank_path)
+    """Applies Bloom's taxonomy tags and deletes duplicate questions linked to `note`."""
     drop_set = set(drop_ids)
     updated_count = 0
-    actually_dropped: List[str] = []
-    next_questions: List[QuizQuestionItem] = []
+    dropped: List[str] = []
 
-    for q in all_questions:
-        is_linked = _is_owned_by_note(q, note)
-        if is_linked and q.id in drop_set:
-            actually_dropped.append(q.id)
+    for q in get_questions_for_note(db, note):
+        if q.id in drop_set:
+            dropped.append(q.id)
             continue
-        if is_linked and q.id and q.id in bloom_tags:
-            lvl = bloom_tags[q.id]
-            if lvl in ("recall", "understand", "apply", "analyze"):
-                q = q.model_copy(update={"bloom_level": lvl})
-                updated_count += 1
-        next_questions.append(q)
+        lvl = bloom_tags.get(q.id or "")
+        if lvl in ("recall", "understand", "apply", "analyze"):
+            _save_item(db, q.model_copy(update={"bloom_level": lvl}))
+            updated_count += 1
 
-    save_question_bank(next_questions, bank_path)
-    if actually_dropped:
-        dropped_set = set(actually_dropped)
-        for other_note in db.query(DBNote).all():
-            if other_note.id != note.id and any(qid in dropped_set for qid in (other_note.question_ids or [])):
-                other_note.question_ids = [
-                    qid for qid in (other_note.question_ids or []) if qid not in dropped_set
-                ]
-                db.add(other_note)
-    note.question_ids = [
-        q.id for q in next_questions if _is_owned_by_note(q, note) and q.id
-    ]
-    db.add(note)
+    _delete_items(db, dropped)
     db.commit()
-    return updated_count, actually_dropped
+    return updated_count, dropped
 
 
-def update_question_for_note(
-    db: Session,
-    note: DBNote,
-    question_id: str,
-    updated_item: QuizQuestionItem,
-    bank_path: Optional[Path] = None,
-) -> Optional[QuizQuestionItem]:
-    """Replaces an existing question linked to `note` in `questions.json` while preserving ID and links."""
-    all_questions = load_question_bank(bank_path)
-    replaced: Optional[QuizQuestionItem] = None
-    next_questions: List[QuizQuestionItem] = []
-
-    for q in all_questions:
-        if q.id == question_id and _is_owned_by_note(q, note):
-            note_ids = _question_note_ids(q) or [note.id]
-            replaced = updated_item.model_copy(
-                update={
-                    "id": question_id,
-                    "note_ids": note_ids,
-                    "owner_note_id": note_ids[0],
-                    "source_doc_id": q.source_doc_id or note.source_doc_id,
-                    "category": updated_item.category or q.category or note.category,
-                    "source": q.source,
-                }
-            )
-            next_questions.append(replaced)
-        else:
-            next_questions.append(q)
-
-    if replaced is None:
-        return None
-
-    save_question_bank(next_questions, bank_path)
-    current_ids = list(note.question_ids or [])
-    if question_id not in current_ids:
-        current_ids.append(question_id)
-        note.question_ids = current_ids
-        db.add(note)
-        db.commit()
-    return replaced
+# ---------------------------------------------------------------------------
+# Deletes & unlinking
+# ---------------------------------------------------------------------------
 
 
-def delete_question_for_note(
-    db: Session,
-    note: DBNote,
-    question_id: str,
-    bank_path: Optional[Path] = None,
-) -> bool:
-    """Deletes an existing question linked to `note` from `questions.json` and syncs all linked notes."""
-    all_questions = load_question_bank(bank_path)
-    removed_ids: List[int] = []
-    removed = False
-    next_questions: List[QuizQuestionItem] = []
-
-    for q in all_questions:
-        if not removed and q.id == question_id and _is_owned_by_note(q, note):
-            removed_ids = _question_note_ids(q)
-            removed = True
-            continue
-        next_questions.append(q)
-
-    if not removed:
+def delete_question(db: Session, question_id: str) -> bool:
+    """Permanently deletes a question with its links and mastery state."""
+    if db.query(DBQuestion.id).filter(DBQuestion.id == question_id).first() is None:
         return False
-
-    save_question_bank(next_questions, bank_path)
-    note.question_ids = [qid for qid in (note.question_ids or []) if qid != question_id]
-    db.add(note)
-    other_ids = [nid for nid in removed_ids if nid != note.id]
-    if other_ids:
-        for other_note in db.query(DBNote).filter(DBNote.id.in_(other_ids)).all():
-            other_note.question_ids = [
-                qid for qid in (other_note.question_ids or []) if qid != question_id
-            ]
-            db.add(other_note)
-    db.query(DBQuestionMastery).filter(
-        DBQuestionMastery.question_id == question_id
-    ).delete(synchronize_session=False)
+    _delete_items(db, [question_id])
     db.commit()
     return True
 
 
-def _unlink_item(
-    q: QuizQuestionItem,
-    former_title: Optional[str] = None,
-    former_source_doc_id: Optional[str] = None,
-    fallback_category: Optional[str] = None,
-) -> QuizQuestionItem:
-    return q.model_copy(
-        update={
-            "note_ids": [],
-            "owner_note_id": None,
-            "source_doc_id": None,
-            "category": q.category or fallback_category,
-            "former_note_title": former_title or q.former_note_title,
-            "former_source_doc_id": former_source_doc_id or q.former_source_doc_id or q.source_doc_id,
-        }
-    )
+def delete_questions(db: Session, question_ids: Sequence[str]) -> int:
+    ids = [
+        row[0]
+        for row in db.query(DBQuestion.id).filter(DBQuestion.id.in_([q for q in question_ids if q])).all()
+    ]
+    if ids:
+        _delete_items(db, ids)
+        db.commit()
+    return len(ids)
+
+
+def delete_question_for_note(db: Session, note: DBNote, question_id: str) -> bool:
+    """Note-scoped delete (False when the question is not linked to `note`)."""
+    existing = get_question(db, question_id)
+    if existing is None or note.id not in existing.note_ids:
+        return False
+    return delete_question(db, question_id)
 
 
 def _detach_note_from_item(
     db: Session,
     q: QuizQuestionItem,
     note: DBNote,
-) -> Tuple[QuizQuestionItem, Optional[int]]:
-    """Detach `note.id` from `q`; keep remaining links if multi-note, else move to unlinked pool."""
-    remaining_ids = [nid for nid in _question_note_ids(q) if nid != note.id]
+) -> QuizQuestionItem:
+    """Detach `note` from `q`; keep remaining links if multi-note, else move it to the unlinked pool."""
+    remaining_ids = [nid for nid in q.note_ids if nid != note.id]
     if remaining_ids:
-        next_primary_id = remaining_ids[0]
-        next_primary = db.query(DBNote).filter(DBNote.id == next_primary_id).first()
-        return (
-            q.model_copy(
-                update={
-                    "note_ids": remaining_ids,
-                    "owner_note_id": next_primary_id,
-                    "source_doc_id": next_primary.source_doc_id if next_primary else None,
-                    "category": q.category or (next_primary.category if next_primary else note.category),
-                }
-            ),
-            next_primary_id,
+        next_primary = db.query(DBNote).filter(DBNote.id == remaining_ids[0]).first()
+        return q.model_copy(
+            update={
+                "note_ids": remaining_ids,
+                "owner_note_id": remaining_ids[0],
+                "source_doc_id": next_primary.source_doc_id if next_primary else None,
+                "category": q.category or (next_primary.category if next_primary else note.category),
+            }
         )
-    return _unlink_item(q, note.title, note.source_doc_id, note.category), None
+    return q.model_copy(
+        update={
+            "note_ids": [],
+            "owner_note_id": None,
+            "source_doc_id": None,
+            "category": q.category or note.category,
+            "former_note_title": note.title or q.former_note_title,
+            "former_source_doc_id": note.source_doc_id or q.former_source_doc_id or q.source_doc_id,
+        }
+    )
 
 
-def unlink_questions_for_note(
-    db: Session,
-    note: DBNote,
-    bank_path: Optional[Path] = None,
-) -> int:
+def unlink_questions_for_note(db: Session, note: DBNote) -> int:
     """
-    Detach `note` from all its questions. Multi-note questions stay linked to their remaining
-    notes; single-note questions move into the unlinked pool with provenance & category preserved.
+    Detach `note` from all its questions (used before deleting a note). Multi-note questions stay
+    linked to their remaining notes; single-note questions move into the unlinked pool with
+    provenance & category preserved. Returns the number moved to the unlinked pool. Does not commit.
     """
-    all_questions = load_question_bank(bank_path)
-    stored_ids = set(note.question_ids or [])
-    touched_count = 0
     unlinked_count = 0
-    next_questions: List[QuizQuestionItem] = []
+    for q in get_questions_for_note(db, note):
+        detached = _detach_note_from_item(db, q, note)
+        _save_item(db, detached)
+        if detached.owner_note_id is None:
+            unlinked_count += 1
+        elif q.id:
+            db.query(DBQuestionMastery).filter(
+                DBQuestionMastery.note_id == note.id,
+                DBQuestionMastery.question_id == q.id,
+            ).update({DBQuestionMastery.note_id: detached.owner_note_id}, synchronize_session=False)
+            db.query(DBQuestionAttempt).filter(
+                DBQuestionAttempt.note_id == note.id,
+                DBQuestionAttempt.question_id == q.id,
+            ).update({DBQuestionAttempt.note_id: detached.owner_note_id}, synchronize_session=False)
 
-    for q in all_questions:
-        if _is_owned_by_note(q, note) or (q.id and q.id in stored_ids):
-            detached, next_primary_id = _detach_note_from_item(db, q, note)
-            next_questions.append(detached)
-            touched_count += 1
-            if next_primary_id is None:
-                unlinked_count += 1
-            elif q.id:
-                db.query(DBQuestionMastery).filter(
-                    DBQuestionMastery.note_id == note.id,
-                    DBQuestionMastery.question_id == q.id,
-                ).update({DBQuestionMastery.note_id: next_primary_id}, synchronize_session=False)
-                db.query(DBQuestionAttempt).filter(
-                    DBQuestionAttempt.note_id == note.id,
-                    DBQuestionAttempt.question_id == q.id,
-                ).update({DBQuestionAttempt.note_id: next_primary_id}, synchronize_session=False)
-        else:
-            next_questions.append(q)
-
-    if touched_count > 0:
-        save_question_bank(next_questions, bank_path)
-    note.question_ids = []
-    db.add(note)
+    db.query(DBNoteQuestion).filter(DBNoteQuestion.note_id == note.id).delete(synchronize_session=False)
     db.query(DBQuestionMastery).filter(DBQuestionMastery.note_id == note.id).update(
         {DBQuestionMastery.note_id: None}, synchronize_session=False
     )
     db.query(DBQuestionAttempt).filter(DBQuestionAttempt.note_id == note.id).update(
         {DBQuestionAttempt.note_id: None}, synchronize_session=False
     )
+    db.flush()
     return unlinked_count
 
 
-def unlink_single_question_from_note(
-    db: Session,
-    note: DBNote,
-    question_id: str,
-    bank_path: Optional[Path] = None,
-) -> bool:
+def unlink_single_question_from_note(db: Session, note: DBNote, question_id: str) -> bool:
     """Detach `note` from one question; keeps remaining links if multi-note, else unlinks it."""
-    all_questions = load_question_bank(bank_path)
-    unlinked = False
-    next_primary_id: Optional[int] = None
-    next_questions: List[QuizQuestionItem] = []
-
-    for q in all_questions:
-        if not unlinked and q.id == question_id and _is_owned_by_note(q, note):
-            detached, next_primary_id = _detach_note_from_item(db, q, note)
-            next_questions.append(detached)
-            unlinked = True
-        else:
-            next_questions.append(q)
-
-    if not unlinked:
+    q = get_question(db, question_id)
+    if q is None or note.id not in q.note_ids:
         return False
-
-    save_question_bank(next_questions, bank_path)
-    note.question_ids = [qid for qid in (note.question_ids or []) if qid != question_id]
-    db.add(note)
+    detached = _detach_note_from_item(db, q, note)
+    _save_item(db, detached)
     db.query(DBQuestionMastery).filter(
         DBQuestionMastery.note_id == note.id,
         DBQuestionMastery.question_id == question_id,
-    ).update({DBQuestionMastery.note_id: next_primary_id}, synchronize_session=False)
+    ).update({DBQuestionMastery.note_id: detached.owner_note_id}, synchronize_session=False)
     db.commit()
     return True
-
-
-def list_unlinked_questions(
-    db: Session,
-    bank_path: Optional[Path] = None,
-) -> List[QuizQuestionItem]:
-    """Return all unlinked questions (`note_ids` empty), self-healing any dangling note IDs."""
-    all_questions = load_question_bank(bank_path)
-    live_note_ids = {row[0] for row in db.query(DBNote.id).all()}
-
-    changed = False
-    healed_all: List[QuizQuestionItem] = []
-    unlinked_items: List[QuizQuestionItem] = []
-
-    for q in all_questions:
-        orig_ids = _question_note_ids(q)
-        live_ids = [nid for nid in orig_ids if nid in live_note_ids]
-        if len(live_ids) != len(orig_ids):
-            changed = True
-            if not live_ids:
-                q = _unlink_item(q)
-            else:
-                q = q.model_copy(
-                    update={"note_ids": live_ids, "owner_note_id": live_ids[0]}
-                )
-        healed_all.append(q)
-        if not _question_note_ids(q):
-            unlinked_items.append(q)
-
-    if changed:
-        save_question_bank(healed_all, bank_path)
-    return unlinked_items
 
 
 def reassign_unlinked_questions(
     db: Session,
     target_note: DBNote,
     question_ids: Sequence[str],
-    bank_path: Optional[Path] = None,
 ) -> Tuple[List[QuizQuestionItem], int]:
-    """Bind unlinked (or dangling-orphan) questions to `target_note` and migrate mastery/attempt note_id."""
-    all_questions = load_question_bank(bank_path)
-    live_note_ids = {row[0] for row in db.query(DBNote.id).all()}
-    target_set = {qid for qid in question_ids if qid}
-    current_ids = list(target_note.question_ids or [])
-
+    """Bind unlinked questions to `target_note` and migrate mastery/attempt note_id."""
+    target_set = [qid for qid in dict.fromkeys(question_ids) if qid]
     reassigned: List[QuizQuestionItem] = []
-    next_questions: List[QuizQuestionItem] = []
-
-    for q in all_questions:
-        live_ids = [nid for nid in _question_note_ids(q) if nid in live_note_ids]
-        is_unlinked = len(live_ids) == 0
-        if q.id and q.id in target_set and is_unlinked:
-            rebound = q.model_copy(
-                update={
-                    "note_ids": [target_note.id],
-                    "owner_note_id": target_note.id,
-                    "source_doc_id": target_note.source_doc_id,
-                    "category": q.category or target_note.category,
-                    "former_note_title": None,
-                    "former_source_doc_id": None,
-                }
-            )
-            next_questions.append(rebound)
-            reassigned.append(rebound)
-            if q.id not in current_ids:
-                current_ids.append(q.id)
-        else:
-            next_questions.append(q)
-
-    skipped = len(target_set) - len(reassigned)
-    if reassigned:
-        reassigned_ids = [q.id for q in reassigned if q.id]
-        save_question_bank(next_questions, bank_path)
-        target_note.question_ids = current_ids
-        db.add(target_note)
-        db.query(DBQuestionMastery).filter(
-            DBQuestionMastery.question_id.in_(reassigned_ids)
-        ).update({DBQuestionMastery.note_id: target_note.id}, synchronize_session=False)
-        db.query(DBQuestionAttempt).filter(
-            DBQuestionAttempt.question_id.in_(reassigned_ids)
-        ).update({DBQuestionAttempt.note_id: target_note.id}, synchronize_session=False)
-        db.commit()
-
-    return reassigned, max(0, skipped)
-
-
-def delete_unlinked_questions(
-    db: Session,
-    question_ids: Sequence[str],
-    bank_path: Optional[Path] = None,
-) -> int:
-    """Permanently delete unlinked (or dangling-orphan) questions and clear their mastery state."""
-    all_questions = load_question_bank(bank_path)
-    live_note_ids = {row[0] for row in db.query(DBNote.id).all()}
-    target_set = {qid for qid in question_ids if qid}
-
-    deleted_ids: List[str] = []
-    next_questions: List[QuizQuestionItem] = []
-
-    for q in all_questions:
-        live_ids = [nid for nid in _question_note_ids(q) if nid in live_note_ids]
-        is_unlinked = len(live_ids) == 0
-        if q.id and q.id in target_set and is_unlinked:
-            deleted_ids.append(q.id)
+    for qid in target_set:
+        q = get_question(db, qid)
+        if q is None or q.note_ids:
             continue
-        next_questions.append(q)
+        rebound = q.model_copy(
+            update={
+                "note_ids": [target_note.id],
+                "owner_note_id": target_note.id,
+                "source_doc_id": target_note.source_doc_id,
+                "category": q.category or target_note.category,
+                "former_note_title": None,
+                "former_source_doc_id": None,
+            }
+        )
+        _save_item(db, rebound)
+        reassigned.append(rebound)
 
-    if deleted_ids:
-        save_question_bank(next_questions, bank_path)
-        db.query(DBQuestionMastery).filter(
-            DBQuestionMastery.question_id.in_(deleted_ids)
-        ).delete(synchronize_session=False)
+    if reassigned:
+        ids = [q.id for q in reassigned if q.id]
+        db.query(DBQuestionMastery).filter(DBQuestionMastery.question_id.in_(ids)).update(
+            {DBQuestionMastery.note_id: target_note.id}, synchronize_session=False
+        )
+        db.query(DBQuestionAttempt).filter(DBQuestionAttempt.question_id.in_(ids)).update(
+            {DBQuestionAttempt.note_id: target_note.id}, synchronize_session=False
+        )
         db.commit()
+    return reassigned, max(0, len(target_set) - len(reassigned))
 
-    return len(deleted_ids)
+
+def delete_unlinked_questions(db: Session, question_ids: Sequence[str]) -> int:
+    """Permanently delete the given questions that are currently unlinked."""
+    links = _links_for(db, question_ids)
+    ids = [qid for qid in dict.fromkeys(question_ids) if qid and not links.get(qid)]
+    return delete_questions(db, ids)
 
 
-def verify_bidirectional_consistency(
-    db: Session,
-    bank_path: Optional[Path] = None,
-) -> List[str]:
-    """
-    Verifies bidirectional integrity between SQLite `notes.question_ids`
-    and centralized `questions.json` (`note_ids` / `owner_note_id`). Returns a list of errors (empty = valid).
-    """
+# ---------------------------------------------------------------------------
+# Integrity & legacy import
+# ---------------------------------------------------------------------------
+
+
+def verify_question_links(db: Session) -> List[str]:
+    """Returns link-table integrity errors (empty = valid)."""
     errors: List[str] = []
-    all_questions = load_question_bank(bank_path)
-    by_id: Dict[str, QuizQuestionItem] = {q.id: q for q in all_questions if q.id}
-    notes = db.query(DBNote).all()
-    notes_by_id: Dict[int, DBNote] = {n.id: n for n in notes}
-
-    # Forward check: note.question_ids -> questions.json.note_ids
-    for note in notes:
-        for qid in note.question_ids or []:
-            q = by_id.get(qid)
-            if not q:
-                errors.append(f"Note {note.id} references missing question_id: {qid}")
-            elif note.id not in _question_note_ids(q):
-                errors.append(
-                    f"Note {note.id} lists {qid}, but question.note_ids is {_question_note_ids(q)}"
-                )
-
-    # Reverse check: questions.json.note_ids -> note.question_ids
-    for q in all_questions:
-        for nid in _question_note_ids(q):
-            owner = notes_by_id.get(nid)
-            if not owner:
-                errors.append(f"Question {q.id} references missing note_id: {nid}")
-            elif q.id not in (owner.question_ids or []):
-                errors.append(
-                    f"Question {q.id} is linked to note {owner.id}, but missing from note.question_ids"
-                )
-
+    note_ids = {row[0] for row in db.query(DBNote.id).all()}
+    question_ids = {row[0] for row in db.query(DBQuestion.id).all()}
+    seen_positions: Dict[str, set[int]] = {}
+    for link in db.query(DBNoteQuestion).all():
+        if link.note_id not in note_ids:
+            errors.append(f"Link {link.question_id} -> missing note {link.note_id}")
+        if link.question_id not in question_ids:
+            errors.append(f"Link note {link.note_id} -> missing question {link.question_id}")
+        positions = seen_positions.setdefault(link.question_id, set())
+        if link.position in positions:
+            errors.append(f"Question {link.question_id} has duplicate link position {link.position}")
+        positions.add(link.position)
     return errors
+
+
+def import_legacy_question_bank(db: Session, json_path: Optional[Path] = None) -> int:
+    """
+    One-time, idempotent import of the legacy `questions.json` into SQLite.
+
+    Runs only while the `questions` table is empty. Note links are the union of each item's
+    `note_ids` / `owner_note_id`, the legacy `notes.question_ids` mirror, and (for items with no
+    link at all) a note sharing its `source_doc_id`; links to missing notes are dropped.
+    On success the JSON file is renamed to `questions.json.migrated` as a backup.
+    Returns the number of imported questions.
+    """
+    path = json_path or LEGACY_QUESTION_BANK_PATH
+    if not path.is_file() or db.query(DBQuestion.id).first() is not None:
+        return 0
+
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw_items = raw.get("questions", []) if isinstance(raw, dict) else raw
+    items = _QUESTION_LIST_ADAPTER.validate_python(raw_items)
+
+    notes = db.query(DBNote).all()
+    live_ids = {n.id for n in notes}
+    legacy_links: Dict[str, List[int]] = {}
+    by_doc: Dict[str, int] = {}
+    for n in notes:
+        for qid in n.legacy_question_ids or []:
+            legacy_links.setdefault(qid, []).append(n.id)
+        if n.source_doc_id and n.source_doc_id not in by_doc:
+            by_doc[n.source_doc_id] = n.id
+
+    imported = 0
+    seen: set[str] = set()
+    for q in items:
+        qid = q.id or f"q_standalone_{uuid.uuid4().hex[:8]}"
+        if qid in seen:
+            continue
+        seen.add(qid)
+        linked: List[int] = []
+        for nid in list(q.note_ids) + legacy_links.get(qid, []):
+            if nid in live_ids and nid not in linked:
+                linked.append(nid)
+        if not linked and not q.note_ids and q.source_doc_id in by_doc:
+            linked = [by_doc[q.source_doc_id]]
+        update: Dict[str, object] = {
+            "id": qid,
+            "note_ids": linked,
+            "owner_note_id": linked[0] if linked else None,
+        }
+        if not linked:
+            # Unlinked (or dangling-orphan) item: keep provenance as `former_*` only.
+            update["source_doc_id"] = None
+            update["former_source_doc_id"] = q.former_source_doc_id or q.source_doc_id
+        _save_item(db, q.model_copy(update=update))
+        imported += 1
+
+    db.commit()
+    backup = path.with_name(path.name + ".migrated")
+    if backup.exists():
+        backup = path.with_name(f"{path.name}.migrated-{datetime.now().strftime('%Y%m%d%H%M%S')}")
+    path.rename(backup)
+    logger.info("Imported %d questions from %s into SQLite (backup: %s)", imported, path, backup)
+    return imported
+
+
+# ---------------------------------------------------------------------------
+# Question Bank listing (filters + facets)
+# ---------------------------------------------------------------------------
+
+UNCATEGORIZED_LABEL = "General"
+
+
+def _mastery_bucket(score: Optional[int]) -> str:
+    """Same buckets as the frontend mastery chips: unseen 0, weak 1-2, fair 3, mastered 4-5."""
+    s = score or 0
+    if s <= 0:
+        return "unseen"
+    if s <= 2:
+        return "weak"
+    if s == 3:
+        return "fair"
+    return "mastered"
+
+
+def query_question_bank(
+    db: Session,
+    user_id: int,
+    *,
+    categories: Sequence[str] = (),
+    note_ids: Sequence[int] = (),
+    link: str = "all",
+    types: Sequence[str] = (),
+    difficulties: Sequence[int] = (),
+    mastery: str = "all",
+    search: Optional[str] = None,
+    sort: str = "newest",
+):
+    """
+    Lists the whole question bank with effective category, linked notes and mastery,
+    applying optional filters. Facets are computed over the unfiltered bank so filter
+    menus always show every available value.
+    """
+    from ..schemas.quiz import (
+        QuestionBankEntry,
+        QuestionBankFacetCount,
+        QuestionBankFacets,
+        QuestionBankLinkedNote,
+        QuestionBankListResponse,
+        QuestionBankNoteFacet,
+    )
+
+    prune_dangling_links(db)
+    rows = db.query(DBQuestion).order_by(_ROWID.asc()).all()
+    links = _links_for(db)
+    notes = {n.id: n for n in db.query(DBNote).all()}
+    mastery_rows = {
+        m.question_id: m
+        for m in db.query(DBQuestionMastery).filter(DBQuestionMastery.user_id == user_id).all()
+    }
+
+    entries: List[QuestionBankEntry] = []
+    for row in rows:
+        linked_ids = links.get(row.id, [])
+        item = _row_to_item(row, linked_ids)
+        owner = notes.get(linked_ids[0]) if linked_ids else None
+        m = mastery_rows.get(row.id)
+        entries.append(
+            QuestionBankEntry(
+                question=item,
+                effective_category=_clean(item.category)
+                or (_clean(owner.category) if owner else None)
+                or UNCATEGORIZED_LABEL,
+                linked_notes=[
+                    QuestionBankLinkedNote(id=nid, title=notes[nid].title, category=notes[nid].category)
+                    for nid in linked_ids
+                    if nid in notes
+                ],
+                mastery_score=int(m.mastery_score or 0) if m else None,
+                attempts=int(m.attempts or 0) if m else 0,
+                correct_count=int(m.correct_count or 0) if m else 0,
+                last_practiced_at=m.last_practiced_at if m else None,
+                created_at=row.created_at,
+                updated_at=row.updated_at,
+            )
+        )
+
+    cat_counts: Dict[str, int] = {}
+    type_counts: Dict[str, int] = {}
+    note_counts: Dict[int, int] = {}
+    unlinked_count = 0
+    for e in entries:
+        cat_counts[e.effective_category] = cat_counts.get(e.effective_category, 0) + 1
+        type_counts[e.question.type] = type_counts.get(e.question.type, 0) + 1
+        if not e.linked_notes:
+            unlinked_count += 1
+        for ln in e.linked_notes:
+            note_counts[ln.id] = note_counts.get(ln.id, 0) + 1
+    facets = QuestionBankFacets(
+        categories=[QuestionBankFacetCount(value=k, count=v) for k, v in sorted(cat_counts.items())],
+        types=[QuestionBankFacetCount(value=k, count=v) for k, v in sorted(type_counts.items())],
+        notes=sorted(
+            (QuestionBankNoteFacet(id=nid, title=notes[nid].title, count=c) for nid, c in note_counts.items()),
+            key=lambda f: f.title.lower(),
+        ),
+        unlinked_count=unlinked_count,
+    )
+
+    cat_set = {c.strip() for c in categories if c and c.strip()}
+    note_set = set(note_ids)
+    type_set = set(types)
+    diff_set = set(difficulties)
+    needle = _normalize_text(search) if search and search.strip() else ""
+
+    def keep(e: QuestionBankEntry) -> bool:
+        linked = {ln.id for ln in e.linked_notes}
+        if link == "linked" and not linked:
+            return False
+        if link == "unlinked" and linked:
+            return False
+        if cat_set and e.effective_category not in cat_set:
+            return False
+        if note_set and not (linked & note_set):
+            return False
+        if type_set and e.question.type not in type_set:
+            return False
+        if diff_set and e.question.difficulty not in diff_set:
+            return False
+        if mastery != "all" and _mastery_bucket(e.mastery_score) != mastery:
+            return False
+        if needle:
+            hay = " ".join(
+                [e.question.prompt, e.question.explanation or ""]
+                + [str(v) for v in (getattr(e.question, "options", None) or [])]
+            )
+            if needle not in _normalize_text(hay):
+                return False
+        return True
+
+    ranked = [(order, e) for order, e in enumerate(entries) if keep(e)]
+
+    def score(e: QuestionBankEntry) -> int:
+        return e.mastery_score if e.mastery_score is not None else -1
+
+    if sort == "oldest":
+        pass
+    elif sort == "mastery_asc":
+        ranked.sort(key=lambda pair: (score(pair[1]), -pair[0]))
+    elif sort == "mastery_desc":
+        ranked.sort(key=lambda pair: (-score(pair[1]), -pair[0]))
+    else:
+        ranked.reverse()
+    filtered = [e for _, e in ranked]
+
+    return QuestionBankListResponse(
+        total=len(entries),
+        count=len(filtered),
+        items=filtered,
+        facets=facets,
+    )

@@ -5,6 +5,7 @@ import {
   Calendar as CalendarIcon,
   Database,
   FolderSync,
+  ListChecks,
   Loader2,
   Lock,
   PlusCircle,
@@ -27,6 +28,7 @@ import type {
   DailyModeSettings,
   DailyModeStatus,
   Note,
+  QuestionBankInitialFilter,
   StatsResponse,
   Task,
 } from "./types";
@@ -48,6 +50,9 @@ const StatsView = lazy(() =>
 );
 const EditorialReaderView = lazy(() =>
   import("./components/EditorialReaderView").then((m) => ({ default: m.EditorialReaderView })),
+);
+const QuestionBankView = lazy(() =>
+  import("./components/QuestionBankView").then((m) => ({ default: m.QuestionBankView })),
 );
 const InterleavedPracticeView = lazy(() =>
   import("./components/InterleavedPracticeView").then((m) => ({ default: m.InterleavedPracticeView })),
@@ -93,12 +98,21 @@ export default function App() {
 
   // Sidebar tab state & language setting
   const [activeTab, setActiveTab] = useState<
-    "cover" | "reading" | "calendar" | "interleaved" | "add_task" | "stats" | "schema" | "coach" | "sync"
+    "cover" | "reading" | "bank" | "calendar" | "interleaved" | "add_task" | "stats" | "schema" | "coach" | "sync"
   >("cover");
 
   useLayoutEffect(() => {
     resetWorkspaceScroll();
   }, [activeTab]);
+
+  // Other views can open the Question Bank pre-filtered; the key remounts it with that filter.
+  const [bankInitialFilter, setBankInitialFilter] = useState<QuestionBankInitialFilter | null>(null);
+  const [bankFilterKey, setBankFilterKey] = useState(0);
+  const openQuestionBank = useCallback((filter: QuestionBankInitialFilter) => {
+    setBankInitialFilter(filter);
+    setBankFilterKey((k) => k + 1);
+    setActiveTab("bank");
+  }, []);
   const [lang, setLang] = useState<MentorionLang>(() =>
     localStorage.getItem("mentorion-lang") === "en" ? "en" : "zh-Hant",
   );
@@ -586,6 +600,21 @@ export default function App() {
 
           <button
             onClick={() => {
+              setBankInitialFilter(null);
+              setActiveTab("bank");
+            }}
+            className={`w-full flex items-center gap-3.5 px-4 py-3 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
+              activeTab === "bank"
+                ? "bg-white text-zinc-900 shadow-sm"
+                : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
+            }`}
+          >
+            <ListChecks size={18} strokeWidth={1.75} />
+            <span>{t.navQuestionBank}</span>
+          </button>
+
+          <button
+            onClick={() => {
               setActiveTab("calendar");
               setSelectedDateStr(toLocalDateStr());
             }}
@@ -891,6 +920,7 @@ export default function App() {
                     lang={lang}
                     llmAvailable={llmAvailable}
                     onNoteCreated={fetchData}
+                    onOpenQuestionBank={openQuestionBank}
                     onPracticeLogged={() => fetchData()}
                     onOpenRevisionTask={(task) => {
                       setRevisionCardInitialMode("setup");
@@ -914,6 +944,16 @@ export default function App() {
                         }
                       });
                     }}
+                  />
+                )}
+
+                {activeTab === "bank" && (
+                  <QuestionBankView
+                    key={bankFilterKey}
+                    notes={notes}
+                    lang={lang}
+                    initialFilter={bankInitialFilter}
+                    onRefresh={fetchData}
                   />
                 )}
 

@@ -229,7 +229,7 @@ def _isolated_quiz_client(tmp_path, monkeypatch):
     from backend.app.main import app
 
     limiter.store.clear()
-    monkeypatch.setattr(qb_domain, "DEFAULT_QUESTION_BANK_PATH", tmp_path / "questions.json")
+    monkeypatch.setattr(qb_domain, "LEGACY_QUESTION_BANK_PATH", tmp_path / "questions.json")
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -265,7 +265,6 @@ def _isolated_quiz_client(tmp_path, monkeypatch):
             pattern="C",
             created_at="2026-12-15T00:00:00Z",
             first_date="2026-12-15",
-            question_ids=[],
         )
         db.add(note)
         db.commit()

@@ -1,6 +1,6 @@
 # Mentorion
 
-Mentorion 是一個個人學習輔助與間隔重複（Spaced Repetition）複習系統。本專案將主動回憶測驗、SM-2 排程與筆記庫閱讀整合至 FastAPI（Python）後端與 React (Vite) 前端，以 SQLite 與集中式題庫 `data/questions.json` 作為調度核心，並對外部 Markdown 知識庫保持只讀。
+Mentorion 是一個個人學習輔助與間隔重複（Spaced Repetition）複習系統。本專案將主動回憶測驗、SM-2 排程與筆記庫閱讀整合至 FastAPI（Python）後端與 React (Vite) 前端，以 SQLite（含集中式題庫 `questions` / `note_questions` 資料表）作為調度核心，並對外部 Markdown 知識庫保持只讀。
 
 ---
 
@@ -84,7 +84,7 @@ export ANTHROPIC_MODEL="claude-3-5-sonnet-latest"
   - 提供統計接口 (`/api/stats`)，計算每日點數赤字（Deficit Points，目標為每日 5.0 分）、分類時間花費與逾期任務數。
 - **Frontend (React + Vite + TypeScript + Tailwind v4)**:
   - **黑白灰 Studio Minimal 設計**，免登入牆直接進入個人工作區，內建 **繁體中文 / English** 設定切換。
-  - 提供 **Library（階層筆記庫閱讀模式 + 互動測驗面板）**、**複習月曆**、**每日任務**、**統計數據**與 **Schema 資料來源**管理。
+  - 提供 **Library（階層筆記庫閱讀模式 + 互動測驗面板）**、**題庫（以題目為單位篩選、編輯、批次搬移分類與筆記連結、挑題練習）**、**複習月曆**、**每日任務**、**統計數據**與 **Schema 資料來源**管理。
   - 與 **Nexus** 採可組合架構：各自獨立完整，啟動時透過 `~/.mentorion/runtime.json` 自動讓 Nexus 探測與連動。
 
 ---
@@ -93,15 +93,15 @@ export ANTHROPIC_MODEL="claude-3-5-sonnet-latest"
 
 與 `Nexus` / `Nexus-Vault` 相同的「**公開程式碼引擎 + 私有個人資料倉**」架構：
 - **Mentorion（本專案，公開 Repo）**：只放程式碼、Schema 定義與文件。預設情況下，所有個人資料會統一存放在根目錄的 `data/` 底下。
-- **Mentorion-Vault（獨立私有 Repo）**：集中存放你的個人學習資料（`app.db`、`questions.json` 與 `library/`），可透過環境變數 `MENTORION_VAULT_DIR` 直接覆蓋掉預設的 `data/` 路徑，讓程式碼與個人資料完全分離、又能安心推上私有 GitHub Repo 備份。
+- **Mentorion-Vault（獨立私有 Repo）**：集中存放你的個人學習資料（`app.db`，含題庫，以及 `library/`），可透過環境變數 `MENTORION_VAULT_DIR` 直接覆蓋掉預設的 `data/` 路徑，讓程式碼與個人資料完全分離、又能安心推上私有 GitHub Repo 備份。
 
 ### 私有資料倉（`Mentorion-Vault`）標準目錄結構
 
 ```text
 Mentorion-Vault/
 ├── .gitignore            # 忽略 *.db-shm / *.db-wal / *.db-journal / .DS_Store（保留 app.db 可 commit）
-├── app.db                # SQLite 資料庫（筆記中繼資料、SM-2 排程、任務、複習紀錄、note_resources、schema_sources）
-├── questions.json        # 集中式題庫（與 SQLite notes.question_ids 雙向同步）
+├── app.db                # SQLite 資料庫（筆記中繼資料、SM-2 排程、任務、複習紀錄、題庫 questions / note_questions、note_resources、schema_sources）
+├── questions.json.migrated  # （選填）舊版 JSON 題庫於首次啟動匯入 SQLite 後留下的備份
 └── library/              # Mentorion 原生 Markdown 筆記（<slug>.md）
 ```
 
@@ -110,7 +110,6 @@ Mentorion-Vault/
 1. **在 `Mentorion` 同層建立私有資料倉目錄並初始化 Git**：
 ```bash
 mkdir -p ../Mentorion-Vault/library
-echo '{"questions": []}' > ../Mentorion-Vault/questions.json
 cat <<'EOF' > ../Mentorion-Vault/.gitignore
 .DS_Store
 *.db-shm
@@ -137,7 +136,7 @@ MENTORION_VAULT_DIR=../Mentorion-Vault
 ```
 
 3. **日常操作與資料同步**：
-   - 啟動後端時會自動讀取 `.env.local`，所有 `app.db`、`questions.json` 與 `library/` 的讀寫都會直接落到 `Mentorion-Vault/`（若未設定 `MENTORION_VAULT_DIR`，則自動退回使用本 repo 預設的 `Mentorion/data/`）。
+   - 啟動後端時會自動讀取 `.env.local`，所有 `app.db`（含題庫）與 `library/` 的讀寫都會直接落到 `Mentorion-Vault/`（若未設定 `MENTORION_VAULT_DIR`，則自動退回使用本 repo 預設的 `Mentorion/data/`）。
    - 複習完畢想備份進度時，在私有資料倉執行 Git 推送即可（建議先停止後端或確認無寫入中的事務，避免 SQLite WAL 檔未合併）：
 ```bash
 cd ../Mentorion-Vault
@@ -164,7 +163,7 @@ Mentorion/
 │   ├── src/                    # React 核心組件 (包含 App.tsx 與 AI 導師面板)
 │   ├── vite.config.ts          # Vite 設定檔 (配置有 API Proxy 轉發至 8000 埠)
 │   └── tsconfig.json           # TypeScript 編譯器配置
-├── data/                       # 預設本地資料夾 (app.db / questions.json / library/)；可被 MENTORION_VAULT_DIR 覆蓋
+├── data/                       # 預設本地資料夾 (app.db / library/)；可被 MENTORION_VAULT_DIR 覆蓋
 ├── schemas/                    # 檔案驅動 Schema 定義 (nexus / obsidian / plain-markdown)
 ├── docs/                       # 項目詳細設計文檔與 Doc Map
 │   └── agents/                 # 工具無關的 Agent 工作流、軟硬護欄邊界、踩坑紀錄與 Eval 規範

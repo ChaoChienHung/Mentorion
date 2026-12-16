@@ -1,3 +1,4 @@
+import json
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,7 +18,8 @@ from backend.app.domain.question_bank import (
     delete_question_for_note,
     get_questions_for_note,
     update_question_for_note,
-    verify_bidirectional_consistency,
+    import_legacy_question_bank,
+    verify_question_links,
 )
 from backend.app.main import app
 from backend.app.domain.quiz_engine import grade_essay_via_function_calling
@@ -36,7 +38,6 @@ def _create_note(db, title="Clustering Foundations", source_doc_id="doc.clusteri
         user_id=1,
         source_doc_id=source_doc_id,
         file_path="wiki/AI/clustering/index.md",
-        question_ids=[],
         title=title,
         content="Clustering groups unlabeled points by similarity.",
         category="AI / ML",
@@ -74,40 +75,47 @@ def test_bidirectional_question_ownership_and_deduplication():
             source="llm",
         )
 
-        added, skipped = append_questions_for_note(db, note, [q1, q2, dup_q1], bank_path)
+        added, skipped = append_questions_for_note(db, note, [q1, q2, dup_q1])
         assert len(added) == 2
         assert skipped == 1
         assert len(note.question_ids) == 2
 
         # Verify bidirectional consistency: note.question_ids <-> questions.json.owner_note_id
-        errors = verify_bidirectional_consistency(db, bank_path)
+        errors = verify_question_links(db)
         assert errors == []
 
 
-def test_fallback_reconciles_question_ids_from_ownership():
+def test_legacy_import_unions_note_ids_legacy_mirror_and_source_doc_fallback(tmp_path):
     db = _make_memory_db()
     note = _create_note(db)
-    with tempfile.TemporaryDirectory() as tmp:
-        bank_path = Path(tmp) / "questions.json"
-        q1 = MCQQuestion(
-            prompt="What is the objective of clustering?",
-            options=["Group similar unlabeled points", "Predict continuous labels"],
-            answer="Group similar unlabeled points",
-            source="llm",
-        )
-        append_questions_for_note(db, note, [q1], bank_path)
+    other = _create_note(db, title="Other", source_doc_id="doc.other")
+    other.legacy_question_ids = ["q_mirror_only"]
+    db.add(other)
+    db.commit()
 
-        # Simulate drift: wipe note.question_ids in SQLite while questions.json retains owner_note_id
-        note.question_ids = []
-        db.add(note)
-        db.commit()
-        assert len(verify_bidirectional_consistency(db, bank_path)) == 1
+    bank_path = tmp_path / "questions.json"
+    bank_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "questions": [
+                    {"id": "q_owned", "owner_note_id": note.id, "type": "true_false", "prompt": "Owned?", "answer": True},
+                    {"id": "q_mirror_only", "type": "true_false", "prompt": "Mirror only?", "answer": False},
+                    {"id": "q_by_doc", "source_doc_id": "doc.clustering", "type": "true_false", "prompt": "By doc?", "answer": True},
+                    {"id": "q_free", "category": "Systems", "type": "true_false", "prompt": "Free?", "answer": True},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
 
-        # Fallback filters questions.json by owner_note_id and self-heals note.question_ids
-        recovered = get_questions_for_note(db, note, bank_path)
-        assert len(recovered) == 1
-        assert recovered[0].owner_note_id == note.id
-        assert verify_bidirectional_consistency(db, bank_path) == []
+    assert import_legacy_question_bank(db, bank_path) == 4
+    assert [q.id for q in get_questions_for_note(db, note)] == ["q_owned", "q_by_doc"]
+    assert note.question_ids == ["q_owned", "q_by_doc"]
+    assert other.question_ids == ["q_mirror_only"]
+    assert qb_domain.get_question(db, "q_free").note_ids == []
+    assert verify_question_links(db) == []
+    assert not bank_path.exists()
 
 
 def test_grade_essay_via_function_calling_mock():
@@ -156,7 +164,7 @@ def test_update_and_delete_question_preserves_bidirectional_consistency():
             difficulty=2,
             source="manual",
         )
-        added, _ = append_questions_for_note(db, note, [q1], bank_path)
+        added, _ = append_questions_for_note(db, note, [q1])
         assert len(added) == 1
         qid = added[0].id
         assert qid
@@ -169,23 +177,23 @@ def test_update_and_delete_question_preserves_bidirectional_consistency():
             explanation="K-means iteratively minimizes within-cluster variance.",
             source="llm",  # update_question_for_note must preserve original source='manual'
         )
-        updated = update_question_for_note(db, note, qid, updated_spec, bank_path)
+        updated = update_question_for_note(db, note, qid, updated_spec)
         assert updated is not None
         assert updated.id == qid
         assert updated.source == "manual"
         assert updated.difficulty == 3
         assert updated.options == ["K-means", "PCA", "SVM"]
-        assert verify_bidirectional_consistency(db, bank_path) == []
+        assert verify_question_links(db) == []
 
-        assert delete_question_for_note(db, note, qid, bank_path) is True
-        assert delete_question_for_note(db, note, qid, bank_path) is False
-        assert get_questions_for_note(db, note, bank_path) == []
-        assert verify_bidirectional_consistency(db, bank_path) == []
+        assert delete_question_for_note(db, note, qid) is True
+        assert delete_question_for_note(db, note, qid) is False
+        assert get_questions_for_note(db, note) == []
+        assert verify_question_links(db) == []
 
 
 def test_note_questions_crud_endpoints(tmp_path, monkeypatch):
     limiter.store.clear()
-    monkeypatch.setattr(qb_domain, "DEFAULT_QUESTION_BANK_PATH", tmp_path / "questions.json")
+    monkeypatch.setattr(qb_domain, "LEGACY_QUESTION_BANK_PATH", tmp_path / "questions.json")
 
     engine = create_engine(
         "sqlite://",
@@ -274,7 +282,7 @@ def test_fill_in_blank_accept_adds_alias_and_corrects_mastery(tmp_path, monkeypa
     from backend.app.db.models import QuestionAttempt as DBQuestionAttempt, QuestionMastery as DBQuestionMastery
 
     limiter.store.clear()
-    monkeypatch.setattr(qb_domain, "DEFAULT_QUESTION_BANK_PATH", tmp_path / "questions.json")
+    monkeypatch.setattr(qb_domain, "LEGACY_QUESTION_BANK_PATH", tmp_path / "questions.json")
 
     engine = create_engine(
         "sqlite://",

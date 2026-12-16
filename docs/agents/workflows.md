@@ -11,6 +11,6 @@
 
 ## 適用場景與迭代方向（Candidate Workflows & Next Directions）
 
-- **AI 結構化出題管線**：依筆記主題批次產生題庫並寫入 `questions.json`／SQLite，定期抽樣驗證題幹清晰度與重複率。
+- **AI 結構化出題管線**：依筆記主題批次產生題庫並寫入 SQLite 題庫，定期抽樣驗證題幹清晰度與重複率。
 - **外部資源探索與跨來源摘要**：透過 AI 導師介面彙整收藏資源（`note_resources`）與摘要，全程保持原筆記只讀。
 - **Next Directions**：為各類題型建立固定測試案例集（golden eval cases），比較不同 LLM Provider（Gemini / OpenAI / Anthropic）出題品質。

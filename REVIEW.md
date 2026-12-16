@@ -2,6 +2,16 @@
 
 ## Awaiting review
 
+- [ ] 2026-12-16 題庫：題目搬進 SQLite＋不綁筆記的題庫頁
+  - **Delivered:**
+    - **題目存進 SQLite**：新增 `questions`（一題一列，`payload` 存驗證後的 `QuizQuestionItem`）與 `note_questions(note_id, question_id, position)`（唯一的連結來源，`position` 最小為 owner）。`Note.question_ids` 改成從連結表推導的唯讀屬性，原本 JSON ↔ `notes.question_ids` 的雙向同步、自我修復與 `verify_bidirectional_consistency` 都拿掉（改成 `verify_question_links`）。`domain/question_bank.py` 重寫，函式名稱大致不變，router 只改呼叫參數。
+    - **一次性匯入**：啟動時若 `questions` 為空且有 `questions.json`，就匯入（連結取 `note_ids`、舊 `notes.question_ids`、`source_doc_id` 的聯集，只留存在的筆記），成功後改名 `questions.json.migrated`。舊欄位 `notes.question_ids` 保留不刪（非破壞性）。
+    - **不綁筆記的 API**：`GET /api/questions`（分類／筆記／連結狀態／題型／難度／熟練度／關鍵字篩選＋排序＋facets）、`GET|PUT|DELETE /api/questions/{id}`、`POST /api/questions/batch/update`（改分類；set/add/remove 筆記連結）、`POST /api/questions/batch/delete`、`GET /api/questions/export?format=json|csv|md`；`POST /api/quiz/pool` 可帶 `question_ids`。Schema 在 `schemas/quiz.py`（`QuestionBank*`、`QuestionBatch*`、`QuestionContentUpdateRequest`）。
+    - **前端題庫頁**：主導覽新增「題庫」（`QuestionBankView`），可篩選、展開看答案、逐題編輯（未連結題目也能改題幹／選項／答案／解析）、改連結、刪除；多選後批次改分類、加入／移除／取代筆記連結、刪除、練習所選；新增題目與匯出也在這裡。新元件 `QuestionLinkPickerModal`。`ManualQuestionComposer` 編輯一律走 `PUT /api/questions/{id}`。
+    - **收掉舊入口**：刪除 `UnlinkedQuestionsModal`；筆記庫的「未連結題目」按鈕改成跳到題庫並預先篩「未連結」；綜合練習拿掉「新增獨立題目」（仍可把未連結題目納入練習）。
+  - **Evidence:** `pytest` 172 passed（新增 `test_question_bank_api.py` 6 個：篩選／facets／有效分類、編輯與刪除未連結題、編輯已連結題保留連結、批次分類與 set/add/remove 連結、批次刪除與練習所選、整庫 JSON 匯出；`test_question_bank.py` 新增舊 JSON 匯入聯集測試；`test_unlinked_questions.py` 改成匯入後變未連結）。`npx tsc --noEmit`、`npm run lint`、`npm run build` 通過。你的 Vault 已由執行中的 `--reload` 後端自動匯入：941／941 題、852 條連結，與 `questions.json.migrated` 逐欄比對 0 差異。瀏覽器用 Vault 的副本（scratchpad，:8010／:5180）實際操作：編輯未連結題的難度、批次把兩題連到筆記（未連結 89→87）、練習所選兩題進到測驗畫面、刪除確認（941→940）、從筆記庫跳到題庫的未連結篩選；桌面與 375px 都看過，console 無錯誤。過程中修了：窄寬度篩選器被擠成「全…」、批次列被側欄蓋住、手機上批次列不出現、手機列表的操作按鈕擠壓題幹、批次動作後選取殘留。**沒有**用真的 LLM 測 AI 出題（流程沒改）。
+  - **Review focus:** `/api/questions/unlinked*` 三條舊端點要不要直接移除（前端已不用，保留作相容）；`notes.question_ids` 舊欄位何時清掉；Vault 備份改用匯出 JSON 是否足夠（`questions.json` 不再隨資料更新）。
+
 - [ ] 2026-12-14 一批：多選題、統一錯誤格式、題庫匯出、隱藏已完成、npm audit、手機同網段連線、架構檢視
   - **Delivered:**
     - **多選題 `multi_select`**（一題可有多個正確答案，例：選出所有同義詞）：`schemas/quiz.py` 新增 `MultiSelectQuestion`（`options` ≥ 2 且不重複、`answers` ≥ 1 且都是選項；接受選項序號與 LLM 的 `answer` 欄位，驗證後去重並依選項順序排列），加入 `QuizQuestionItem`。`quiz_engine.py`：Function Calling 宣告、中英出題規則與 Prompt Bridge 範例都加入多選題（只在 `question_types` 含它時出現）。手動出題 API 接受 `answers`。前端：`QuizPanel`（核取方塊作答、集合相等判分、標出漏選、答錯進補救流程）、`QuizSetupPanel`（預設勾選）、`AiQuestionPanel`、`ManualQuestionComposer`（可標多個正解）、`QuestionBankManagerModal`／`UnlinkedQuestionsModal`（標籤與所有正解）。題庫檔格式只新增題型，不影響既有題目；沒有改 DB schema。

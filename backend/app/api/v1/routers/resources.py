@@ -19,7 +19,7 @@ from ....core.llm import (
 )
 from ....db.dependency import get_db
 from ....db.models import Note as DBNote, NoteResource as DBNoteResource
-from ....domain.question_bank import append_questions_for_note, get_questions_for_note, load_question_bank
+from ....domain.question_bank import append_questions_for_note, count_questions, get_questions_for_note
 from ....domain.quiz_engine import generate_questions_via_function_calling
 from ....domain.resource_researcher import discover_related_resources, summarize_scraped_resource
 from ....domain.scraper import Scraper
@@ -94,15 +94,11 @@ def vault_status(db: Session = Depends(get_db)):
     is_custom = vault_path != default_data_path
 
     db_path = str(vault_path / "app.db")
-    q_path = vault_path / "questions.json"
     lib_dir = str(Path(settings.LIBRARY_DIR).resolve())
 
     note_count = db.query(DBNote).count()
     resource_count = db.query(DBNoteResource).count()
-    try:
-        question_count = len(load_question_bank(q_path))
-    except Exception:
-        question_count = 0
+    question_count = count_questions(db)
 
     is_git_repo = (vault_path / ".git").exists()
     git_dirty: Optional[bool] = None
@@ -124,7 +120,7 @@ def vault_status(db: Session = Depends(get_db)):
         vault_dir=str(vault_path),
         is_custom_vault=is_custom,
         db_path=db_path,
-        question_bank_path=str(q_path),
+        question_bank_path=db_path,
         library_dir=lib_dir,
         note_count=note_count,
         question_count=question_count,

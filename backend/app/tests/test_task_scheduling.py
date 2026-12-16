@@ -810,14 +810,8 @@ def test_batch_question_attempts_pure_heuristic_no_per_question_schedule():
 
 
 def test_quiz_pool_multi_note_returns_questions_with_note_metadata_and_mastery(tmp_path, monkeypatch):
-    from backend.app.domain.question_bank import append_questions_for_note, get_questions_for_note
+    from backend.app.domain.question_bank import append_questions_for_note
     from backend.app.schemas.quiz import TrueFalseQuestion
-
-    tmp_bank = tmp_path / "questions.json"
-    monkeypatch.setattr(
-        "backend.app.api.v1.routers.quiz.get_questions_for_note",
-        lambda db, note: get_questions_for_note(db, note, bank_path=tmp_bank),
-    )
 
     client, SessionLocal = _make_test_client()
     try:
@@ -841,13 +835,11 @@ def test_quiz_pool_multi_note_returns_questions_with_note_metadata_and_mastery(t
                 db,
                 n1,
                 [TrueFalseQuestion(prompt="Alpha TF?", answer=True, difficulty=2, source="manual")],
-                bank_path=tmp_bank,
             )
             append_questions_for_note(
                 db,
                 n2,
                 [TrueFalseQuestion(prompt="Beta TF?", answer=False, difficulty=4, source="manual")],
-                bank_path=tmp_bank,
             )
         finally:
             db.close()

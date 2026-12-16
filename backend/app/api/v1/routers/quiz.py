@@ -21,6 +21,13 @@ from ....db.models import (
 )
 from ....domain.question_bank import (
     append_blank_aliases,
+    batch_update_questions,
+    delete_question,
+    delete_questions,
+    get_question,
+    load_question_bank,
+    query_question_bank,
+    update_question_content,
     append_first_class_question,
     append_questions_for_note,
     append_standalone_questions,
@@ -54,6 +61,14 @@ from ....schemas.quiz import (
     FillInBlankAcceptRequest,
     ManualQuestionRequest,
     QuestionAttemptRequest,
+    QuestionBankLinkFilter,
+    QuestionBankListResponse,
+    QuestionBankMasteryFilter,
+    QuestionBankSort,
+    QuestionBatchDeleteRequest,
+    QuestionBatchResponse,
+    QuestionBatchUpdateRequest,
+    QuestionContentUpdateRequest,
     QuestionExplainPromptResponse,
     QuestionExplainRequest,
     QuestionExplainResponse,
@@ -96,7 +111,9 @@ def load_multi_note_quiz_pool(
     )
     notes_by_id = {n.id: n for n in all_user_notes}
 
-    if payload.note_ids:
+    if payload.question_ids:
+        selected_notes = []
+    elif payload.note_ids:
         requested = set(payload.note_ids)
         selected_notes = [n for n in all_user_notes if n.id in requested]
     elif payload.include_unlinked:
@@ -142,7 +159,25 @@ def load_multi_note_quiz_pool(
             q_dict["owner_has_revision"] = has_rev
             items.append(q_dict)
 
-    if payload.include_unlinked:
+    if payload.question_ids:
+        for qid in dict.fromkeys(payload.question_ids):
+            q = get_question(db, qid)
+            if q is None or qid in seen_qids:
+                continue
+            seen_qids.add(qid)
+            linked_ids = [nid for nid in q.note_ids if nid in notes_by_id]
+            owner = notes_by_id.get(linked_ids[0]) if linked_ids else None
+            q_dict = q.model_dump(mode="json")
+            q_dict["note_ids"] = linked_ids
+            q_dict["linked_note_titles"] = [notes_by_id[nid].title for nid in linked_ids]
+            q_dict["owner_note_id"] = owner.id if owner else None
+            q_dict["owner_note_title"] = owner.title if owner else q.former_note_title
+            q_dict["owner_note_category"] = q.category or (owner.category if owner else "General")
+            q_dict["owner_note_pattern"] = "C"
+            q_dict["owner_has_revision"] = False
+            items.append(q_dict)
+
+    if payload.include_unlinked and not payload.question_ids:
         for q in list_unlinked_questions(db):
             if q.id and q.id in seen_qids:
                 continue
@@ -296,7 +331,7 @@ def generate_quiz_questions(
         return QuizResponse(questions=added or all_for_note, sources_used=["llm"])
 
     if payload.save_standalone:
-        added, _ = append_standalone_questions(llm_qs, category=payload.category)
+        added, _ = append_standalone_questions(db, llm_qs, category=payload.category)
         return QuizResponse(questions=added, sources_used=["llm"])
 
     return QuizResponse(questions=llm_qs, sources_used=["llm"])
@@ -412,7 +447,7 @@ def parse_quiz_reply(
         return QuizParseResponse(questions=questions)
     if payload.note_id is None:
         if payload.standalone:
-            added, skipped = append_standalone_questions(questions, category=payload.category)
+            added, skipped = append_standalone_questions(db, questions, category=payload.category)
             return QuizParseResponse(questions=added, added=len(added), skipped=skipped)
         raise HTTPException(status_code=400, detail="note_id is required to save questions.")
     note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
@@ -907,7 +942,7 @@ def accept_fill_in_blank_aliases(
     Marks a revealed fill_in_blank answer as correct, adjusts the latest attempt & mastery,
     and saves non-matching user answers as `|`-separated aliases on `q.blanks`.
     """
-    updated_q, added_aliases = append_blank_aliases(question_id, payload.user_blanks)
+    updated_q, added_aliases = append_blank_aliases(db, question_id, payload.user_blanks)
     if updated_q is None:
         raise HTTPException(status_code=404, detail="Fill-in-blank question not found")
 
@@ -1009,3 +1044,147 @@ def get_question_mastery(
             for row in rows
         }
     }
+
+
+# ---------------------------------------------------------------------------
+# Question Bank: note-independent management (list / edit / delete / batch)
+# Static paths are registered before `/questions/{question_id}`.
+# ---------------------------------------------------------------------------
+
+
+@router.get("/questions", response_model=QuestionBankListResponse)
+def list_question_bank(
+    category: list[str] = Query(default_factory=list),
+    note_id: list[int] = Query(default_factory=list),
+    link: QuestionBankLinkFilter = "all",
+    type: list[str] = Query(default_factory=list),
+    difficulty: list[int] = Query(default_factory=list),
+    mastery: QuestionBankMasteryFilter = "all",
+    q: Optional[str] = None,
+    sort: QuestionBankSort = "newest",
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Lists the whole question bank with filters (category, note, link state, type, difficulty, mastery, text)."""
+    return query_question_bank(
+        db,
+        current_user.id,
+        categories=category,
+        note_ids=note_id,
+        link=link,
+        types=type,
+        difficulties=difficulty,
+        mastery=mastery,
+        search=q,
+        sort=sort,
+    )
+
+
+@router.get("/questions/export")
+def export_question_bank(
+    format: str = Query("json", pattern="^(json|csv|md)$"),
+    answers: bool = True,
+    db: Session = Depends(get_db),
+):
+    """Exports the whole question bank (JSON for Vault backup, CSV for spreadsheets/Anki, Markdown exam)."""
+    questions = load_question_bank(db)
+    if format == "json":
+        import json as _json
+
+        body = _json.dumps(
+            {"version": 2, "questions": [q.model_dump(mode="json") for q in questions]},
+            ensure_ascii=False,
+            indent=2,
+        )
+        media, ext = "application/json; charset=utf-8", "json"
+    elif format == "csv":
+        body, media, ext = to_csv(questions), "text/csv; charset=utf-8", "csv"
+    else:
+        body, media, ext = to_markdown(questions, "Question Bank", with_answers=answers), "text/markdown; charset=utf-8", "md"
+    filename = quote(f"mentorion-questions.{ext}")
+    return Response(
+        content=body,
+        media_type=media,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+    )
+
+
+@router.post("/questions/batch/update", response_model=QuestionBatchResponse)
+def batch_update_question_bank(
+    payload: QuestionBatchUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Moves many questions at once: set a category and/or set/add/remove linked notes."""
+    target_notes: Optional[list[DBNote]] = None
+    if payload.note_ids is not None:
+        requested = list(dict.fromkeys(payload.note_ids))
+        found = (
+            db.query(DBNote)
+            .filter(DBNote.id.in_(requested), DBNote.user_id == current_user.id)
+            .all()
+            if requested
+            else []
+        )
+        by_id = {n.id: n for n in found}
+        if any(nid not in by_id for nid in requested):
+            raise HTTPException(status_code=404, detail="Target note not found")
+        target_notes = [by_id[nid] for nid in requested]
+        if payload.link_mode != "set" and not target_notes:
+            raise HTTPException(status_code=422, detail="note_ids is required for add/remove")
+
+    updated = batch_update_questions(
+        db,
+        payload.question_ids,
+        category=payload.category,
+        target_notes=target_notes,
+        link_mode=payload.link_mode,
+    )
+    return QuestionBatchResponse(updated_count=len(updated))
+
+
+@router.post("/questions/batch/delete", response_model=QuestionBatchResponse)
+def batch_delete_question_bank(
+    payload: QuestionBatchDeleteRequest,
+    db: Session = Depends(get_db),
+):
+    """Permanently deletes many questions (linked or not) with their links and mastery state."""
+    return QuestionBatchResponse(deleted_count=delete_questions(db, payload.question_ids))
+
+
+@router.get("/questions/{question_id}")
+def get_bank_question(question_id: str, db: Session = Depends(get_db)):
+    """Returns one question from the bank."""
+    q = get_question(db, question_id)
+    if q is None:
+        raise HTTPException(status_code=404, detail="Question not found")
+    return {"question": q.model_dump(mode="json")}
+
+
+@router.put("/questions/{question_id}")
+def update_bank_question(
+    question_id: str,
+    payload: QuestionContentUpdateRequest,
+    db: Session = Depends(get_db),
+):
+    """Edits a question's content (prompt, options, answer, explanation, ...) whether linked or not."""
+    existing = get_question(db, question_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Question not found")
+    raw_item = _build_raw_question_item(payload, existing.source)
+    try:
+        validated = validate_questions([raw_item], existing.source)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid question payload: {exc}")
+    updated = update_question_content(db, question_id, validated[0], category=payload.category)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Question not found")
+    return {"ok": True, "question": updated.model_dump(mode="json")}
+
+
+@router.delete("/questions/{question_id}")
+def delete_bank_question(question_id: str, db: Session = Depends(get_db)):
+    """Permanently deletes one question (linked or not) with its links and mastery state."""
+    if not delete_question(db, question_id):
+        raise HTTPException(status_code=404, detail="Question not found")
+    return {"ok": True, "deleted_id": question_id}
