@@ -12,6 +12,7 @@ import {
   type QuizOrderMode,
   type StarBucketKey,
 } from "../utils/quizSelection";
+import { usePaceTargets } from "../utils/usePaceTargets";
 
 const TYPE_ORDER: QuizQuestion["type"][] = [
   "mcq",
@@ -150,6 +151,7 @@ export function QuizSetupPanel({
     [starQuotas, starCounts],
   );
 
+  const paceTargets = usePaceTargets();
   const effectiveCount = selectionMode === "mixed" ? clampedMixedCount : perStarTotal;
 
   const estimatedMinutes = useMemo(() => {
@@ -159,9 +161,9 @@ export function QuizSetupPanel({
         ? typeFiltered.filter((q) => enabledStars.includes(normalizeStarBucket(q.difficulty)))
         : typeFiltered;
     if (activePool.length === 0) return null;
-    const avgSec = estimateExpectedSeconds(activePool) / activePool.length;
+    const avgSec = estimateExpectedSeconds(activePool, paceTargets) / activePool.length;
     return Math.max(1, Math.round((avgSec * effectiveCount) / 60));
-  }, [selectionMode, typeFiltered, enabledStars, effectiveCount]);
+  }, [selectionMode, typeFiltered, enabledStars, effectiveCount, paceTargets]);
 
   const toggleType = (typeId: QuizQuestion["type"]) => {
     setRawEnabledTypes((prev) => {
@@ -511,24 +513,44 @@ export function QuizSetupPanel({
         )}
       </div>
 
-      {/* Optional Time Limit */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100">
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-zinc-500">
-          <Clock size={13} />
-          <span>{zh ? "測驗計時" : "Timer"}</span>
-          {estimatedMinutes !== null && (
-            <span
-              className="px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-600 font-mono font-normal text-[11px]"
-              title={
-                zh
-                  ? "依目前已選題型與題數估算的合理作答時間；若設低於 85% 將不把未寫完扣分"
-                  : "Estimated time for current question mix & count; tighter limits won't penalize unanswered questions"
-              }
-            >
-              {zh ? `建議約 ${estimatedMinutes} 分` : `~${estimatedMinutes}m est.`}
+      {/* Optional Time Limit (Presets + Clickable Estimate + Range Slider) */}
+      <div className="space-y-3 pt-3 border-t border-zinc-100">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-zinc-500">
+              <Clock size={13} />
+              <span>{zh ? "測驗計時" : "Timer"}</span>
             </span>
-          )}
-        </span>
+            {estimatedMinutes !== null && (
+              <button
+                type="button"
+                onClick={() => setTimeLimitMinutes(estimatedMinutes)}
+                title={
+                  zh
+                    ? "點擊一鍵套用建議時間（依設定中的各題型時間與題數估算；低於 85% 將切換為寬容計分）"
+                    : "Click to apply estimated time (from Settings pace targets; <85% switches to tight-limit grading)"
+                }
+                className={`px-2 py-0.5 rounded-md font-mono text-[11px] transition-colors cursor-pointer ${
+                  timeLimitMinutes === estimatedMinutes
+                    ? "bg-zinc-950 text-white"
+                    : "bg-zinc-100 hover:bg-zinc-200 text-zinc-700"
+                }`}
+              >
+                {zh ? `套用建議 ${estimatedMinutes} 分` : `Use ~${estimatedMinutes}m`}
+              </button>
+            )}
+          </div>
+          <div className="text-sm font-mono font-bold text-zinc-950">
+            {timeLimitMinutes === null
+              ? zh
+                ? "不限時"
+                : "No limit"
+              : zh
+                ? `${timeLimitMinutes} 分`
+                : `${timeLimitMinutes} min`}
+          </div>
+        </div>
+
         <div className="flex flex-wrap items-center gap-1.5">
           {TIME_LIMIT_PRESETS.map((limit) => {
             const active = timeLimitMinutes === limit;
@@ -537,10 +559,10 @@ export function QuizSetupPanel({
                 key={limit === null ? "none" : limit}
                 type="button"
                 onClick={() => setTimeLimitMinutes(limit)}
-                className={`px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                className={`px-3 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
                   active
                     ? "bg-zinc-950 text-white border-zinc-950"
-                    : "bg-zinc-50 text-zinc-600 border-zinc-200 hover:border-zinc-500"
+                    : "bg-white text-zinc-700 border-zinc-200 hover:border-zinc-500"
                 }`}
               >
                 {limit === null
@@ -554,6 +576,17 @@ export function QuizSetupPanel({
             );
           })}
         </div>
+
+        <input
+          type="range"
+          aria-label={zh ? "自訂測驗計時（分鐘）" : "Custom quiz timer (minutes)"}
+          min={1}
+          max={Math.max(60, (estimatedMinutes ?? 30) * 2)}
+          step={1}
+          value={timeLimitMinutes ?? estimatedMinutes ?? 10}
+          onChange={(e) => setTimeLimitMinutes(Number(e.target.value))}
+          className="w-full accent-zinc-950 cursor-pointer"
+        />
       </div>
 
       {/* Footer Actions */}

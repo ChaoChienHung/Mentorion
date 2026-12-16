@@ -256,7 +256,7 @@ export function resolveFreeTextReference(q: QuizQuestion): {
   return { reference_answer, reference_points };
 }
 
-const EXPECTED_SECONDS_BY_TYPE: Record<string, number> = {
+export const DEFAULT_EXPECTED_SECONDS_BY_TYPE: Readonly<Record<QuizQuestion["type"], number>> = {
   mcq: 20,
   true_false: 15,
   multi_select: 30,
@@ -267,9 +267,87 @@ const EXPECTED_SECONDS_BY_TYPE: Record<string, number> = {
   essay: 180,
 };
 
-/** Total expected answer seconds across a set of questions based on question type weights. */
-export function estimateExpectedSeconds(questions: readonly QuizQuestion[]): number {
-  return questions.reduce((sum, q) => sum + (EXPECTED_SECONDS_BY_TYPE[q.type] ?? 30), 0);
+export const PACE_TARGETS_STORAGE_KEY = "mentorion-pace-targets";
+export const PACE_TARGETS_CHANGED_EVENT = "mentorion-pace-targets-changed";
+
+function clampPaceSeconds(value: unknown, fallback: number): number {
+  const num = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(num) || num <= 0) return fallback;
+  return Math.max(5, Math.min(1800, Math.round(num)));
+}
+
+function normalizePaceTargetsMap(
+  raw?: Partial<Record<string, unknown>> | null,
+): Record<QuizQuestion["type"], number> {
+  const result: Record<QuizQuestion["type"], number> = {
+    ...DEFAULT_EXPECTED_SECONDS_BY_TYPE,
+  };
+  if (!raw) return result;
+  for (const key of Object.keys(DEFAULT_EXPECTED_SECONDS_BY_TYPE) as QuizQuestion["type"][]) {
+    if (key in raw) {
+      result[key] = clampPaceSeconds(raw[key], DEFAULT_EXPECTED_SECONDS_BY_TYPE[key]);
+    }
+  }
+  return result;
+}
+
+/** Load user-configured per-question-type pace targets from localStorage, falling back to defaults. */
+export function loadPaceTargets(): Record<QuizQuestion["type"], number> {
+  if (typeof window === "undefined") {
+    return { ...DEFAULT_EXPECTED_SECONDS_BY_TYPE };
+  }
+  try {
+    const raw = window.localStorage.getItem(PACE_TARGETS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_EXPECTED_SECONDS_BY_TYPE };
+    return normalizePaceTargetsMap(JSON.parse(raw) as Partial<Record<string, unknown>>);
+  } catch {
+    return { ...DEFAULT_EXPECTED_SECONDS_BY_TYPE };
+  }
+}
+
+/** Persist custom per-question-type pace targets to localStorage and notify active quiz views. */
+export function savePaceTargets(
+  overrides: Partial<Record<QuizQuestion["type"], number>>,
+): Record<QuizQuestion["type"], number> {
+  const normalized = normalizePaceTargetsMap(overrides);
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(PACE_TARGETS_STORAGE_KEY, JSON.stringify(normalized));
+      window.dispatchEvent(new Event(PACE_TARGETS_CHANGED_EVENT));
+    } catch {
+      // Ignore storage quota / privacy mode errors cleanly.
+    }
+  }
+  return normalized;
+}
+
+/** Clear custom pace targets and restore defaults. */
+export function resetPaceTargets(): Record<QuizQuestion["type"], number> {
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.removeItem(PACE_TARGETS_STORAGE_KEY);
+      window.dispatchEvent(new Event(PACE_TARGETS_CHANGED_EVENT));
+    } catch {
+      // Ignore storage errors cleanly.
+    }
+  }
+  return { ...DEFAULT_EXPECTED_SECONDS_BY_TYPE };
+}
+
+/** Total expected answer seconds across a set of questions based on question type targets. */
+export function estimateExpectedSeconds(
+  questions: readonly QuizQuestion[],
+  paceTargets?: Partial<Record<string, number>>,
+): number {
+  const targets = paceTargets ?? loadPaceTargets();
+  return questions.reduce(
+    (sum, q) =>
+      sum +
+      (targets[q.type] ??
+        DEFAULT_EXPECTED_SECONDS_BY_TYPE[q.type as QuizQuestion["type"]] ??
+        30),
+    0,
+  );
 }
 
 export interface SuggestedSm2Result {
@@ -299,17 +377,20 @@ export function computeSuggestedSm2Rating({
   allQuestions,
   elapsedSeconds,
   timeLimitSeconds,
+  paceTargets,
 }: {
   correctCount: number;
   answeredQuestions: readonly QuizQuestion[];
   allQuestions?: readonly QuizQuestion[];
   elapsedSeconds: number;
   timeLimitSeconds: number | null;
+  paceTargets?: Partial<Record<string, number>>;
 }): SuggestedSm2Result {
   const totalQuestions = allQuestions && allQuestions.length > 0 ? allQuestions : answeredQuestions;
   const answeredCount = answeredQuestions.length;
-  const expectedTotalSeconds = estimateExpectedSeconds(totalQuestions);
-  const expectedAnsweredSeconds = estimateExpectedSeconds(answeredQuestions);
+  const targets = paceTargets ?? loadPaceTargets();
+  const expectedTotalSeconds = estimateExpectedSeconds(totalQuestions, targets);
+  const expectedAnsweredSeconds = estimateExpectedSeconds(answeredQuestions, targets);
 
   const isTimed = timeLimitSeconds !== null && timeLimitSeconds > 0;
   const isTightLimit =

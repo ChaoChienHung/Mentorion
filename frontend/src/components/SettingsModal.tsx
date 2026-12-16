@@ -1,6 +1,14 @@
 import { useEffect, useState } from "react";
-import { Check, Database, Eye, EyeOff, KeyRound, Loader2, X } from "lucide-react";
+import { Check, ChevronDown, Clock, Database, Eye, EyeOff, KeyRound, Loader2, RotateCcw, X } from "lucide-react";
 import { MENTORION_COPY, MENTORION_LANGUAGES, type MentorionLang } from "../i18n";
+import type { QuizQuestion } from "../types";
+import { QUESTION_TYPE_META } from "../utils/questionMeta";
+import {
+  DEFAULT_EXPECTED_SECONDS_BY_TYPE,
+  loadPaceTargets,
+  resetPaceTargets,
+  savePaceTargets,
+} from "../utils/quizSelection";
 import { CustomSelect } from "./CustomSelect";
 
 interface SettingsModalProps {
@@ -48,11 +56,26 @@ export function SettingsModal({
   const [vaultStatus, setVaultStatus] = useState<VaultStatusInfo | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [paceExpanded, setPaceExpanded] = useState<boolean>(false);
+  const [paceDraft, setPaceDraft] = useState<Record<QuizQuestion["type"], string>>(() => {
+    const initial = loadPaceTargets();
+    return Object.fromEntries(
+      QUESTION_TYPE_META.map((t) => [t.id, String(initial[t.id])]),
+    ) as Record<QuizQuestion["type"], string>;
+  });
+  const [paceNotice, setPaceNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setNotice(null);
     setError(null);
+    setPaceNotice(null);
+    const currentPace = loadPaceTargets();
+    setPaceDraft(
+      Object.fromEntries(
+        QUESTION_TYPE_META.map((t) => [t.id, String(currentPace[t.id])]),
+      ) as Record<QuizQuestion["type"], string>,
+    );
     setApiKey("");
     setShowKey(false);
     fetch("/api/llm/status")
@@ -269,7 +292,7 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div className="p-6 space-y-6">
+        <div className="p-6 space-y-6 max-h-[82vh] overflow-y-auto">
           {/* Language */}
           <div className="flex items-center justify-between gap-4">
             <div>
@@ -472,6 +495,129 @@ export function SettingsModal({
                 </button>
               )}
             </div>
+          </div>
+
+          <div className="border-t border-zinc-200" />
+
+          {/* Configurable Per-Question-Type Pace Targets */}
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => setPaceExpanded((prev) => !prev)}
+              aria-expanded={paceExpanded}
+              className="w-full flex items-center justify-between gap-2 text-left cursor-pointer group"
+            >
+              <div className="flex items-center gap-2">
+                <Clock size={16} className="text-zinc-900" />
+                <div>
+                  <div className="text-[15px] font-medium text-zinc-950">
+                    {zh ? "題型參考作答時間（秒）" : "Target Pace per Question Type (sec)"}
+                  </div>
+                  <div className="text-xs text-zinc-500">
+                    {zh
+                      ? "用於估算測驗建議時長與 SM-2 作答節奏評比，可依領域與個人習慣自訂。"
+                      : "Used for quiz time estimates and SM-2 pace grading; customize to fit your pace."}
+                  </div>
+                </div>
+              </div>
+              <ChevronDown
+                size={16}
+                className={`shrink-0 text-zinc-400 group-hover:text-zinc-900 transition-transform ${
+                  paceExpanded ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+
+            {paceExpanded && (
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {QUESTION_TYPE_META.map((qt) => {
+                    const defSec = DEFAULT_EXPECTED_SECONDS_BY_TYPE[qt.id];
+                    return (
+                      <label
+                        key={qt.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-zinc-200 bg-white text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-medium text-zinc-900">
+                            {zh ? qt.zh : qt.en}
+                          </div>
+                          <div className="text-[10.5px] font-mono text-zinc-400">
+                            {zh ? `預設 ${defSec}s` : `Default ${defSec}s`}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <input
+                            type="number"
+                            min={5}
+                            max={1800}
+                            value={paceDraft[qt.id] ?? String(defSec)}
+                            onChange={(e) => {
+                              setPaceNotice(null);
+                              setPaceDraft((prev) => ({
+                                ...prev,
+                                [qt.id]: e.target.value,
+                              }));
+                            }}
+                            className="w-16 px-2 py-1 rounded-md border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-right font-mono text-xs text-zinc-900"
+                          />
+                          <span className="font-mono text-[11px] text-zinc-400">s</span>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                {paceNotice && (
+                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-900 bg-white text-xs font-medium text-zinc-900">
+                    <Check size={13} />
+                    <span>{paceNotice}</span>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const defaults = resetPaceTargets();
+                      setPaceDraft(
+                        Object.fromEntries(
+                          QUESTION_TYPE_META.map((t) => [t.id, String(defaults[t.id])]),
+                        ) as Record<QuizQuestion["type"], string>,
+                      );
+                      setPaceNotice(zh ? "已恢復各題型預設時間" : "Restored default pace targets");
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:border-zinc-900 text-zinc-700 text-xs font-medium cursor-pointer transition-colors"
+                  >
+                    <RotateCcw size={12} />
+                    <span>{zh ? "恢復預設" : "Reset"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const overrides: Partial<Record<QuizQuestion["type"], number>> = {};
+                      for (const qt of QUESTION_TYPE_META) {
+                        const parsed = Number.parseInt(paceDraft[qt.id] || "", 10);
+                        if (Number.isFinite(parsed) && parsed > 0) {
+                          overrides[qt.id] = parsed;
+                        }
+                      }
+                      const saved = savePaceTargets(overrides);
+                      setPaceDraft(
+                        Object.fromEntries(
+                          QUESTION_TYPE_META.map((t) => [t.id, String(saved[t.id])]),
+                        ) as Record<QuizQuestion["type"], string>,
+                      );
+                      setPaceNotice(zh ? "已儲存題型參考時間" : "Pace targets saved");
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer transition-colors"
+                  >
+                    <Check size={12} />
+                    <span>{zh ? "儲存時間設定" : "Save Pace"}</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {vaultStatus && (

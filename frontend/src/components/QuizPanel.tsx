@@ -12,6 +12,7 @@ import {
   resolveFreeTextReference,
   splitBlankVariants,
 } from "../utils/quizSelection";
+import { usePaceTargets } from "../utils/usePaceTargets";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { QuestionExplainDrawer } from "./QuestionExplainDrawer";
 import { QuestionGradeDrawer } from "./QuestionGradeDrawer";
@@ -162,6 +163,7 @@ export function QuizPanel({
 }: QuizPanelProps) {
   const zh = lang === "zh-Hant";
   const { showToast } = useToast();
+  const paceTargets = usePaceTargets();
   const isStandalone = standalone ?? !initialQuestions;
 
   const [questions, setQuestions] = useState<QuizQuestion[]>(initialQuestions ?? []);
@@ -585,6 +587,7 @@ export function QuizPanel({
       allQuestions: displayedQuestions,
       elapsedSeconds,
       timeLimitSeconds,
+      paceTargets,
     });
     const accuracyPct = sm2Suggestion.accuracyPct;
     const suggestedRating = sm2Suggestion.rating;
