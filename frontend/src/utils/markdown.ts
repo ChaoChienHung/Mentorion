@@ -36,8 +36,29 @@ function replaceInlineMath(text: string, onMath: (expr: string) => string): stri
     if (text[i] === "$" && countPrecedingBackslashes(text, i) % 2 === 0) {
       const next = text[i + 1];
       if (next === "$") {
-        out += "$$";
-        i += 1;
+        let matchedBlock = false;
+        for (let j = i + 2; j < text.length - 1; j += 1) {
+          if (text[j] === "\n") {
+            break;
+          }
+          if (
+            text[j] === "$" &&
+            text[j + 1] === "$" &&
+            countPrecedingBackslashes(text, j) % 2 === 0
+          ) {
+            const expr = text.slice(i + 2, j).trim();
+            if (expr) {
+              out += onMath(expr);
+              i = j + 1;
+              matchedBlock = true;
+            }
+            break;
+          }
+        }
+        if (!matchedBlock) {
+          out += "$$";
+          i += 1;
+        }
         continue;
       }
       if (next === undefined || next === "\n" || next === " " || next === "\t") {

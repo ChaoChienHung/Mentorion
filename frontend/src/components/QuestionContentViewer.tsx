@@ -40,7 +40,7 @@ export function QuestionContentViewer({
 
   return (
     <div className={compact ? "space-y-1.5" : "space-y-2.5"}>
-      <p
+      <div
         className={
           compact
             ? "text-sm text-zinc-900 leading-relaxed"
@@ -48,7 +48,7 @@ export function QuestionContentViewer({
         }
       >
         <MathText text={q.prompt} />
-      </p>
+      </div>
 
       {(q.type === "mcq" || q.type === "multi_select") && q.options && q.options.length > 0 && (
         compact ? (
@@ -171,7 +171,7 @@ export function QuestionContentViewer({
       )}
 
       {q.explanation && (
-        <p
+        <div
           className={
             compact
               ? "text-xs text-zinc-500"
@@ -179,7 +179,7 @@ export function QuestionContentViewer({
           }
         >
           <MathText text={q.explanation} />
-        </p>
+        </div>
       )}
     </div>
   );

@@ -148,6 +148,63 @@ html {
   padding: 0;
 }
 
+/* Inline & compact block Markdown/KaTeX inside questions and quiz answers */
+.math-text code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  background: var(--ed-bg-surface);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.math-text pre {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--ed-bg-surface);
+  border: 1px solid var(--ed-border-subtle);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.math-text pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.math-text-block {
+  margin-top: 4px;
+}
+
+.math-text-block p {
+  margin: 0 0 6px;
+}
+
+.math-text-block p:last-child,
+.math-text-block ul:last-child,
+.math-text-block ol:last-child,
+.math-text-block pre:last-child {
+  margin-bottom: 0;
+}
+
+.math-text-block ul {
+  list-style-type: disc;
+  margin: 4px 0 6px;
+  padding-left: 20px;
+}
+
+.math-text-block ol {
+  list-style-type: decimal;
+  margin: 4px 0 6px;
+  padding-left: 20px;
+}
+
+.math-text-block li {
+  margin-bottom: 3px;
+}
+
 /* Lark-style scrollable table window */
 .editorial-prose .md-table-wrap {
   width: 100%;

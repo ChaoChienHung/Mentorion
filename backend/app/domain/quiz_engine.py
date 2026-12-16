@@ -122,10 +122,30 @@ QUIZ_FUNCTION_DECLARATION = types.FunctionDeclaration(
 )
 
 
+_BACKTICK_MATH_RE = re.compile(
+    r"`(\$\$(?!\s)[^`\n]+?(?<!\s)\$\$|\$(?!\s)[^`\n$]+?(?<!\s)\$(?:-[A-Za-z0-9_]+)*)`"
+)
+_QUESTION_STR_FIELDS = ("prompt", "answer", "explanation")
+_QUESTION_LIST_FIELDS = ("options", "answers", "blanks", "reference_points", "rubric")
+
+
+def _unwrap_backtick_math(text: str) -> str:
+    """Strip Markdown backticks mistakenly wrapped around LaTeX formulas (e.g. `` `$x$` `` -> ``$x$``)."""
+    return _BACKTICK_MATH_RE.sub(r"\1", text)
+
+
 def _normalize_raw_question(raw: Dict[str, Any], source: QuestionSource, idx: int) -> Dict[str, Any]:
     item = dict(raw)
     item.setdefault("id", f"q_{source}_{idx + 1}")
     item["source"] = source
+
+    for field in _QUESTION_STR_FIELDS:
+        if isinstance(item.get(field), str):
+            item[field] = _unwrap_backtick_math(item[field])
+    for field in _QUESTION_LIST_FIELDS:
+        val = item.get(field)
+        if isinstance(val, list):
+            item[field] = [_unwrap_backtick_math(v) if isinstance(v, str) else v for v in val]
 
     if item.get("type") == "true_false" and isinstance(item.get("answer"), str):
         item["answer"] = item["answer"].strip().lower() in ("true", "1", "yes")
@@ -233,7 +253,7 @@ _RULES_TEXT: Dict[str, Dict[str, str]] = {
         "target": "Target difficulty: {difficulty} star(s) out of 5. Design every question for this level; label its actual 1-5 integer difficulty.\n",
         "target_multi": "Target difficulties: design questions strictly within {difficulties} star(s) out of 5, distributing them across the selected levels, and label each question with its actual 1-5 integer difficulty.\n",
         "explain": "- Always include a clear, concise `explanation`.\n",
-        "math": "- Write every formula, variable with a subscript or superscript, or math symbol as inline LaTeX in `$...$` (e.g. `$C_1 = U_1 \\times I_1$`) in prompts, options, answers, and explanations; never bare `C_1` or `x^2`. Escape backslashes for JSON (`\\\\times`).\n",
+        "math": "- Write every formula, variable with a subscript or superscript, or math symbol as inline LaTeX delimited by $...$ (e.g. $C_1 = U_1 \\times I_1$) in prompts, options, answers, and explanations; never bare `C_1` or `x^2`, and NEVER wrap $...$ in backticks. Escape backslashes for JSON (`\\\\times`).\n",
         "lang:zh-Hant": "- Output ALL prompts, options, blanks, answers, rubrics, reference_points, and explanations strictly in Traditional Chinese (繁體中文).\n",
         "lang:en": "- Output ALL prompts, options, blanks, answers, rubrics, reference_points, and explanations strictly in English.\n",
         "json": "- Reply with ONE JSON object only (a ```json code block is fine), no other text, in exactly this shape (replace every \"...\" with real content; keep all field names and type values exactly as shown):\n\n",
@@ -261,7 +281,7 @@ _RULES_TEXT: Dict[str, Dict[str, str]] = {
         "target": "目標難度：5 顆星中的 {difficulty} 顆。每題都依此難度設計，並標上實際的 1–5 整數難度。\n",
         "target_multi": "目標難度：僅出 {difficulties} 星難度的題目，請將題目分布於所選難度中，並為每題標上實際的 1–5 整數難度。\n",
         "explain": "- 每題都要附上清楚、精簡的 `explanation`（解析）。\n",
-        "math": "- 題目、選項、答案與解析裡的公式、帶上下標的變數與數學符號，一律寫成行內 LaTeX `$...$`（例如 `$C_1 = U_1 \\times I_1$`），不要寫成裸的 `C_1` 或 `x^2`；JSON 裡的反斜線要跳脫（`\\\\times`）。\n",
+        "math": "- 題目、選項、答案與解析裡的公式、帶上下標的變數與數學符號，一律寫成行內 LaTeX $...$（例如 $C_1 = U_1 \\times I_1$），不要寫成裸的 `C_1` 或 `x^2`，也絕對不要用反引號（`）把 $...$ 包起來；JSON 裡的反斜線要跳脫（`\\\\times`）。\n",
         "lang:zh-Hant": "- 所有題目、選項、空格答案、答案、評分標準、參考要點與解析，一律使用繁體中文。\n",
         "lang:en": "- 所有題目、選項、空格答案、答案、評分標準、參考要點與解析，一律使用英文（English）。\n",
         "json": "- 只回覆一個 JSON 物件（可以包在 ```json 程式碼區塊裡），不要有其他文字，格式完全照下面（把每個 \"...\" 換成實際內容；欄位名稱與 type 的值保持英文原樣，不要翻譯）：\n\n",
@@ -729,6 +749,83 @@ def _curly_blanks_to_underscores(item: Dict[str, Any]) -> Dict[str, Any]:
 
 
 _ITEM_ADAPTER = TypeAdapter(QuizQuestionItem)
+_HEX_CHARS = set("0123456789abcdefABCDEF")
+
+
+def _repair_json_latex_escapes(candidate: str) -> str:
+    """Repair unescaped LaTeX backslashes inside JSON string literals.
+
+    External LLMs frequently emit single backslashes like `\\sigma`, `\\frac`, `\\rho`, `\\times`
+    inside JSON strings. Standard `json.loads` either rejects them (`Invalid \\escape`) or
+    silently turns `\\frac`/`\\rho`/`\\times`/`\\beta` into control characters.
+    """
+    out: List[str] = []
+    in_string = False
+    in_math = False
+    i = 0
+    n = len(candidate)
+
+    while i < n:
+        ch = candidate[i]
+        if not in_string:
+            if ch == '"':
+                in_string = True
+                in_math = False
+            out.append(ch)
+            i += 1
+            continue
+
+        if ch == '"':
+            in_string = False
+            in_math = False
+            out.append(ch)
+            i += 1
+            continue
+
+        if ch == "$":
+            if i + 1 < n and candidate[i + 1] == "$":
+                in_math = not in_math
+                out.append("$$")
+                i += 2
+            else:
+                in_math = not in_math
+                out.append("$")
+                i += 1
+            continue
+
+        if ch == "\\" and i + 1 < n:
+            nxt = candidate[i + 1]
+            if nxt == "\\":
+                out.append("\\\\")
+                i += 2
+                continue
+            if nxt in ('"', "/"):
+                out.append("\\" + nxt)
+                i += 2
+                continue
+            if nxt == "u":
+                if i + 5 < n and all(c in _HEX_CHARS for c in candidate[i + 2 : i + 6]):
+                    out.append(candidate[i : i + 6])
+                    i += 6
+                else:
+                    out.append("\\\\u")
+                    i += 2
+                continue
+            if nxt in ("b", "f", "r", "t", "n"):
+                if in_math and i + 2 < n and candidate[i + 2].isalpha():
+                    out.append("\\\\" + nxt)
+                else:
+                    out.append("\\" + nxt)
+                i += 2
+                continue
+            out.append("\\\\" + nxt)
+            i += 2
+            continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
 
 
 def parse_pasted_questions(text: str) -> tuple[List[QuizQuestionItem], List[Dict[str, Any]]]:
@@ -740,7 +837,7 @@ def parse_pasted_questions(text: str) -> tuple[List[QuizQuestionItem], List[Dict
     if not text.strip():
         return [], [{"index": None, "field": "", "message": "Reply is empty."}]
     try:
-        raw = json.loads(extract_json_text(text))
+        raw = json.loads(_repair_json_latex_escapes(extract_json_text(text)))
     except json.JSONDecodeError as exc:
         return [], [{"index": None, "field": "", "message": f"Not valid JSON: {exc}"}]
 

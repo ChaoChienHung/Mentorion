@@ -1549,12 +1549,12 @@ export function QuizPanel({
                 {isRevealed && (
                   <div className="pt-3 border-t border-zinc-200 space-y-3 text-[14px] text-zinc-700">
                     {q.type === "short_answer" && q.answer && (
-                      <p>
+                      <div>
                         <strong className="text-zinc-950">
                           {zh ? "參考答案：" : "Answer: "}
                         </strong>
                         <MathText text={String(q.answer)} />
-                      </p>
+                      </div>
                     )}
                     {q.reference_points && q.reference_points.length > 0 && (
                       <ul className="list-disc pl-5 space-y-1">
@@ -1564,7 +1564,7 @@ export function QuizPanel({
                       </ul>
                     )}
                     {q.explanation && (
-                      <p className="text-zinc-500 leading-relaxed"><MathText text={q.explanation} /></p>
+                      <div className="text-zinc-500 leading-relaxed"><MathText text={q.explanation} /></div>
                     )}
 
                     {/* Binary Self-Check for all Free-Text types when not AI-graded */}

@@ -11,7 +11,12 @@ from backend.app.db.base import Base
 from backend.app.db.dependency import get_db
 from backend.app.db.models import Note as DBNote, User as DBUser
 from backend.app.domain import question_bank as qb_domain
-from backend.app.domain.quiz_engine import build_bridge_prompt, extract_json_text, parse_pasted_questions
+from backend.app.domain.quiz_engine import (
+    build_bridge_prompt,
+    extract_json_text,
+    parse_pasted_questions,
+    validate_questions,
+)
 from backend.app.main import app
 
 
@@ -116,6 +121,66 @@ def test_parse_rejects_non_json_and_empty():
     for text in ["", "   ", "抱歉，我無法出題", '{"foo": 1}', '{"questions": []}']:
         questions, issues = parse_pasted_questions(text)
         assert questions == [] and issues and issues[0]["index"] is None
+
+
+def test_parse_repairs_unescaped_latex_backslashes_in_json():
+    raw_reply = (
+        '{"questions": [{"type": "short_answer", "prompt": "矩陣 `$N \\times N$` 與 `$\\underline{x}$`", '
+        '"answer": "第一行\\n第二行：`$\\rho\\sigma^2 + \\frac{1-\\rho}{M}\\sigma^2$`", '
+        '"explanation": "保持 `\\\\eta` 不重複跳脫"}]}'
+    )
+    questions, issues = parse_pasted_questions(raw_reply)
+    assert issues == []
+    assert len(questions) == 1
+    q = questions[0]
+    assert q.prompt == r"矩陣 $N \times N$ 與 $\underline{x}$"
+    assert "第一行\n第二行" in q.answer
+    assert r"$\rho\sigma^2 + \frac{1-\rho}{M}\sigma^2$" in q.answer
+    assert "`$" not in q.answer
+    assert r"`\eta`" in (q.explanation or "")
+
+
+def test_unwrap_backtick_math_preserves_inline_code_across_tracks():
+    # Prompt rules forbid wrapping $...$ in backticks in both languages.
+    assert "NEVER wrap $...$ in backticks" in build_bridge_prompt("t", "c", 1, ["mcq"], language="en")
+    assert "不要用反引號" in build_bridge_prompt("t", "c", 1, ["mcq"], language="zh-Hant")
+
+    raw_items = [
+        {
+            "type": "mcq",
+            "prompt": "使用 `softmax(x)` 確保總和為 `$100\\%$`，`$F_1$-score` 與環境變數 `$HOME`。",
+            "options": ["`$[0, 1]$`", "`$[-1, 1]$`"],
+            "answer": "`$[0, 1]$`",
+            "explanation": "區塊公式 `$$a + b$$` 與指令 `echo $1`。",
+        },
+        {
+            "type": "multi_select",
+            "prompt": "選出正數",
+            "options": ["`$1$`", "`$2$`", "`$-1$`"],
+            "answers": ["`$1$`", "`$2$`"],
+        },
+        {
+            "type": "short_essay",
+            "prompt": "說明正規化",
+            "reference_points": ["`$L_2$` 範數"],
+            "rubric": ["提到 `$\\lambda$`"],
+        },
+    ]
+
+    # Track 1 (Prompt Bridge) and Track 2/3 (Cloud/Local LLM via validate_questions) share the same normalization.
+    parsed, issues = parse_pasted_questions(_reply(raw_items))
+    assert issues == []
+    validated = validate_questions(raw_items, "llm")
+
+    for qs in (parsed, validated):
+        assert qs[0].prompt == r"使用 `softmax(x)` 確保總和為 $100\%$，$F_1$-score 與環境變數 `$HOME`。"
+        assert qs[0].options == ["$[0, 1]$", "$[-1, 1]$"]
+        assert qs[0].answer == "$[0, 1]$"
+        assert qs[0].explanation == "區塊公式 $$a + b$$ 與指令 `echo $1`。"
+        assert qs[1].options == ["$1$", "$2$", "$-1$"]
+        assert qs[1].answers == ["$1$", "$2$"]
+        assert qs[2].reference_points == ["$L_2$ 範數"]
+        assert qs[2].rubric == [r"提到 $\lambda$"]
 
 
 def _client_with_note(tmp_path, monkeypatch):
