@@ -35,3 +35,63 @@ export function toggleDifficultyStar(current: DifficultyStar[], star: Difficulty
     ? current.filter((d) => d !== star)
     : [...current, star].sort((a, b) => a - b);
 }
+
+export type MasteryBucket = "unseen" | "weak" | "fair" | "mastered";
+
+export const MASTERY_BUCKET_ORDER: readonly MasteryBucket[] = [
+  "unseen",
+  "weak",
+  "fair",
+  "mastered",
+];
+
+export function getMasteryBucket(score: number | undefined): MasteryBucket {
+  if (score === undefined || score <= 0) return "unseen";
+  if (score <= 2) return "weak";
+  if (score === 3) return "fair";
+  return "mastered";
+}
+
+export function getMasteryBucketLabel(bucket: MasteryBucket, lang: MentorionLang): string {
+  const zh = lang === "zh-Hant";
+  switch (bucket) {
+    case "unseen":
+      return zh ? "未練過" : "Unseen";
+    case "weak":
+      return zh ? "不熟 (1–2)" : "Weak (1–2)";
+    case "fair":
+      return zh ? "模糊 (3)" : "Fair (3)";
+    case "mastered":
+      return zh ? "精熟 (4–5)" : "Mastered (4–5)";
+  }
+}
+
+export function getMasteryDotMeta(score: number | undefined, lang: MentorionLang) {
+  const zh = lang === "zh-Hant";
+  if (score === undefined || score <= 0) {
+    return {
+      dotClass: "bg-zinc-300",
+      textClass: "text-zinc-500",
+      label: zh ? "未練過" : "Unseen",
+    };
+  }
+  if (score <= 2) {
+    return {
+      dotClass: "bg-rose-500",
+      textClass: "text-rose-700",
+      label: zh ? `不熟 ${score}/5` : `Weak ${score}/5`,
+    };
+  }
+  if (score === 3) {
+    return {
+      dotClass: "bg-amber-400",
+      textClass: "text-amber-700",
+      label: zh ? "模糊 3/5" : "Fair 3/5",
+    };
+  }
+  return {
+    dotClass: "bg-emerald-500",
+    textClass: "text-emerald-700",
+    label: zh ? `精熟 ${score}/5` : `Mastered ${score}/5`,
+  };
+}

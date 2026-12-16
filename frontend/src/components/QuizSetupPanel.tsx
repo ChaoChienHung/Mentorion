@@ -3,6 +3,7 @@ import { Clock, Minus, Play, Plus, Shuffle, Target } from "lucide-react";
 import type { MentorionLang } from "../i18n";
 import type { QuestionMasteryItem, QuizQuestion } from "../types";
 import { toLocalDateStr } from "../utils/date";
+import { getQuestionTypeLabel } from "../utils/questionMeta";
 import {
   estimateExpectedSeconds,
   isQuestionEligibleToday,
@@ -24,17 +25,6 @@ const TYPE_ORDER: QuizQuestion["type"][] = [
   "short_essay",
   "essay",
 ];
-
-const TYPE_LABELS: Record<string, { zh: string; en: string }> = {
-  mcq: { zh: "選擇題", en: "MCQ" },
-  multi_select: { zh: "多選題", en: "Multi-select" },
-  true_false: { zh: "是非題", en: "True / False" },
-  fill_in_blank: { zh: "填空題", en: "Fill in Blanks" },
-  short_answer: { zh: "簡答題", en: "Short Answer" },
-  open: { zh: "開放題", en: "Open" },
-  short_essay: { zh: "短申論", en: "Short Essay" },
-  essay: { zh: "申論題", en: "Essay" },
-};
 
 const QUICK_COUNTS = [10, 20, 30, 40] as const;
 const TIME_LIMIT_PRESETS: Array<number | null> = [null, 5, 10, 15, 20, 30];
@@ -221,7 +211,7 @@ export function QuizSetupPanel({
           {availableTypes.map((typeId) => {
             const active = enabledTypes.includes(typeId);
             const countForType = questions.filter((q) => q.type === typeId).length;
-            const label = TYPE_LABELS[typeId]?.[zh ? "zh" : "en"] || typeId;
+            const label = getQuestionTypeLabel(typeId, lang);
             return (
               <button
                 key={typeId}

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { MathText } from "./MathText";
-import { Check, CheckCircle2, ChevronDown, ChevronUp, Clock, Loader2, Lock, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import { Check, CheckCircle2, Clock, Loader2, Lock, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { useToast } from "../context/toastContext";
 import type { Note, QuestionMasteryItem, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 import { formatQuizDuration, toLocalDateStr } from "../utils/date";
+import { getMasteryDotMeta, getQuestionTypeLabel } from "../utils/questionMeta";
 import {
   computeSuggestedSm2Rating,
   isFillInBlankCorrect,
@@ -18,6 +19,7 @@ import { QuestionExplainDrawer } from "./QuestionExplainDrawer";
 import { QuestionGradeDrawer } from "./QuestionGradeDrawer";
 import { QuestionRemediateDrawer } from "./QuestionRemediateDrawer";
 import { QuizProgressNav, type QuizProgressItem } from "./QuizProgressNav";
+import { QuizSessionSummaryBar } from "./QuizSessionSummaryBar";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 
 // Answer feedback is the one place Studio Minimal uses color: green for the correct
@@ -67,46 +69,6 @@ export interface QuizHudState {
   timeLimitSeconds: number | null;
   submittingSession: boolean;
   sessionSubmitted: boolean;
-}
-
-const QUIZ_TYPE_LABELS: Record<string, { zh: string; en: string }> = {
-  mcq: { zh: "選擇題", en: "MCQ" },
-  multi_select: { zh: "多選題", en: "Multi-select" },
-  true_false: { zh: "是非題", en: "True / False" },
-  fill_in_blank: { zh: "填空題", en: "Fill in Blank" },
-  short_answer: { zh: "簡答題", en: "Short Answer" },
-  open: { zh: "開放題", en: "Open" },
-  short_essay: { zh: "短申論", en: "Short Essay" },
-  essay: { zh: "申論題", en: "Essay" },
-};
-
-function getMasteryDotMeta(score: number | undefined, zh: boolean) {
-  if (score === undefined || score <= 0) {
-    return {
-      dotClass: "bg-zinc-300",
-      textClass: "text-zinc-500",
-      label: zh ? "未練過" : "Unseen",
-    };
-  }
-  if (score <= 2) {
-    return {
-      dotClass: "bg-rose-500",
-      textClass: "text-rose-700",
-      label: zh ? `不熟 ${score}/5` : `Weak ${score}/5`,
-    };
-  }
-  if (score === 3) {
-    return {
-      dotClass: "bg-amber-400",
-      textClass: "text-amber-700",
-      label: zh ? "模糊 3/5" : "Fair 3/5",
-    };
-  }
-  return {
-    dotClass: "bg-emerald-500",
-    textClass: "text-emerald-700",
-    label: zh ? `精熟 ${score}/5` : `Mastered ${score}/5`,
-  };
 }
 
 interface QuizPanelProps {
@@ -991,333 +953,39 @@ export function QuizPanel({
             );
           })()}
 
-          {/* Session Result Summary (pinned above question list after Finish Session) */}
-          {sessionSubmitted && (() => {
-            const entries = Object.entries(pendingOutcomes);
-            const correctCount = entries.filter(([, v]) => v.is_correct).length;
-            const wrongCount = entries.filter(([, v]) => !v.is_correct).length;
-            const unansweredCount = Math.max(0, totalCount - answeredCount);
-            const answeredQuestions = entries
-              .map(([rawIdx]) => displayedQuestions[Number(rawIdx)])
-              .filter((item): item is QuizQuestion => Boolean(item));
-            const sm2Suggestion = computeSuggestedSm2Rating({
-              correctCount,
-              answeredQuestions,
-              allQuestions: displayedQuestions,
-              elapsedSeconds,
-              timeLimitSeconds,
-            });
-            const accuracyPct = sm2Suggestion.accuracyPct;
-            const accuracyDenominator = sm2Suggestion.accuracyDenominator;
-            const suggestedRating = sm2Suggestion.rating;
-            const timingNote = sm2Suggestion.countsUnansweredAsWrong
-              ? zh
-                ? "限時未答計分"
-                : "Timed: skipped counted"
-              : sm2Suggestion.isTightLimit
-                ? zh
-                  ? "限時較緊 · 依已作答計分"
-                  : "Tight limit · answered only"
-                : null;
-            const paceTag =
-              sm2Suggestion.pacePenalty > 0
-                ? sm2Suggestion.paceTier === "overtime"
-                  ? zh
-                    ? `超時 -${sm2Suggestion.pacePenalty}`
-                    : `Overtime -${sm2Suggestion.pacePenalty}`
-                  : zh
-                    ? `節奏偏慢 -${sm2Suggestion.pacePenalty}`
-                    : `Slow -${sm2Suggestion.pacePenalty}`
-                : sm2Suggestion.paceTier === "fast" && sm2Suggestion.avgSecondsPerQuestion > 0
-                  ? zh
-                    ? "流暢"
-                    : "Fluent"
-                  : null;
-
-            if (reviewExpanded || !collapseQuestionsOnSubmit) {
-              return (
-                <div
-                  ref={summaryRef}
-                  className={`sticky ${
-                    externalHud ? "top-[57px] z-10" : "top-0 z-20"
-                  } -mx-1 rounded-xl border border-zinc-200/90 bg-white/95 backdrop-blur-md shadow-[0_6px_20px_-12px_rgba(15,23,42,0.14)] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2`}
-                >
-                  <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs">
-                    <span
-                      className="px-2 py-0.5 rounded-md bg-zinc-950 text-white font-semibold"
-                      title={timingNote ?? undefined}
-                    >
-                      {accuracyPct}% ({correctCount}/{accuracyDenominator})
-                    </span>
-                    <span
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-zinc-200 bg-white text-zinc-700"
-                      title={
-                        sm2Suggestion.avgSecondsPerQuestion > 0
-                          ? zh
-                            ? `總計 ${formatQuizDuration(elapsedSeconds)} · 平均每題 ${sm2Suggestion.avgSecondsPerQuestion} 秒`
-                            : `Total ${formatQuizDuration(elapsedSeconds)} · Avg ${sm2Suggestion.avgSecondsPerQuestion}s/q`
-                          : undefined
-                      }
-                    >
-                      <Clock size={11} />
-                      <span>
-                        {formatQuizDuration(elapsedSeconds)}
-                        {sm2Suggestion.avgSecondsPerQuestion > 0
-                          ? ` · ${sm2Suggestion.avgSecondsPerQuestion}s/${zh ? "題" : "q"}`
-                          : ""}
-                      </span>
-                    </span>
-                    <span
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-zinc-200 bg-white text-zinc-800"
-                      title={
-                        zh
-                          ? `依正確率 ${accuracyPct}%（基準 ${sm2Suggestion.baseRating}/5）與平均每題 ${sm2Suggestion.avgSecondsPerQuestion} 秒綜合評估`
-                          : `Based on ${accuracyPct}% accuracy (base ${sm2Suggestion.baseRating}/5) and ${sm2Suggestion.avgSecondsPerQuestion}s/q pace`
-                      }
-                    >
-                      <span>{`SM-2: ${suggestedRating}/5`}</span>
-                      {paceTag && (
-                        <span
-                          className={`px-1 py-0.5 rounded text-[10px] font-sans font-medium leading-none ${
-                            sm2Suggestion.pacePenalty > 0
-                              ? "bg-amber-100 text-amber-800"
-                              : "bg-emerald-100 text-emerald-800"
-                          }`}
-                        >
-                          {paceTag}
-                        </span>
-                      )}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <QuizProgressNav
-                      variant="inline"
-                      answeredCount={answeredCount}
-                      totalCount={totalCount}
-                      items={hudQuestions}
-                      onJump={jumpToQuestion}
-                      lang={lang}
-                    />
-                    {collapseQuestionsOnSubmit && (
-                      <button
-                        type="button"
-                        onClick={() => setReviewExpanded(false)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:border-zinc-900 text-xs font-medium text-zinc-700 cursor-pointer transition-colors"
-                      >
-                        <ChevronUp size={13} />
-                        <span>{zh ? "收合作答與解析" : "Hide Review"}</span>
-                      </button>
-                    )}
-                    {((isStandalone && !initialQuestions) || isInterleaved) && (
-                      <button
-                        type="button"
-                        disabled={loggingPractice || practiceLogged}
-                        onClick={() => void handleLogPractice()}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
-                          practiceLogged
-                            ? "bg-zinc-100 text-zinc-700 border border-zinc-300 cursor-default"
-                            : "bg-zinc-950 hover:bg-zinc-800 text-white cursor-pointer"
-                        }`}
-                      >
-                        {loggingPractice ? (
-                          <Loader2 size={12} className="animate-spin" />
-                        ) : (
-                          <CheckCircle2 size={12} />
-                        )}
-                        <span>
-                          {practiceLogged
-                            ? zh
-                              ? "已記錄練習"
-                              : "Logged"
-                            : zh
-                              ? "記錄練習"
-                              : "Log Practice"}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            }
-
-            return (
-              <div
-                ref={summaryRef}
-                className="mentorion-view-enter rounded-2xl border border-zinc-900 bg-zinc-50 p-5 space-y-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h4 className="text-sm font-bold font-display text-zinc-950">
-                      {zh ? "本次測驗結果總結" : "Session Result Summary"}
-                    </h4>
-                    <p className="text-xs text-zinc-500 mt-0.5">
-                      {zh
-                        ? `答對 ${correctCount} 題 · 答錯 ${wrongCount} 題 · 未作答 ${unansweredCount} 題`
-                        : `${correctCount} correct · ${wrongCount} wrong · ${unansweredCount} skipped`}
-                      {timingNote ? ` · ${timingNote}` : ""}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
-                    <span className="px-2.5 py-1 rounded-lg bg-zinc-950 text-white font-semibold">
-                      {accuracyPct}% ({correctCount}/{accuracyDenominator})
-                    </span>
-                    <span
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-300 bg-white text-zinc-700"
-                      title={
-                        sm2Suggestion.avgSecondsPerQuestion > 0
-                          ? zh
-                            ? `總計 ${formatQuizDuration(elapsedSeconds)} · 平均每題 ${sm2Suggestion.avgSecondsPerQuestion} 秒`
-                            : `Total ${formatQuizDuration(elapsedSeconds)} · Avg ${sm2Suggestion.avgSecondsPerQuestion}s/q`
-                          : undefined
-                      }
-                    >
-                      <Clock size={11} />
-                      <span>
-                        {formatQuizDuration(elapsedSeconds)}
-                        {sm2Suggestion.avgSecondsPerQuestion > 0
-                          ? ` · ${sm2Suggestion.avgSecondsPerQuestion}s/${zh ? "題" : "q"}`
-                          : ""}
-                      </span>
-                    </span>
-                    <span
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-zinc-300 bg-white text-zinc-800"
-                      title={
-                        zh
-                          ? `依正確率 ${accuracyPct}%（基準 ${sm2Suggestion.baseRating}/5）與平均每題 ${sm2Suggestion.avgSecondsPerQuestion} 秒綜合評估`
-                          : `Based on ${accuracyPct}% accuracy (base ${sm2Suggestion.baseRating}/5) and ${sm2Suggestion.avgSecondsPerQuestion}s/q pace`
-                      }
-                    >
-                      <span>
-                        {zh ? `建議 SM-2: ${suggestedRating}/5` : `Suggested: ${suggestedRating}/5`}
-                      </span>
-                      {paceTag && (
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-sans font-medium ${
-                            sm2Suggestion.pacePenalty > 0
-                              ? "bg-amber-100 text-amber-800"
-                              : "bg-emerald-100 text-emerald-800"
-                          }`}
-                        >
-                          {paceTag}
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Question mastery dot strip (click any pill to expand & jump to question below) */}
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  {displayedQuestions.map((dq, qIdx) => {
-                    const dqId = dq.id || `temp_${resolveQuestionNoteId(dq) ?? 0}_${qIdx}`;
-                    const dqMeta = getMasteryDotMeta(masteryMap[dqId]?.mastery_score, zh);
-                    return (
-                      <button
-                        key={dqId}
-                        type="button"
-                        onClick={() => {
-                          setReviewExpanded(true);
-                          window.requestAnimationFrame(() => {
-                            jumpToQuestion(qIdx);
-                          });
-                        }}
-                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-zinc-200 bg-white hover:border-zinc-900 hover:bg-zinc-50 text-[11px] font-mono text-zinc-700 cursor-pointer transition-colors"
-                        title={
-                          zh
-                            ? `Q${qIdx + 1}: ${dqMeta.label}（點擊跳到該題檢視）`
-                            : `Q${qIdx + 1}: ${dqMeta.label} (click to jump)`
-                        }
-                      >
-                        <span className={`w-2 h-2 rounded-full ${dqMeta.dotClass}`} />
-                        <span>Q{qIdx + 1}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {collapseQuestionsOnSubmit && (
-                  <div className="pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setReviewExpanded((prev) => !prev)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:border-zinc-900 text-xs font-medium text-zinc-700 cursor-pointer transition-colors"
-                    >
-                      {reviewExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                      <span>
-                        {reviewExpanded
-                          ? zh
-                            ? "收合作答與解析"
-                            : "Hide Questions & Review"
-                          : zh
-                            ? `展開作答與解析 (${totalCount} 題)`
-                            : `Review Answers & Explanations (${totalCount})`}
-                      </span>
-                    </button>
-                  </div>
-                )}
-
-                {(isStandalone && !initialQuestions) || isInterleaved ? (
-                  <div className="pt-2 border-t border-zinc-200 flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isInterleaved && onBackToSetup) {
-                            onBackToSetup();
-                          } else {
-                            setStage("setup");
-                          }
-                        }}
-                        className="px-3.5 py-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium cursor-pointer"
-                      >
-                        {zh ? "重新設定並再練一次" : "Practice Again"}
-                      </button>
-                      {!isInterleaved && (
-                        <button
-                          type="button"
-                          onClick={onClose}
-                          className="px-3.5 py-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium cursor-pointer"
-                        >
-                          {zh ? "關閉" : "Close"}
-                        </button>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      disabled={loggingPractice || practiceLogged}
-                      onClick={() => void handleLogPractice()}
-                      className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-medium transition-colors ${
-                        practiceLogged
-                          ? "bg-zinc-100 text-zinc-700 border border-zinc-300 cursor-default"
-                          : "bg-zinc-950 hover:bg-zinc-800 text-white cursor-pointer"
-                      }`}
-                    >
-                      {loggingPractice ? (
-                        <Loader2 size={14} className="animate-spin" />
-                      ) : (
-                        <CheckCircle2 size={14} />
-                      )}
-                      <span>
-                        {practiceLogged
-                          ? zh
-                            ? "已記錄練習"
-                            : "Logged"
-                          : zh
-                            ? "記錄練習"
-                            : "Log Practice"}
-                      </span>
-                    </button>
-                  </div>
-                ) : (
-                  <p className="text-xs text-zinc-600 pt-1 border-t border-zinc-200">
-                    {zh
-                      ? `已依本次作答正確率（${accuracyPct}%${timingNote ? `，${timingNote}` : ""}）與平均作答節奏（${sm2Suggestion.avgSecondsPerQuestion} 秒/題）自動帶入下方 SM-2 建議評分（${suggestedRating} / 5），可直接微調並完成本次複習。`
-                      : `Suggested SM-2 rating (${suggestedRating} / 5) from ${accuracyPct}% accuracy${timingNote ? ` (${timingNote})` : ""} and ${sm2Suggestion.avgSecondsPerQuestion}s/q pace has been pre-filled below.`}
-                  </p>
-                )}
-              </div>
-            );
-          })()}
+          {/* Session Result Summary (sticky review bar when expanded, full card when collapsed) */}
+          {sessionSubmitted && (
+            <QuizSessionSummaryBar
+              summaryRef={summaryRef}
+              lang={lang}
+              externalHud={externalHud}
+              collapseQuestionsOnSubmit={collapseQuestionsOnSubmit}
+              reviewExpanded={reviewExpanded}
+              onToggleReviewExpanded={setReviewExpanded}
+              displayedQuestions={displayedQuestions}
+              pendingOutcomes={pendingOutcomes}
+              masteryMap={masteryMap}
+              elapsedSeconds={elapsedSeconds}
+              timeLimitSeconds={timeLimitSeconds}
+              paceTargets={paceTargets}
+              hudQuestions={hudQuestions}
+              onJumpToQuestion={jumpToQuestion}
+              showPracticeActions={(isStandalone && !initialQuestions) || isInterleaved}
+              isInterleaved={isInterleaved}
+              onPracticeAgain={() => {
+                if (isInterleaved && onBackToSetup) {
+                  onBackToSetup();
+                } else {
+                  setStage("setup");
+                }
+              }}
+              onClose={onClose}
+              loggingPractice={loggingPractice}
+              practiceLogged={practiceLogged}
+              onLogPractice={() => void handleLogPractice()}
+              resolveQuestionNoteId={resolveQuestionNoteId}
+            />
+          )}
 
           {(!sessionSubmitted || !collapseQuestionsOnSubmit || reviewExpanded) &&
             displayedQuestions.map((q, idx) => {
@@ -1336,7 +1004,7 @@ export function QuizPanel({
                   ? Math.min(5, (qMastery?.mastery_score ?? 0) + 1)
                   : Math.max(0, (qMastery?.mastery_score ?? 0) - 1)
                 : qMastery?.mastery_score;
-            const masteryMeta = getMasteryDotMeta(displayScore, zh);
+            const masteryMeta = getMasteryDotMeta(displayScore, lang);
             const diffStars =
               typeof q.difficulty === "number" && q.difficulty >= 1 && q.difficulty <= 5
                 ? Math.round(q.difficulty)
@@ -1359,7 +1027,7 @@ export function QuizPanel({
                     <span className="font-semibold text-zinc-900">#{idx + 1}</span>
                     <span>·</span>
                     <span className="font-sans">
-                      {QUIZ_TYPE_LABELS[q.type]?.[zh ? "zh" : "en"] || q.type}
+                      {getQuestionTypeLabel(q.type, lang)}
                     </span>
                     {diffStars !== null && (
                       <>

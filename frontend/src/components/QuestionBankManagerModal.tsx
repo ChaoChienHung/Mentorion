@@ -4,6 +4,14 @@ import { ArrowLeft, Check, Download, Link2, Loader2, Pencil, Plus, Search, Spark
 import { useToast } from "../context/toastContext";
 import type { Note, QuestionMasteryItem, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
+import {
+  getMasteryBucket,
+  getMasteryBucketLabel,
+  getMasteryDotMeta,
+  getQuestionTypeLabel,
+  MASTERY_BUCKET_ORDER,
+  type MasteryBucket,
+} from "../utils/questionMeta";
 import { CustomSelect } from "./CustomSelect";
 import { ManualQuestionComposer } from "./ManualQuestionComposer";
 import { AiQuestionPanel } from "./AiQuestionPanel";
@@ -17,18 +25,6 @@ interface QuestionBankManagerModalProps {
   onChanged: () => void;
   onClose: () => void;
 }
-
-const TYPE_LABELS: Record<string, { zh: string; en: string }> = {
-  all: { zh: "全部", en: "All" },
-  mcq: { zh: "選擇題", en: "MCQ" },
-  multi_select: { zh: "多選題", en: "Multi-select" },
-  fill_in_blank: { zh: "填空題", en: "Fill in Blank" },
-  true_false: { zh: "是非題", en: "True / False" },
-  short_answer: { zh: "簡答題", en: "Short Answer" },
-  open: { zh: "開放題", en: "Open" },
-  short_essay: { zh: "短申論", en: "Short Essay" },
-  essay: { zh: "申論題", en: "Essay" },
-};
 
 export function QuestionBankManagerModal({
   note,
@@ -144,9 +140,9 @@ export function QuestionBankManagerModal({
 
   const masteryCounts = useMemo(() => {
     const counts = new Map<MasteryBucket, number>();
-    for (const b of MASTERY_ORDER) counts.set(b, 0);
+    for (const b of MASTERY_BUCKET_ORDER) counts.set(b, 0);
     for (const q of questions) {
-      const bucket = masteryBucketOf(masteryScoreOf(q, masteryMap));
+      const bucket = getMasteryBucket(masteryScoreOf(q, masteryMap));
       counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
     }
     return new Map([...counts].filter(([, count]) => count > 0));
@@ -159,7 +155,7 @@ export function QuestionBankManagerModal({
       if (diffFilter.size > 0 && !diffFilter.has(difficultyOf(item))) return false;
       if (
         masteryFilter.size > 0 &&
-        !masteryFilter.has(masteryBucketOf(masteryScoreOf(item, masteryMap)))
+        !masteryFilter.has(getMasteryBucket(masteryScoreOf(item, masteryMap)))
       ) {
         return false;
       }
@@ -322,11 +318,7 @@ export function QuestionBankManagerModal({
     }
   };
 
-  const getTypeLabel = (type: string) => {
-    const meta = TYPE_LABELS[type];
-    if (!meta) return type;
-    return zh ? meta.zh : meta.en;
-  };
+  const getTypeLabel = (type: string) => getQuestionTypeLabel(type, lang);
 
   // Portal to <body>: callers such as RevisionCardModal sit inside transformed / backdrop-filtered
   // containers, which would otherwise clip this `fixed` overlay to their own box.
@@ -521,7 +513,7 @@ export function QuestionBankManagerModal({
                     total={questions.length}
                     entries={[...masteryCounts].map(([b, n]) => ({
                       key: b,
-                      label: masteryBucketLabel(b, zh),
+                      label: getMasteryBucketLabel(b, lang),
                       count: n,
                     }))}
                     selected={masteryFilter}
@@ -589,7 +581,7 @@ export function QuestionBankManagerModal({
                         ? q.difficulty
                         : null;
                     const mScore = masteryScoreOf(q, masteryMap);
-                    const mMeta = masteryMetaOf(mScore, zh);
+                    const mMeta = getMasteryDotMeta(mScore, lang);
 
                     return (
                       <div
@@ -841,7 +833,6 @@ function difficultyOf(q: QuizQuestion): number {
   return typeof q.difficulty === "number" && q.difficulty >= 1 && q.difficulty <= 5 ? q.difficulty : 0;
 }
 
-type MasteryBucket = "unseen" | "weak" | "fair" | "mastered";
 type QuestionSortKey =
   | "default"
   | "mastery_asc"
@@ -850,62 +841,11 @@ type QuestionSortKey =
   | "difficulty_desc"
   | "recent";
 
-const MASTERY_ORDER: MasteryBucket[] = ["unseen", "weak", "fair", "mastered"];
-
 function masteryScoreOf(
   q: QuizQuestion,
   masteryMap: Record<string, QuestionMasteryItem>,
 ): number {
   return q.id && masteryMap[q.id] ? masteryMap[q.id].mastery_score : 0;
-}
-
-function masteryBucketOf(score: number): MasteryBucket {
-  if (score <= 0) return "unseen";
-  if (score <= 2) return "weak";
-  if (score === 3) return "fair";
-  return "mastered";
-}
-
-function masteryBucketLabel(bucket: MasteryBucket, zh: boolean): string {
-  switch (bucket) {
-    case "unseen":
-      return zh ? "未練過" : "Unseen";
-    case "weak":
-      return zh ? "不熟 (1–2)" : "Weak (1–2)";
-    case "fair":
-      return zh ? "模糊 (3)" : "Fair (3)";
-    case "mastered":
-      return zh ? "精熟 (4–5)" : "Mastered (4–5)";
-  }
-}
-
-function masteryMetaOf(score: number, zh: boolean) {
-  if (score <= 0) {
-    return {
-      dotClass: "bg-zinc-300",
-      textClass: "text-zinc-500",
-      label: zh ? "未練過" : "Unseen",
-    };
-  }
-  if (score <= 2) {
-    return {
-      dotClass: "bg-rose-500",
-      textClass: "text-rose-700",
-      label: zh ? `不熟 ${score}/5` : `Weak ${score}/5`,
-    };
-  }
-  if (score === 3) {
-    return {
-      dotClass: "bg-amber-400",
-      textClass: "text-amber-700",
-      label: zh ? "模糊 3/5" : "Fair 3/5",
-    };
-  }
-  return {
-    dotClass: "bg-emerald-500",
-    textClass: "text-emerald-700",
-    label: zh ? `精熟 ${score}/5` : `Mastered ${score}/5`,
-  };
 }
 
 interface FilterEntry<K> {

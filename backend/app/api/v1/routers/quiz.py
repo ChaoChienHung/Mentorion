@@ -331,17 +331,21 @@ def build_quiz_prompt(
     )
 
 
-def _resolve_explain_context(payload: QuestionExplainRequest, db: Session) -> tuple[str, str]:
-    title = payload.title.strip()
-    content = payload.content
-    if payload.note_id is not None and (not content.strip() or not title):
-        db_note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
+def _resolve_note_context(
+    note_id: Optional[int],
+    title: str,
+    content: str,
+    db: Session,
+) -> tuple[str, str]:
+    clean_title = title.strip()
+    if note_id is not None and (not content.strip() or not clean_title):
+        db_note = db.query(DBNote).filter(DBNote.id == note_id).first()
         if db_note:
-            if not title:
-                title = db_note.title
+            if not clean_title:
+                clean_title = db_note.title
             if not content.strip():
                 content = db_note.content or ""
-    return title or "Study Note", content
+    return clean_title or "Study Note", content
 
 
 @router.post("/quiz/explain-prompt", response_model=QuestionExplainPromptResponse)
@@ -350,7 +354,7 @@ def build_quiz_question_explain_prompt(
     db: Session = Depends(get_db),
 ):
     """Prompt Bridge: builds a copyable explanation prompt for an answered quiz question."""
-    title, content = _resolve_explain_context(payload, db)
+    title, content = _resolve_note_context(payload.note_id, payload.title, payload.content, db)
     return QuestionExplainPromptResponse(
         prompt=build_question_explain_prompt(
             title=title,
@@ -374,7 +378,7 @@ def explain_quiz_question(
     db: Session = Depends(get_db),
 ):
     """Uses the active LLM provider (`BaseLLMProvider`) to generate a detailed explanation for a quiz question."""
-    title, content = _resolve_explain_context(payload, db)
+    title, content = _resolve_note_context(payload.note_id, payload.title, payload.content, db)
     try:
         explanation = explain_question_via_llm(
             title=title,
@@ -418,26 +422,13 @@ def parse_quiz_reply(
     return QuizParseResponse(questions=added, added=len(added), skipped=skipped)
 
 
-def _resolve_grade_context(payload: EssayGradeRequest, db: Session) -> tuple[str, str]:
-    title = payload.title.strip()
-    content = payload.content
-    if payload.note_id is not None and (not content.strip() or not title):
-        db_note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
-        if db_note:
-            if not title:
-                title = db_note.title
-            if not content.strip():
-                content = db_note.content or ""
-    return title or "Study Note", content
-
-
 @router.post("/quiz/grade-essay-prompt", response_model=EssayGradePromptResponse)
 def build_quiz_grade_essay_prompt(
     payload: EssayGradeRequest,
     db: Session = Depends(get_db),
 ):
     """Prompt Bridge: builds a copyable grading prompt for free-text quiz answers."""
-    title, content = _resolve_grade_context(payload, db)
+    title, content = _resolve_note_context(payload.note_id, payload.title, payload.content, db)
     return EssayGradePromptResponse(
         prompt=build_grade_essay_prompt(
             title=title,
@@ -457,7 +448,7 @@ def grade_essay_question(
     db: Session = Depends(get_db),
 ):
     """Grades a short_essay / essay answer via LLM Function Calling and records SM-2 review log."""
-    title, content = _resolve_grade_context(payload, db)
+    title, content = _resolve_note_context(payload.note_id, payload.title, payload.content, db)
     try:
         grade_res = grade_essay_via_function_calling(
             title=title,

@@ -7,16 +7,9 @@ import { CategoryCombobox, type CategoryOption } from "./CategoryCombobox";
 import { MathText } from "./MathText";
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
+import { QUESTION_TYPE_META } from "../utils/questionMeta";
 
-type ComposerQuestionType =
-  | "mcq"
-  | "multi_select"
-  | "fill_in_blank"
-  | "true_false"
-  | "short_answer"
-  | "open"
-  | "short_essay"
-  | "essay";
+type ComposerQuestionType = QuizQuestion["type"];
 
 interface ManualQuestionComposerProps {
   note?: Note | null;
@@ -29,17 +22,6 @@ interface ManualQuestionComposerProps {
   onSaved?: (question: QuizQuestion) => void;
   onClose: () => void;
 }
-
-const QUESTION_TYPES: { id: ComposerQuestionType; zh: string; en: string }[] = [
-  { id: "mcq", zh: "選擇題", en: "MCQ" },
-  { id: "multi_select", zh: "多選題", en: "Multi-select" },
-  { id: "fill_in_blank", zh: "填空題", en: "Fill in the Blanks" },
-  { id: "true_false", zh: "是非題", en: "True / False" },
-  { id: "short_answer", zh: "簡答題", en: "Short Answer" },
-  { id: "open", zh: "開放題", en: "Open" },
-  { id: "short_essay", zh: "短申論", en: "Short Essay" },
-  { id: "essay", zh: "申論題", en: "Essay" },
-];
 
 function reconstructFibText(prompt: string, blanks?: string[]): string {
   if (!blanks || blanks.length === 0) return prompt;
@@ -572,7 +554,7 @@ export function ManualQuestionComposer({
               {zh ? "題型" : "Question Type"}
             </label>
             <div className="flex flex-wrap gap-2">
-              {QUESTION_TYPES.map((item) => (
+              {QUESTION_TYPE_META.map((item) => (
                 <button
                   key={item.id}
                   type="button"
