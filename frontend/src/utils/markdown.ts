@@ -215,13 +215,74 @@ export function renderMentorionMarkdown(md: string): string {
   let codeLines: string[] = [];
   let inMath = false;
   let mathLines: string[] = [];
-  let listType: "ul" | "ol" | null = null;
+  let headingNumbered = false;
 
-  const closeList = () => {
-    if (listType) {
-      out.push(`</${listType}>`);
-      listType = null;
+  type ListFrame = {
+    type: "ul" | "ol";
+    indent: number;
+    olDepth: number;
+    hasOpenLi: boolean;
+  };
+  const listStack: ListFrame[] = [];
+
+  const closeTopList = () => {
+    const frame = listStack.pop();
+    if (!frame) return;
+    if (frame.hasOpenLi) {
+      out.push("</li>");
     }
+    out.push(`</${frame.type}>`);
+  };
+
+  const closeAllLists = () => {
+    while (listStack.length > 0) {
+      closeTopList();
+    }
+  };
+
+  const openListItem = (
+    type: "ul" | "ol",
+    rawIndent: number,
+    itemHtml: string,
+    startNum = 1,
+  ) => {
+    while (listStack.length > 0 && listStack[listStack.length - 1].indent > rawIndent) {
+      closeTopList();
+    }
+    if (
+      listStack.length > 0 &&
+      listStack[listStack.length - 1].indent === rawIndent &&
+      listStack[listStack.length - 1].type !== type
+    ) {
+      closeTopList();
+    }
+
+    if (listStack.length === 0 || listStack[listStack.length - 1].indent < rawIndent) {
+      const parentOlCount = listStack.filter((f) => f.type === "ol").length;
+      if (type === "ol") {
+        const olDepth = parentOlCount + (headingNumbered ? 1 : 0);
+        const styleType = olDepth % 2 === 1 ? "lower-alpha" : "decimal";
+        const startAttr = startNum !== 1 ? ` start="${startNum}"` : "";
+        out.push(`<ol style="list-style-type:${styleType}"${startAttr}>`);
+        listStack.push({ type: "ol", indent: rawIndent, olDepth, hasOpenLi: false });
+      } else {
+        const ulDepth = listStack.length;
+        const styleAttr =
+          ulDepth === 1
+            ? ' style="list-style-type:circle"'
+            : ulDepth >= 2
+              ? ' style="list-style-type:square"'
+              : "";
+        out.push(`<ul${styleAttr}>`);
+        listStack.push({ type: "ul", indent: rawIndent, olDepth: parentOlCount, hasOpenLi: false });
+      }
+    } else if (listStack[listStack.length - 1].hasOpenLi) {
+      out.push("</li>");
+      listStack[listStack.length - 1].hasOpenLi = false;
+    }
+
+    out.push(`<li>${itemHtml}`);
+    listStack[listStack.length - 1].hasOpenLi = true;
   };
 
   const isTableSeparator = (rowLine: string): boolean => {
@@ -236,7 +297,7 @@ export function renderMentorionMarkdown(md: string): string {
     const trimmed = line.trim();
 
     if (trimmed.startsWith("```")) {
-      closeList();
+      closeAllLists();
       if (inCode) {
         out.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
         codeLines = [];
@@ -252,7 +313,7 @@ export function renderMentorionMarkdown(md: string): string {
     }
 
     if (trimmed.startsWith("$$") && trimmed.endsWith("$$") && trimmed.length > 4) {
-      closeList();
+      closeAllLists();
       const expr = trimmed.slice(2, -2).trim();
       out.push(
         `<div class="my-4 overflow-x-auto">${katex.renderToString(expr, { displayMode: true, throwOnError: false })}</div>`,
@@ -260,7 +321,7 @@ export function renderMentorionMarkdown(md: string): string {
       continue;
     }
     if (trimmed === "$$") {
-      closeList();
+      closeAllLists();
       if (inMath) {
         out.push(
           `<div class="my-4 overflow-x-auto">${katex.renderToString(mathLines.join("\n"), { displayMode: true, throwOnError: false })}</div>`,
@@ -278,7 +339,7 @@ export function renderMentorionMarkdown(md: string): string {
     }
 
     if (!trimmed) {
-      closeList();
+      closeAllLists();
       continue;
     }
 
@@ -288,7 +349,7 @@ export function renderMentorionMarkdown(md: string): string {
       i + 1 < lines.length &&
       isTableSeparator(lines[i + 1])
     ) {
-      closeList();
+      closeAllLists();
       const headers = parseTableCells(trimmed);
       const sepCells = parseTableCells(lines[i + 1]);
       const aligns = sepCells.map((c) => {
@@ -338,63 +399,49 @@ export function renderMentorionMarkdown(md: string): string {
 
     const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
     if (hMatch) {
-      closeList();
+      closeAllLists();
+      headingNumbered = /^\d+[.)、]\s*/.test(hMatch[2].trim());
       const level = hMatch[1].length;
       out.push(`<h${level}>${renderInlineMarkdown(hMatch[2])}</h${level}>`);
       continue;
     }
 
     if (/^[-*_]{3,}$/.test(trimmed)) {
-      closeList();
+      closeAllLists();
+      headingNumbered = false;
       out.push("<hr />");
       continue;
     }
 
     if (trimmed.startsWith("> ")) {
-      closeList();
+      closeAllLists();
       out.push(`<blockquote>${renderInlineMarkdown(trimmed.slice(2))}</blockquote>`);
       continue;
     }
 
     const ulMatch = line.match(/^(\s*)[-*+]\s+(.+)$/);
     if (ulMatch) {
-      if (listType !== "ul") {
-        closeList();
-        out.push("<ul>");
-        listType = "ul";
-      }
-      const indentLevel = Math.min(3, Math.floor(ulMatch[1].length / 2));
-      const styleAttr = indentLevel > 0 ? ` style="margin-left:${indentLevel * 20}px;list-style-type:circle"` : "";
-      out.push(`<li${styleAttr}>${renderInlineMarkdown(ulMatch[2])}</li>`);
+      openListItem("ul", ulMatch[1].length, renderInlineMarkdown(ulMatch[2]));
       continue;
     }
 
     const olMatch = line.match(/^(\s*)(\d+)\.\s+(.+)$/);
     if (olMatch) {
-      const startNum = Number(olMatch[2]);
-      if (listType !== "ol") {
-        closeList();
-        out.push(startNum !== 1 ? `<ol start="${startNum}">` : "<ol>");
-        listType = "ol";
-      }
-      const indentLevel = Math.min(3, Math.floor(olMatch[1].length / 2));
-      const styleAttr = indentLevel > 0 ? ` style="margin-left:${indentLevel * 20}px"` : "";
-      out.push(`<li${styleAttr}>${renderInlineMarkdown(olMatch[3])}</li>`);
+      openListItem("ol", olMatch[1].length, renderInlineMarkdown(olMatch[3]), Number(olMatch[2]));
       continue;
     }
 
     // Indented continuation line inside an active list item (e.g., FAQ answer line under "1. Question")
-    if (listType && /^\s{2,}/.test(line) && out.length > 0 && out[out.length - 1].endsWith("</li>")) {
-      const prev = out.pop()!;
-      out.push(prev.slice(0, -5) + `<div class="mt-1.5 font-normal text-zinc-600">${renderInlineMarkdown(trimmed)}</div></li>`);
+    if (listStack.length > 0 && /^\s{2,}/.test(line) && listStack[listStack.length - 1].hasOpenLi) {
+      out.push(`<div class="mt-1.5 font-normal text-zinc-600">${renderInlineMarkdown(trimmed)}</div>`);
       continue;
     }
 
-    closeList();
+    closeAllLists();
     out.push(`<p>${renderInlineMarkdown(trimmed)}</p>`);
   }
 
-  closeList();
+  closeAllLists();
   if (inCode && codeLines.length > 0) {
     out.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
   }

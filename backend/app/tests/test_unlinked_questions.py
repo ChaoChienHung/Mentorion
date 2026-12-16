@@ -209,3 +209,112 @@ def test_unlink_single_question_from_note(tmp_path, monkeypatch):
             db.close()
     finally:
         app.dependency_overrides.clear()
+
+
+def test_first_class_standalone_and_multi_note_question_lifecycle(tmp_path, monkeypatch):
+    client, SessionLocal, bank_path = _setup_api(tmp_path, monkeypatch)
+    try:
+        n1_res = client.post(
+            "/api/notes",
+            json={"title": "Policy Gradient", "type": "new", "category": "AI / RL", "first_date": "2026-12-15"},
+        )
+        n2_res = client.post(
+            "/api/notes",
+            json={"title": "Game Theory", "type": "new", "category": "AI / Math", "first_date": "2026-12-15"},
+        )
+        n1_id = n1_res.json()["id"]
+        n2_id = n2_res.json()["id"]
+
+        # 1. Create a standalone question (0 linked notes) with fallback category
+        standalone_res = client.post(
+            "/api/questions/manual",
+            json={
+                "note_ids": [],
+                "category": "Systems",
+                "type": "true_false",
+                "difficulty": 3,
+                "prompt": "Standalone systems question?",
+                "answer": True,
+                "explanation": "Standalone explanation",
+            },
+        )
+        assert standalone_res.status_code == 201
+        sq = standalone_res.json()["question"]
+        sq_id = sq["id"]
+        assert sq["note_ids"] == []
+        assert sq["owner_note_id"] is None
+        assert sq["category"] == "Systems"
+
+        # Standalone question can be practiced via /api/quiz/pool(include_unlinked=True) and /api/questions/attempt
+        pool_unlinked = client.post(
+            "/api/quiz/pool",
+            json={"note_ids": [], "include_unlinked": True},
+        )
+        assert pool_unlinked.status_code == 200
+        pool_data = pool_unlinked.json()
+        assert pool_data["total"] == 1
+        assert pool_data["questions"][0]["id"] == sq_id
+        assert pool_data["questions"][0]["owner_note_id"] is None
+        assert pool_data["questions"][0]["owner_note_category"] == "Systems"
+
+        att = client.post(
+            "/api/questions/attempt",
+            json={"note_id": None, "question_id": sq_id, "difficulty_stars": 3, "is_correct": True},
+        )
+        assert att.status_code == 200
+        assert att.json()["mastery_score"] == 1
+
+        # 2. Link the standalone question to both n1 and n2 via PUT /api/questions/{id}/links
+        link_res = client.put(
+            f"/api/questions/{sq_id}/links",
+            json={"note_ids": [n1_id, n2_id]},
+        )
+        assert link_res.status_code == 200
+        linked_q = link_res.json()["question"]
+        assert linked_q["note_ids"] == [n1_id, n2_id]
+        assert linked_q["owner_note_id"] == n1_id
+
+        # Visible in both notes' question banks and deduplicated in /api/quiz/pool
+        assert len(client.get(f"/api/notes/{n1_id}/questions").json()["questions"]) == 1
+        assert len(client.get(f"/api/notes/{n2_id}/questions").json()["questions"]) == 1
+        pool_both = client.post(
+            "/api/quiz/pool",
+            json={"note_ids": [n1_id, n2_id], "include_unlinked": False},
+        ).json()
+        assert pool_both["total"] == 1
+        assert pool_both["questions"][0]["linked_note_titles"] == ["Policy Gradient", "Game Theory"]
+
+        db = SessionLocal()
+        try:
+            assert qb_domain.verify_bidirectional_consistency(db, bank_path) == []
+        finally:
+            db.close()
+
+        # 3. Unlink from n1 only -> remains linked to n2, not in unlinked pool
+        unlink_n1 = client.post(f"/api/notes/{n1_id}/questions/{sq_id}/unlink")
+        assert unlink_n1.status_code == 200
+        assert client.get(f"/api/notes/{n1_id}/questions").json()["questions"] == []
+        n2_qs = client.get(f"/api/notes/{n2_id}/questions").json()["questions"]
+        assert len(n2_qs) == 1
+        assert n2_qs[0]["note_ids"] == [n2_id]
+        assert n2_qs[0]["owner_note_id"] == n2_id
+        assert client.get("/api/questions/unlinked").json()["count"] == 0
+
+        # 4. Delete n2 -> last link removed, falls back to unlinked pool preserving mastery & category
+        del_n2 = client.delete(f"/api/notes/{n2_id}")
+        assert del_n2.status_code == 200
+        assert del_n2.json()["unlinked_questions"] == 1
+        unlinked = client.get("/api/questions/unlinked").json()
+        assert unlinked["count"] == 1
+        assert unlinked["questions"][0]["id"] == sq_id
+        assert unlinked["questions"][0]["category"] == "Systems"
+        assert unlinked["questions"][0]["mastery_score"] == 1
+        assert unlinked["questions"][0]["former_note_title"] == "Game Theory"
+
+        db = SessionLocal()
+        try:
+            assert qb_domain.verify_bidirectional_consistency(db, bank_path) == []
+        finally:
+            db.close()
+    finally:
+        app.dependency_overrides.clear()

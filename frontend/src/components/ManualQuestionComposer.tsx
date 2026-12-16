@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Check, Loader2, Plus, Scissors, Sparkles, Trash2, X } from "lucide-react";
+import { useToast } from "../context/toastContext";
 import { AiQuestionPanel } from "./AiQuestionPanel";
+import { CategoryCombobox, type CategoryOption } from "./CategoryCombobox";
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 
@@ -15,8 +18,10 @@ type ComposerQuestionType =
   | "essay";
 
 interface ManualQuestionComposerProps {
-  note: Note;
+  note?: Note | null;
   lang?: MentorionLang;
+  existingCategories?: CategoryOption[];
+  defaultCategory?: string;
   editingQuestion?: QuizQuestion | null;
   embedded?: boolean;
   onCreated: () => void;
@@ -76,6 +81,8 @@ const MAX_OPTIONS = 12;
 export function ManualQuestionComposer({
   note,
   lang = "zh-Hant",
+  existingCategories = [],
+  defaultCategory = "",
   editingQuestion = null,
   embedded = false,
   onCreated,
@@ -83,7 +90,12 @@ export function ManualQuestionComposer({
   onClose,
 }: ManualQuestionComposerProps) {
   const zh = lang === "zh-Hant";
+  const isStandalone = !note;
   const isEditing = Boolean(editingQuestion?.id);
+  const { showToast } = useToast();
+  const [category, setCategory] = useState(
+    () => editingQuestion?.category || defaultCategory || "",
+  );
   const [qType, setQType] = useState<ComposerQuestionType>(() =>
     normalizeComposerType(editingQuestion?.type),
   );
@@ -298,12 +310,20 @@ export function ManualQuestionComposer({
     setError(null);
     setSuccessMsg(null);
 
-    const payload: Record<string, unknown> = {
-      note_id: note.id,
-      type: qType,
-      difficulty: difficulty || undefined,
-      explanation: explanation.trim() || undefined,
-    };
+    const payload: Record<string, unknown> = isStandalone
+      ? {
+          note_ids: [],
+          category: category.trim() || undefined,
+          type: qType,
+          difficulty: difficulty || undefined,
+          explanation: explanation.trim() || undefined,
+        }
+      : {
+          note_id: note.id,
+          type: qType,
+          difficulty: difficulty || undefined,
+          explanation: explanation.trim() || undefined,
+        };
 
     if (qType === "fill_in_blank") {
       if (!fibParsed.displayPrompt.trim() || fibParsed.blanks.length === 0) {
@@ -377,7 +397,7 @@ export function ManualQuestionComposer({
     setSaving(true);
     try {
       const endpoint =
-        isEditing && editingQuestion?.id
+        isEditing && editingQuestion?.id && note
           ? `/api/notes/${note.id}/questions/${encodeURIComponent(editingQuestion.id)}`
           : "/api/questions/manual";
       const res = await fetch(endpoint, {
@@ -390,12 +410,30 @@ export function ManualQuestionComposer({
 
       if (isEditing) {
         setSuccessMsg(zh ? "已更新題目！" : "Question updated!");
+        showToast(zh ? "已更新題目" : "Question updated");
         onCreated();
         if (onSaved && data.question) {
           onSaved(data.question as QuizQuestion);
         }
       } else {
-        setSuccessMsg(zh ? "已新增題目至集中題庫！" : "Question added to question bank!");
+        setSuccessMsg(
+          isStandalone
+            ? zh
+              ? "已新增獨立題目至題庫！"
+              : "Standalone question added!"
+            : zh
+              ? "已新增題目至集中題庫！"
+              : "Question added to question bank!",
+        );
+        showToast(
+          isStandalone
+            ? zh
+              ? "已新增獨立題目至題庫"
+              : "Standalone question added"
+            : zh
+              ? "已新增題目至集中題庫"
+              : "Question added to bank",
+        );
         setPrompt("");
         setFibRawText("");
         setShortAnswer("");
@@ -428,14 +466,19 @@ export function ManualQuestionComposer({
       {!embedded && (
         <div className="flex items-center justify-between border-b border-zinc-200 pb-4">
           <h3 className="text-lg font-bold font-display text-zinc-950">
-            {isEditing
+            {isStandalone
               ? zh
-                ? "編輯題目"
-                : "Edit Question"
-              : zh
-                ? "新增題目"
-                : "Add Question"}{" "}
-            · {note.title}
+                ? "新增獨立題目"
+                : "Add Standalone Question"
+              : `${
+                  isEditing
+                    ? zh
+                      ? "編輯題目"
+                      : "Edit Question"
+                    : zh
+                      ? "新增題目"
+                      : "Add Question"
+                } · ${note.title}`}
           </h3>
           <button
             type="button"
@@ -447,8 +490,8 @@ export function ManualQuestionComposer({
         </div>
       )}
 
-      {/* Mode switcher (Manual vs AI) when creating a new question */}
-      {!isEditing && (
+      {/* Mode switcher (Manual vs AI) when creating a new note-linked question */}
+      {!isEditing && !isStandalone && (
         <div className="flex items-center justify-between gap-2">
           <div className="inline-flex items-center gap-1 rounded-xl bg-zinc-100/90 p-1">
             <button
@@ -478,7 +521,7 @@ export function ManualQuestionComposer({
         </div>
       )}
 
-      {!isEditing && aiOpen ? (
+      {note && !isEditing && aiOpen ? (
         <>
           <AiQuestionPanel
             note={note}
@@ -500,6 +543,26 @@ export function ManualQuestionComposer({
         </>
       ) : (
         <>
+          {isStandalone && (
+            <div className="space-y-2">
+              <label className="text-xs font-semibold tracking-wide text-zinc-500 block">
+                {zh ? "分類（選填，便於在綜合練習篩選）" : "Category (optional)"}
+              </label>
+              <CategoryCombobox
+                value={category}
+                onChange={setCategory}
+                categories={existingCategories}
+                lang={lang}
+                allowEmpty
+                placeholder={
+                  zh
+                    ? "選擇既有分類或輸入新分類（可留空）"
+                    : "Pick or enter a category (optional)"
+                }
+              />
+            </div>
+          )}
+
           {/* Question Type Selector */}
           <div className="space-y-3">
             <label className="text-xs font-semibold tracking-wide text-zinc-500 block">
@@ -828,16 +891,21 @@ export function ManualQuestionComposer({
     return formContent;
   }
 
-  return (
+  if (typeof document === "undefined") {
+    return null;
+  }
+
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-zinc-950/45 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-[65] flex items-center justify-center bg-zinc-950/45 backdrop-blur-[2px] p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       {formContent}
-    </div>
+    </div>,
+    document.body,
   );
 }

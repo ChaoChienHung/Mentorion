@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Minus, Play, Plus, Shuffle, Target } from "lucide-react";
+import { Clock, Minus, Play, Plus, Shuffle, Target } from "lucide-react";
 import type { MentorionLang } from "../i18n";
 import type { QuestionMasteryItem, QuizQuestion } from "../types";
 import { toLocalDateStr } from "../utils/date";
@@ -35,13 +35,17 @@ const TYPE_LABELS: Record<string, { zh: string; en: string }> = {
 };
 
 const QUICK_COUNTS = [10, 20, 30, 40] as const;
+const TIME_LIMIT_PRESETS: Array<number | null> = [null, 5, 10, 15, 20, 30];
 const STAR_KEYS: StarBucketKey[] = [1, 2, 3, 4, 5, 0];
 
 interface QuizSetupPanelProps {
   questions: QuizQuestion[];
   masteryMap: Record<string, QuestionMasteryItem>;
   lang: MentorionLang;
-  onStart: (selectedQuestions: QuizQuestion[]) => void;
+  onStart: (
+    selectedQuestions: QuizQuestion[],
+    options?: { timeLimitMinutes: number | null },
+  ) => void;
   onCancel?: () => void;
   startLabel?: string;
 }
@@ -118,6 +122,7 @@ export function QuizSetupPanel({
     4: 0,
     5: 0,
   });
+  const [timeLimitMinutes, setTimeLimitMinutes] = useState<number | null>(null);
 
   const starQuotas = useMemo(() => {
     const clamped: Record<StarBucketKey, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
@@ -173,7 +178,7 @@ export function QuizSetupPanel({
       todayStr,
       onlyEligible: effectiveOnlyEligible,
     });
-    if (picked.length > 0) onStart(picked);
+    if (picked.length > 0) onStart(picked, { timeLimitMinutes });
   };
 
   const renderStarLabel = (star: StarBucketKey) => {
@@ -492,6 +497,39 @@ export function QuizSetupPanel({
             </div>
           </div>
         )}
+      </div>
+
+      {/* Optional Time Limit */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-zinc-500">
+          <Clock size={13} />
+          <span>{zh ? "測驗計時" : "Timer"}</span>
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {TIME_LIMIT_PRESETS.map((limit) => {
+            const active = timeLimitMinutes === limit;
+            return (
+              <button
+                key={limit === null ? "none" : limit}
+                type="button"
+                onClick={() => setTimeLimitMinutes(limit)}
+                className={`px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                  active
+                    ? "bg-zinc-950 text-white border-zinc-950"
+                    : "bg-zinc-50 text-zinc-600 border-zinc-200 hover:border-zinc-500"
+                }`}
+              >
+                {limit === null
+                  ? zh
+                    ? "不限時"
+                    : "No limit"
+                  : zh
+                    ? `${limit} 分`
+                    : `${limit}m`}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Footer Actions */}

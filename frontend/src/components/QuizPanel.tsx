@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { MathText } from "./MathText";
-import { Check, CheckCircle2, Loader2, Lock, Send, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import { Check, CheckCircle2, ChevronDown, ChevronUp, Clock, Loader2, Lock, Send, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import { useToast } from "../context/toastContext";
 import type { Note, QuestionMasteryItem, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
-import { toLocalDateStr } from "../utils/date";
+import { formatQuizDuration, toLocalDateStr } from "../utils/date";
 import { isMultiSelectCorrect } from "../utils/quizSelection";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { QuestionExplainDrawer } from "./QuestionExplainDrawer";
@@ -44,6 +45,16 @@ export interface QuizSessionSummary {
   total: number;
   accuracyPct: number;
   suggestedRating: number;
+  elapsedSeconds?: number;
+}
+
+export interface QuizHudState {
+  answeredCount: number;
+  totalCount: number;
+  elapsedSeconds: number;
+  timeLimitSeconds: number | null;
+  submittingSession: boolean;
+  sessionSubmitted: boolean;
 }
 
 const QUIZ_TYPE_LABELS: Record<string, { zh: string; en: string }> = {
@@ -93,6 +104,11 @@ interface QuizPanelProps {
   standalone?: boolean;
   isInterleaved?: boolean;
   mode?: "quiz" | "revision" | "practice";
+  timeLimitMinutes?: number | null;
+  externalHud?: boolean;
+  onHudStateChange?: (hud: QuizHudState) => void;
+  submitTriggerRef?: MutableRefObject<(() => void) | null>;
+  collapseQuestionsOnSubmit?: boolean;
   onPracticeLogged?: () => Promise<void> | void;
   onStatsChanged?: () => Promise<void> | void;
   onSessionSubmitted?: (summary: QuizSessionSummary) => void;
@@ -118,6 +134,11 @@ export function QuizPanel({
   standalone,
   isInterleaved = false,
   mode = "quiz",
+  timeLimitMinutes,
+  externalHud = false,
+  onHudStateChange,
+  submitTriggerRef,
+  collapseQuestionsOnSubmit = false,
   onPracticeLogged,
   onStatsChanged,
   onSessionSubmitted,
@@ -125,6 +146,7 @@ export function QuizPanel({
   onClose,
 }: QuizPanelProps) {
   const zh = lang === "zh-Hant";
+  const { showToast } = useToast();
   const isStandalone = standalone ?? !initialQuestions;
 
   const [questions, setQuestions] = useState<QuizQuestion[]>(initialQuestions ?? []);
@@ -152,12 +174,70 @@ export function QuizPanel({
   const [savedIndices, setSavedIndices] = useState<Record<number, boolean>>({});
   const savedIdxRef = useRef<Set<number>>(new Set());
   const savingIdxRef = useRef<Set<number>>(new Set());
+  const summaryRef = useRef<HTMLDivElement | null>(null);
+  const questionRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const [submittingSession, setSubmittingSession] = useState(false);
   const [sessionSubmitted, setSessionSubmitted] = useState(false);
+  const [reviewExpanded, setReviewExpanded] = useState(false);
+  const [localTimeLimitMinutes, setLocalTimeLimitMinutes] = useState<number | null>(
+    timeLimitMinutes ?? null,
+  );
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const timeUpNotifiedRef = useRef(false);
+  const submitHandlerRef = useRef<() => void>(() => {});
   const [loggingPractice, setLoggingPractice] = useState(false);
   const [practiceLogged, setPracticeLogged] = useState(false);
 
   const displayedQuestions = initialQuestions ?? sessionQuestions;
+  const effectiveTimeLimitMinutes =
+    timeLimitMinutes !== undefined ? timeLimitMinutes : localTimeLimitMinutes;
+  const timeLimitSeconds = effectiveTimeLimitMinutes ? effectiveTimeLimitMinutes * 60 : null;
+  const answeredCount = Object.keys(pendingOutcomes).length;
+  const totalCount = displayedQuestions.length;
+
+  useEffect(() => {
+    if (stage !== "quiz" || sessionSubmitted || totalCount === 0) return;
+    const id = window.setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [stage, sessionSubmitted, totalCount]);
+
+  useEffect(() => {
+    if (
+      timeLimitSeconds !== null &&
+      elapsedSeconds >= timeLimitSeconds &&
+      !sessionSubmitted &&
+      !timeUpNotifiedRef.current
+    ) {
+      timeUpNotifiedRef.current = true;
+      showToast(
+        zh
+          ? "測驗限時已到，可點擊「完成本次測驗」結算"
+          : "Time's up! Click Finish Session when ready.",
+        "error",
+      );
+    }
+  }, [timeLimitSeconds, elapsedSeconds, sessionSubmitted, showToast, zh]);
+
+  useEffect(() => {
+    onHudStateChange?.({
+      answeredCount,
+      totalCount,
+      elapsedSeconds,
+      timeLimitSeconds,
+      submittingSession,
+      sessionSubmitted,
+    });
+  }, [
+    onHudStateChange,
+    answeredCount,
+    totalCount,
+    elapsedSeconds,
+    timeLimitSeconds,
+    submittingSession,
+    sessionSubmitted,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -175,7 +255,11 @@ export function QuizPanel({
 
   const loadMastery = useCallback(async () => {
     try {
-      const res = await fetch(`/api/questions/mastery?note_id=${note.id}`);
+      const url =
+        isInterleaved || note.id <= 0
+          ? "/api/questions/mastery"
+          : `/api/questions/mastery?note_id=${note.id}`;
+      const res = await fetch(url);
       if (!res.ok) return;
       const data = await res.json();
       if (data && data.mastery) {
@@ -184,7 +268,7 @@ export function QuizPanel({
     } catch {
       // non-fatal
     }
-  }, [note.id]);
+  }, [isInterleaved, note.id]);
 
   useEffect(() => {
     void loadMastery();
@@ -204,6 +288,9 @@ export function QuizPanel({
     savedIdxRef.current.clear();
     savingIdxRef.current.clear();
     setSessionSubmitted(false);
+    setReviewExpanded(false);
+    setElapsedSeconds(0);
+    timeUpNotifiedRef.current = false;
     setPracticeLogged(false);
   };
 
@@ -268,15 +355,23 @@ export function QuizPanel({
     void loadQuestions(false);
   }, [initialQuestions, loadQuestions]);
 
+  const resolveQuestionNoteId = (q: QuizQuestion): number | null => {
+    if (typeof q.owner_note_id === "number" && q.owner_note_id > 0) {
+      return q.owner_note_id;
+    }
+    return isInterleaved || note.id <= 0 ? null : note.id;
+  };
+
   const buildAttemptPayload = (
     idx: number,
     q: QuizQuestion,
     isCorrect: boolean,
     masteryRating?: number,
   ) => {
-    const qid = q.id || `temp_${q.owner_note_id ?? note.id}_${idx}`;
+    const resolvedNoteId = resolveQuestionNoteId(q);
+    const qid = q.id || `temp_${resolvedNoteId ?? 0}_${idx}`;
     return {
-      note_id: q.owner_note_id ?? note.id,
+      note_id: resolvedNoteId,
       question_id: qid,
       difficulty_stars:
         typeof q.difficulty === "number" && q.difficulty >= 1 && q.difficulty <= 5
@@ -398,6 +493,9 @@ export function QuizPanel({
         }
       }
       setSessionSubmitted(true);
+      window.requestAnimationFrame(() => {
+        summaryRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
       onSessionSubmitted?.({
         answered: answeredCount,
         correct: correctCount,
@@ -405,6 +503,7 @@ export function QuizPanel({
         total: totalCount,
         accuracyPct,
         suggestedRating,
+        elapsedSeconds,
       });
       await onStatsChanged?.();
     } catch (err) {
@@ -413,6 +512,20 @@ export function QuizPanel({
       setSubmittingSession(false);
     }
   };
+
+  useEffect(() => {
+    submitHandlerRef.current = () => {
+      void handleSubmitSession();
+    };
+  });
+
+  useEffect(() => {
+    if (!submitTriggerRef) return;
+    submitTriggerRef.current = () => submitHandlerRef.current();
+    return () => {
+      submitTriggerRef.current = null;
+    };
+  }, [submitTriggerRef]);
 
   const handleGradeEssay = async (idx: number, q: QuizQuestion) => {
     const answerText = (essayDrafts[idx] || "").trim();
@@ -580,6 +693,7 @@ export function QuizPanel({
       {composerOpen && (
         <QuestionBankManagerModal
           note={note}
+          initialQuestions={questions}
           lang={lang}
           onChanged={() => void loadQuestions(false)}
           onClose={() => setComposerOpen(false)}
@@ -629,8 +743,9 @@ export function QuizPanel({
           masteryMap={masteryMap}
           lang={lang}
           onCancel={onClose}
-          onStart={(picked) => {
+          onStart={(picked, opts) => {
             setSessionQuestions(picked);
+            setLocalTimeLimitMinutes(opts?.timeLimitMinutes ?? null);
             resetSessionInteractions();
             setStage("quiz");
           }}
@@ -640,29 +755,98 @@ export function QuizPanel({
       {/* UNIFIED STAGE B: ACTIVE QUIZ QUESTIONS */}
       {stage === "quiz" && displayedQuestions.length > 0 && (
         <div className="space-y-4">
-          {!initialQuestions && (
-            <div className="flex items-center justify-between gap-2 pb-1">
-              <button
-                type="button"
-                onClick={() => handleRequestLeave("setup")}
-                className="text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer"
-              >
-                ← {zh ? "返回題目設定" : "Back to Quiz Setup"}
-              </button>
-              <span className="text-xs font-mono text-zinc-400">
-                {zh ? `本次共 ${displayedQuestions.length} 題` : `${displayedQuestions.length} questions`}
-              </span>
-            </div>
-          )}
+          {!externalHud && !sessionSubmitted && (() => {
+            const progressPct =
+              totalCount > 0 ? Math.round((answeredCount / totalCount) * 100) : 0;
+            const remaining =
+              timeLimitSeconds !== null ? timeLimitSeconds - elapsedSeconds : null;
+            const isOvertime = remaining !== null && remaining <= 0;
+            const isWarning = remaining !== null && remaining > 0 && remaining <= 60;
+            const timerLabel =
+              remaining !== null
+                ? isOvertime
+                  ? `${zh ? "超時" : "Over"} +${formatQuizDuration(-remaining)}`
+                  : formatQuizDuration(remaining)
+                : formatQuizDuration(elapsedSeconds);
+            return (
+              <div className="sticky top-0 z-20 -mx-1 rounded-xl border border-zinc-200/90 bg-white/95 backdrop-blur-md shadow-[0_6px_20px_-12px_rgba(15,23,42,0.14)] overflow-hidden">
+                <div className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {!initialQuestions ? (
+                      <button
+                        type="button"
+                        onClick={() => handleRequestLeave("setup")}
+                        className="text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer"
+                      >
+                        ← {zh ? "返回題目設定" : "Back to Setup"}
+                      </button>
+                    ) : (
+                      <span className="text-xs font-mono text-zinc-400">
+                        {zh ? `共 ${totalCount} 題` : `${totalCount} qs`}
+                      </span>
+                    )}
+                  </div>
 
-          {displayedQuestions.map((q, idx) => {
+                  <div className="flex items-center gap-2 font-mono text-xs">
+                    <span className="px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 font-medium">
+                      {answeredCount} / {totalCount}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-medium ${
+                        isOvertime
+                          ? "border-rose-300 bg-rose-50 text-rose-700"
+                          : isWarning
+                            ? "border-amber-300 bg-amber-50 text-amber-800"
+                            : "border-zinc-200 bg-white text-zinc-700"
+                      }`}
+                      title={
+                        timeLimitSeconds !== null
+                          ? zh
+                            ? "剩餘時間"
+                            : "Time remaining"
+                          : zh
+                            ? "已作答時間"
+                            : "Elapsed time"
+                      }
+                    >
+                      <Clock size={11} />
+                      <span>{timerLabel}</span>
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={answeredCount === 0 || submittingSession}
+                    onClick={() => void handleSubmitSession()}
+                    className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer transition-colors"
+                  >
+                    {submittingSession ? (
+                      <Loader2 size={13} className="animate-spin" />
+                    ) : (
+                      <CheckCircle2 size={13} />
+                    )}
+                    <span>{zh ? "完成本次測驗" : "Finish Session"}</span>
+                  </button>
+                </div>
+                <div className="h-0.5 w-full bg-zinc-100">
+                  <div
+                    className="h-full bg-zinc-950 transition-all duration-300"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })()}
+
+          {(!sessionSubmitted || !collapseQuestionsOnSubmit || reviewExpanded) &&
+            displayedQuestions.map((q, idx) => {
             const chosen = selectedAnswers[idx];
             const isRevealed = !!revealed[idx];
             const isEssay = q.type === "short_essay" || q.type === "essay";
             const isFreeText =
               q.type === "short_answer" || q.type === "open" || isEssay;
             const grade = essayGrades[idx];
-            const qid = q.id || `temp_${q.owner_note_id ?? note.id}_${idx}`;
+            const qid = q.id || `temp_${resolveQuestionNoteId(q) ?? 0}_${idx}`;
             const qMastery = masteryMap[qid];
             const pendingOutcome = pendingOutcomes[idx];
             const displayScore =
@@ -680,6 +864,9 @@ export function QuizPanel({
             return (
               <div
                 key={q.id || idx}
+                ref={(el) => {
+                  questionRefs.current[idx] = el;
+                }}
                 className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-5 space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
@@ -701,11 +888,35 @@ export function QuizPanel({
                         </span>
                       </>
                     )}
-                    {q.owner_note_title && (
-                      <span className="ml-1 px-2 py-0.5 rounded bg-zinc-950 text-white font-sans font-medium max-w-[180px] truncate">
-                        {q.owner_note_title}
-                      </span>
-                    )}
+                    {(() => {
+                      const linkedTitles = q.linked_note_titles ?? [];
+                      if (linkedTitles.length > 1) {
+                        return (
+                          <span
+                            title={linkedTitles.join(" · ")}
+                            className="ml-1 px-2 py-0.5 rounded bg-zinc-950 text-white font-sans font-medium max-w-[200px] truncate"
+                          >
+                            {linkedTitles[0]} +{linkedTitles.length - 1}
+                          </span>
+                        );
+                      }
+                      if (q.owner_note_title) {
+                        return (
+                          <span className="ml-1 px-2 py-0.5 rounded bg-zinc-950 text-white font-sans font-medium max-w-[180px] truncate">
+                            {q.owner_note_title}
+                          </span>
+                        );
+                      }
+                      if (isInterleaved || !q.owner_note_id) {
+                        return (
+                          <span className="ml-1 px-2 py-0.5 rounded border border-zinc-300 bg-white text-zinc-700 font-sans font-medium max-w-[180px] truncate">
+                            {zh ? "獨立題目" : "Standalone"}
+                            {q.category ? ` · ${q.category}` : ""}
+                          </span>
+                        );
+                      }
+                      return null;
+                    })()}
                     {q.owner_note_pattern && (
                       <span className="px-1.5 py-0.5 rounded border border-zinc-200 bg-white text-zinc-600">
                         {q.owner_note_pattern === "A"
@@ -1194,14 +1405,16 @@ export function QuizPanel({
                     })()}
 
                     {(() => {
+                      const resolvedNoteId = resolveQuestionNoteId(q);
                       const canRemediate =
-                        (q.type === "mcq" && Boolean(chosen) && chosen !== String(q.answer)) ||
-                        (q.type === "multi_select" &&
-                          Boolean(chosen) &&
-                          !isMultiSelectCorrect(multiDrafts[idx] || [], q.answers)) ||
-                        (q.type === "true_false" && Boolean(chosen) && chosen !== String(q.answer)) ||
-                        pendingOutcomes[idx]?.is_correct === false ||
-                        Boolean(grade && grade.score <= 2);
+                        resolvedNoteId !== null &&
+                        ((q.type === "mcq" && Boolean(chosen) && chosen !== String(q.answer)) ||
+                          (q.type === "multi_select" &&
+                            Boolean(chosen) &&
+                            !isMultiSelectCorrect(multiDrafts[idx] || [], q.answers)) ||
+                          (q.type === "true_false" && Boolean(chosen) && chosen !== String(q.answer)) ||
+                          pendingOutcomes[idx]?.is_correct === false ||
+                          Boolean(grade && grade.score <= 2));
                       const activeTool = activeToolByIdx[idx] ?? null;
                       const resolvedUserAnswer =
                         q.type === "fill_in_blank"
@@ -1262,12 +1475,12 @@ export function QuizPanel({
                             isCorrect={pendingOutcomes[idx]?.is_correct ?? null}
                           />
 
-                          {canRemediate && (
+                          {canRemediate && resolvedNoteId !== null && (
                             <QuestionRemediateDrawer
                               key={`rem-${q.id || idx}`}
                               open={activeTool === "remediate"}
                               onClose={closeTool}
-                              noteId={q.owner_note_id ?? note.id}
+                              noteId={resolvedNoteId}
                               missedPrompt={q.prompt}
                               userAnswer={resolvedUserAnswer}
                               gapNotes={grade ? grade.corrections.join("; ") : ""}
@@ -1288,11 +1501,9 @@ export function QuizPanel({
             );
           })}
 
-          {/* Session Submit Bar & Result Summary */}
-          {(() => {
-            const totalCount = displayedQuestions.length;
+          {/* Session Result Summary (shown after Finish Session) */}
+          {sessionSubmitted && (() => {
             const entries = Object.values(pendingOutcomes);
-            const answeredCount = entries.length;
             const correctCount = entries.filter((v) => v.is_correct).length;
             const wrongCount = entries.filter((v) => !v.is_correct).length;
             const unansweredCount = Math.max(0, totalCount - answeredCount);
@@ -1300,35 +1511,11 @@ export function QuizPanel({
             const suggestedRating =
               accuracyPct >= 90 ? 5 : accuracyPct >= 75 ? 4 : accuracyPct >= 55 ? 3 : accuracyPct >= 35 ? 2 : 1;
 
-            if (!sessionSubmitted) {
-              return (
-                <div className="pt-4 border-t border-zinc-200 flex flex-wrap items-center justify-between gap-3">
-                  <div className="text-xs font-mono text-zinc-500">
-                    {zh
-                      ? `進度 ${answeredCount} / ${totalCount} · 題目熟練度已即時儲存`
-                      : `${answeredCount} / ${totalCount} answered · mastery saved per question`}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={answeredCount === 0 || submittingSession}
-                    onClick={() => void handleSubmitSession()}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer transition-colors"
-                  >
-                    {submittingSession ? (
-                      <Loader2 size={14} className="animate-spin" />
-                    ) : (
-                      <CheckCircle2 size={14} />
-                    )}
-                    <span>
-                      {zh ? "完成本次測驗" : "Finish Session"}
-                    </span>
-                  </button>
-                </div>
-              );
-            }
-
             return (
-              <div className="rounded-2xl border border-zinc-900 bg-zinc-50 p-5 space-y-4">
+              <div
+                ref={summaryRef}
+                className="mentorion-view-enter rounded-2xl border border-zinc-900 bg-zinc-50 p-5 space-y-4"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h4 className="text-sm font-bold font-display text-zinc-950">
@@ -1340,9 +1527,13 @@ export function QuizPanel({
                         : `${correctCount} correct · ${wrongCount} wrong · ${unansweredCount} skipped`}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 font-mono text-xs">
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
                     <span className="px-2.5 py-1 rounded-lg bg-zinc-950 text-white font-semibold">
                       {accuracyPct}% ({correctCount}/{answeredCount})
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-300 bg-white text-zinc-700">
+                      <Clock size={11} />
+                      <span>{formatQuizDuration(elapsedSeconds)}</span>
                     </span>
                     <span className="px-2.5 py-1 rounded-lg border border-zinc-300 bg-white text-zinc-800">
                       {zh ? `建議 SM-2: ${suggestedRating}/5` : `Suggested: ${suggestedRating}/5`}
@@ -1350,23 +1541,58 @@ export function QuizPanel({
                   </div>
                 </div>
 
-                {/* Question mastery dot strip */}
+                {/* Question mastery dot strip (click any pill to expand & jump back to review) */}
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   {displayedQuestions.map((dq, qIdx) => {
-                    const dqId = dq.id || `temp_${dq.owner_note_id ?? note.id}_${qIdx}`;
+                    const dqId = dq.id || `temp_${resolveQuestionNoteId(dq) ?? 0}_${qIdx}`;
                     const dqMeta = getMasteryDotMeta(masteryMap[dqId]?.mastery_score, zh);
                     return (
-                      <span
+                      <button
                         key={dqId}
-                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-zinc-200 bg-white text-[11px] font-mono text-zinc-700"
-                        title={`Q${qIdx + 1}: ${dqMeta.label}`}
+                        type="button"
+                        onClick={() => {
+                          setReviewExpanded(true);
+                          window.requestAnimationFrame(() => {
+                            questionRefs.current[qIdx]?.scrollIntoView({
+                              behavior: "smooth",
+                              block: "center",
+                            });
+                          });
+                        }}
+                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-zinc-200 bg-white hover:border-zinc-900 hover:bg-zinc-50 text-[11px] font-mono text-zinc-700 cursor-pointer transition-colors"
+                        title={
+                          zh
+                            ? `Q${qIdx + 1}: ${dqMeta.label}（點擊跳回檢視）`
+                            : `Q${qIdx + 1}: ${dqMeta.label} (click to jump)`
+                        }
                       >
                         <span className={`w-2 h-2 rounded-full ${dqMeta.dotClass}`} />
                         <span>Q{qIdx + 1}</span>
-                      </span>
+                      </button>
                     );
                   })}
                 </div>
+
+                {collapseQuestionsOnSubmit && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setReviewExpanded((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:border-zinc-900 text-xs font-medium text-zinc-700 cursor-pointer transition-colors"
+                    >
+                      {reviewExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                      <span>
+                        {reviewExpanded
+                          ? zh
+                            ? "收合作答與解析"
+                            : "Hide Questions & Review"
+                          : zh
+                            ? `展開作答與解析 (${totalCount} 題)`
+                            : `Review Answers & Explanations (${totalCount})`}
+                      </span>
+                    </button>
+                  </div>
+                )}
 
                 {(isStandalone && !initialQuestions) || isInterleaved ? (
                   <div className="pt-2 border-t border-zinc-200 flex flex-wrap items-center justify-between gap-2.5">

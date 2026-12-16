@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
+  Clock,
   Loader2,
   Lock,
   Minus,
@@ -12,9 +13,13 @@ import {
 } from "lucide-react";
 import type { Note, QuestionMasteryItem, Task } from "../types";
 import type { MentorionLang } from "../i18n";
-import { toLocalDateStr } from "../utils/date";
+import { formatQuizDuration, toLocalDateStr } from "../utils/date";
 import { renderMentorionMarkdown } from "../utils/markdown";
-import { QuizPanel, type QuizQuestion } from "./QuizPanel";
+import {
+  QuizPanel,
+  type QuizHudState,
+  type QuizQuestion,
+} from "./QuizPanel";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { CustomDatePicker } from "./CustomDatePicker";
@@ -59,6 +64,10 @@ export function RevisionCardModal({
   const [masteryMap, setMasteryMap] = useState<Record<string, QuestionMasteryItem>>({});
   const [loadingQs, setLoadingQs] = useState(true);
   const [activeQuizSlice, setActiveQuizSlice] = useState<QuizQuestion[]>([]);
+  const [quizTimeLimitMinutes, setQuizTimeLimitMinutes] = useState<number | null>(null);
+  const [quizSubmitted, setQuizSubmitted] = useState(false);
+  const [quizHud, setQuizHud] = useState<QuizHudState | null>(null);
+  const quizSubmitRef = useRef<(() => void) | null>(null);
 
   // Custom Monochrome Delete Scope Modal (replaces native browser confirm)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -477,8 +486,9 @@ export function RevisionCardModal({
   );
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto flex items-start justify-center p-4 md:p-8 bg-black/50 backdrop-blur-xs">
-      <div className="relative bg-white text-zinc-950 rounded-2xl shadow-2xl border border-zinc-200 max-w-3xl w-full my-auto overflow-hidden text-left">
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-xs">
+      <div className="min-h-full flex items-start justify-center p-4 md:p-8">
+        <div className="relative bg-white text-zinc-950 rounded-2xl shadow-2xl border border-zinc-200 max-w-3xl w-full my-auto overflow-clip text-left">
         {/* Header */}
         <div className="flex justify-between items-start gap-4 px-6 py-5 border-b border-zinc-200">
           <div className="space-y-2 min-w-0 flex-1">
@@ -575,51 +585,108 @@ export function RevisionCardModal({
           </button>
         </div>
 
-        {/* Compact Segmented View Tabs (Note vs Quiz) + Schedule Mode + Delete */}
-        <div className="px-6 py-3.5 bg-zinc-50 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3">
-          {/* Clean Segmented View Switcher */}
-          <div className="inline-flex items-center p-0.5 rounded-xl bg-zinc-200/75 border border-zinc-200">
-            <button
-              type="button"
-              onClick={() => setMode("note")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                mode === "note"
-                  ? "bg-zinc-950 text-white"
-                  : "text-zinc-600 hover:text-zinc-950"
-              }`}
-            >
-              {zh ? "筆記" : "Notes"}
-            </button>
-            <button
-              type="button"
-              disabled={loadingQs || !hasQuestions}
-              onClick={() => setMode(activeQuizSlice.length > 0 ? "quiz" : "setup")}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                !hasQuestions
-                  ? "text-zinc-400 cursor-not-allowed"
-                  : mode !== "note"
-                    ? "bg-zinc-950 text-white cursor-pointer"
-                    : "text-zinc-600 hover:text-zinc-950 cursor-pointer"
-              }`}
-              title={
-                !hasQuestions
-                  ? zh
-                    ? "尚無題目，請先於題庫新增"
-                    : "No questions available yet"
-                  : zh
-                    ? `測驗（共 ${allQuestions.length} 題）`
-                    : `Quiz (${allQuestions.length})`
-              }
-            >
-              {!hasQuestions ? <Lock size={11} /> : <Play size={11} />}
-              <span>
-                {zh ? "測驗" : "Quiz"}
-                {hasQuestions ? ` (${allQuestions.length})` : ""}
-              </span>
-            </button>
-          </div>
+        {/* Compact Segmented View Tabs (Note vs Quiz) + Centered Quiz HUD + Schedule Mode + Delete */}
+        <div className="sticky top-0 z-20 bg-zinc-50/95 backdrop-blur-md border-b border-zinc-200">
+          <div className="px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+            {/* Clean Segmented View Switcher */}
+            <div className="inline-flex items-center p-0.5 rounded-xl bg-zinc-200/75 border border-zinc-200">
+              <button
+                type="button"
+                onClick={() => setMode("note")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  mode === "note"
+                    ? "bg-zinc-950 text-white"
+                    : "text-zinc-600 hover:text-zinc-950"
+                }`}
+              >
+                {zh ? "筆記" : "Notes"}
+              </button>
+              <button
+                type="button"
+                disabled={loadingQs || !hasQuestions}
+                onClick={() => setMode(activeQuizSlice.length > 0 ? "quiz" : "setup")}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  !hasQuestions
+                    ? "text-zinc-400 cursor-not-allowed"
+                    : mode !== "note"
+                      ? "bg-zinc-950 text-white cursor-pointer"
+                      : "text-zinc-600 hover:text-zinc-950 cursor-pointer"
+                }`}
+                title={
+                  !hasQuestions
+                    ? zh
+                      ? "尚無題目，請先於題庫新增"
+                      : "No questions available yet"
+                    : zh
+                      ? `測驗（共 ${allQuestions.length} 題）`
+                      : `Quiz (${allQuestions.length})`
+                }
+              >
+                {!hasQuestions ? <Lock size={11} /> : <Play size={11} />}
+                <span>
+                  {zh ? "測驗" : "Quiz"}
+                  {hasQuestions ? ` (${allQuestions.length})` : ""}
+                </span>
+              </button>
+            </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+            {mode === "quiz" && !quizSubmitted && quizHud && (() => {
+              const remaining =
+                quizHud.timeLimitSeconds !== null
+                  ? quizHud.timeLimitSeconds - quizHud.elapsedSeconds
+                  : null;
+              const isOvertime = remaining !== null && remaining <= 0;
+              const isWarning = remaining !== null && remaining > 0 && remaining <= 60;
+              const timerLabel =
+                remaining !== null
+                  ? isOvertime
+                    ? `${zh ? "超時" : "Over"} +${formatQuizDuration(-remaining)}`
+                    : formatQuizDuration(remaining)
+                  : formatQuizDuration(quizHud.elapsedSeconds);
+              return (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <span className="px-2 py-1 rounded-lg bg-white border border-zinc-200 text-[11px] font-mono font-medium text-zinc-700">
+                    {quizHud.answeredCount} / {quizHud.totalCount}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-mono font-medium ${
+                      isOvertime
+                        ? "border-rose-300 bg-rose-50 text-rose-700"
+                        : isWarning
+                          ? "border-amber-300 bg-amber-50 text-amber-800"
+                          : "border-zinc-200 bg-white text-zinc-700"
+                    }`}
+                    title={
+                      quizHud.timeLimitSeconds !== null
+                        ? zh
+                          ? "剩餘時間"
+                          : "Time remaining"
+                        : zh
+                          ? "已作答時間"
+                          : "Elapsed time"
+                    }
+                  >
+                    <Clock size={11} />
+                    <span>{timerLabel}</span>
+                  </span>
+                  <button
+                    type="button"
+                    disabled={quizHud.answeredCount === 0 || quizHud.submittingSession}
+                    onClick={() => quizSubmitRef.current?.()}
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[11px] font-medium cursor-pointer transition-colors"
+                  >
+                    {quizHud.submittingSession ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <CheckCircle2 size={12} />
+                    )}
+                    <span>{zh ? "完成本次測驗" : "Finish Session"}</span>
+                  </button>
+                </div>
+              );
+            })()}
+
+            <div className="flex flex-wrap items-center gap-1.5">
             {/* Schedule Mode Switch: Pattern C allows Custom; Pattern A/B show stage badge only */}
             {task.type === "practice" ? (
               <span className="px-2.5 py-1 rounded-lg bg-zinc-100 border border-zinc-200 text-[11px] font-mono text-zinc-600">
@@ -674,6 +741,21 @@ export function RevisionCardModal({
               <span>{zh ? "刪除" : "Delete"}</span>
             </button>
           </div>
+          </div>
+          {mode === "quiz" && !quizSubmitted && quizHud && (
+            <div className="h-0.5 w-full bg-zinc-200/70">
+              <div
+                className="h-full bg-zinc-950 transition-all duration-300"
+                style={{
+                  width: `${
+                    quizHud.totalCount > 0
+                      ? Math.round((quizHud.answeredCount / quizHud.totalCount) * 100)
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
+          )}
         </div>
 
         {errorMsg && (
@@ -719,8 +801,10 @@ export function RevisionCardModal({
               masteryMap={masteryMap}
               lang={lang}
               onCancel={() => setMode("note")}
-              onStart={(picked) => {
+              onStart={(picked, opts) => {
                 setActiveQuizSlice(picked);
+                setQuizTimeLimitMinutes(opts?.timeLimitMinutes ?? null);
+                setQuizSubmitted(false);
                 setMode("quiz");
               }}
             />
@@ -733,7 +817,10 @@ export function RevisionCardModal({
             <div className="pt-4 flex items-center justify-between">
               <button
                 type="button"
-                onClick={() => setMode("setup")}
+                onClick={() => {
+                  setQuizSubmitted(false);
+                  setMode("setup");
+                }}
                 className="text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer"
               >
                 ← {zh ? "返回題目設定" : "Back to Quiz Setup"}
@@ -747,20 +834,28 @@ export function RevisionCardModal({
               </button>
             </div>
 
-            <div className="max-h-[46vh] overflow-y-auto pr-1">
+            <div>
               <QuizPanel
                 note={note}
                 lang={lang}
                 initialQuestions={activeQuizSlice}
                 standalone={false}
                 mode={task.type === "practice" ? "practice" : "revision"}
+                timeLimitMinutes={quizTimeLimitMinutes}
+                externalHud
+                onHudStateChange={setQuizHud}
+                submitTriggerRef={quizSubmitRef}
+                collapseQuestionsOnSubmit
                 onStatsChanged={onRefresh}
-                onSessionSubmitted={(summary) => setRating(summary.suggestedRating)}
+                onSessionSubmitted={(summary) => {
+                  setRating(summary.suggestedRating);
+                  setQuizSubmitted(true);
+                }}
                 onClose={() => setMode("note")}
               />
             </div>
 
-            {renderCompletionFooter()}
+            {quizSubmitted && renderCompletionFooter()}
           </div>
         )}
 
@@ -850,11 +945,13 @@ export function RevisionCardModal({
             </div>
           </div>
         )}
+        </div>
       </div>
 
       {questionManagerOpen && (
         <QuestionBankManagerModal
           note={note}
+          initialQuestions={allQuestions}
           lang={lang}
           onChanged={() => {
             setBankRefreshKey((k) => k + 1);

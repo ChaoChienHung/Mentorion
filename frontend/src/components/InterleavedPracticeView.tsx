@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Check, Loader2, Search, Shuffle } from "lucide-react";
+import { ArrowLeft, Check, Loader2, Plus, Search, Shuffle, Unlink } from "lucide-react";
 import type { MentorionLang } from "../i18n";
 import type { Note, QuestionMasteryItem, QuizQuestion, Task } from "../types";
 import { getCategorySuffix } from "../utils/category";
 import { toLocalDateStr } from "../utils/date";
+import type { CategoryOption } from "./CategoryCombobox";
+import { ManualQuestionComposer } from "./ManualQuestionComposer";
 import { QuizPanel } from "./QuizPanel";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 
@@ -52,8 +54,39 @@ export function InterleavedPracticeView({
   }, [notesWithQuestions, activeRevisionByNote, todayStr]);
 
   const [rawSelectedNoteIds, setSelectedNoteIds] = useState<number[] | null>(null);
+  const [rawIncludeUnlinked, setIncludeUnlinked] = useState<boolean | null>(null);
+  const [unlinkedCount, setUnlinkedCount] = useState(0);
+  const [unlinkedRefreshTick, setUnlinkedRefreshTick] = useState(0);
+  const [composerOpen, setComposerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [stage, setStage] = useState<"setup" | "quiz">("setup");
+  const [sessionTimeLimitMinutes, setSessionTimeLimitMinutes] = useState<number | null>(null);
+
+  const existingCategories = useMemo<CategoryOption[]>(() => {
+    const counts = new Map<string, number>();
+    for (const n of notes) {
+      const cat = (n.category || "").trim();
+      if (cat) counts.set(cat, (counts.get(cat) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([name, count]) => ({ name, count }));
+  }, [notes]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/questions/unlinked")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) {
+          setUnlinkedCount(Number(data.count || 0));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [notes.length, unlinkedRefreshTick]);
 
   const [poolState, setPoolState] = useState<{
     key: string;
@@ -72,19 +105,26 @@ export function InterleavedPracticeView({
     return rawSelectedNoteIds.filter((id) => validIds.has(id));
   }, [rawSelectedNoteIds, notesWithQuestions, dueNoteIds]);
 
-  const selectionKey = selectedNoteIds.join(",");
-  const loadingPool = selectedNoteIds.length > 0 && loadedKey !== selectionKey;
-  const poolQuestions = selectedNoteIds.length > 0 && poolState.key === selectionKey ? poolState.questions : [];
-  const poolMastery = selectedNoteIds.length > 0 && poolState.key === selectionKey ? poolState.mastery : {};
-  const poolError = selectedNoteIds.length > 0 && poolState.key === selectionKey ? poolState.error : null;
+  const includeUnlinked =
+    unlinkedCount > 0 &&
+    (rawIncludeUnlinked !== null ? rawIncludeUnlinked : notesWithQuestions.length === 0);
+  const hasSelection = selectedNoteIds.length > 0 || includeUnlinked;
+  const selectionKey = `${selectedNoteIds.join(",")}|u:${includeUnlinked ? 1 : 0}|t:${unlinkedRefreshTick}`;
+  const loadingPool = hasSelection && loadedKey !== selectionKey;
+  const poolQuestions = hasSelection && poolState.key === selectionKey ? poolState.questions : [];
+  const poolMastery = hasSelection && poolState.key === selectionKey ? poolState.mastery : {};
+  const poolError = hasSelection && poolState.key === selectionKey ? poolState.error : null;
 
   useEffect(() => {
-    if (selectedNoteIds.length === 0) return;
+    if (!hasSelection) return;
     let cancelled = false;
     fetch("/api/quiz/pool", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ note_ids: selectedNoteIds }),
+      body: JSON.stringify({
+        note_ids: selectedNoteIds,
+        include_unlinked: includeUnlinked,
+      }),
     })
       .then(async (res) => {
         const data = await res.json();
@@ -114,7 +154,7 @@ export function InterleavedPracticeView({
     return () => {
       cancelled = true;
     };
-  }, [selectedNoteIds, selectionKey]);
+  }, [hasSelection, selectedNoteIds, includeUnlinked, selectionKey]);
 
   const filteredNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -138,36 +178,58 @@ export function InterleavedPracticeView({
   };
 
   const placeholderNote: Note = useMemo(
-    () =>
-      notesWithQuestions[0] ?? {
-        id: 0,
-        title: zh ? "綜合強化練習" : "Interleaved Recall",
-        content: "",
-        category: "Practice",
-        type: "practice",
-        pattern: "C",
-        created_at: "",
-        first_date: todayStr,
-        ease_factor: 2.5,
-        interval_days: 0,
-        repetitions: 0,
-      },
-    [notesWithQuestions, zh, todayStr],
+    () => ({
+      id: 0,
+      title: zh ? "綜合強化練習" : "Interleaved Recall",
+      content: "",
+      category: "Practice",
+      type: "practice",
+      pattern: "C",
+      created_at: "",
+      first_date: todayStr,
+      ease_factor: 2.5,
+      interval_days: 0,
+      repetitions: 0,
+    }),
+    [zh, todayStr],
   );
 
-  if (notesWithQuestions.length === 0) {
+  if (notesWithQuestions.length === 0 && unlinkedCount === 0) {
     return (
-      <div className="max-w-3xl mx-auto bg-white rounded-2xl border border-zinc-200 p-10 text-center space-y-3">
-        <Shuffle size={28} className="mx-auto text-zinc-400" />
-        <h3 className="text-lg font-bold font-display text-zinc-950">
-          {zh ? "綜合練習" : "Interleaved Recall"}
-        </h3>
-        <p className="text-xs text-zinc-500 max-w-md mx-auto leading-relaxed">
-          {zh
-            ? "目前尚無題目，請先於筆記庫新增或生成題目後再開始。"
-            : "No notes have quiz questions yet. Add questions in Library first."}
-        </p>
-      </div>
+      <>
+        <div className="max-w-3xl mx-auto bg-white rounded-2xl border border-zinc-200 p-10 text-center space-y-4">
+          <Shuffle size={28} className="mx-auto text-zinc-400" />
+          <h3 className="text-lg font-bold font-display text-zinc-950">
+            {zh ? "綜合練習" : "Interleaved Recall"}
+          </h3>
+          <p className="text-xs text-zinc-500 max-w-md mx-auto leading-relaxed">
+            {zh
+              ? "目前尚無題目，請先於筆記庫新增題目，或直接建立不綁筆記的獨立題目。"
+              : "No quiz questions yet. Add questions in Library or create a standalone question directly."}
+          </p>
+          <button
+            type="button"
+            onClick={() => setComposerOpen(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer transition-colors"
+          >
+            <Plus size={14} />
+            <span>{zh ? "新增獨立題目" : "New Standalone Q"}</span>
+          </button>
+        </div>
+        {composerOpen && (
+          <ManualQuestionComposer
+            note={null}
+            lang={lang}
+            existingCategories={existingCategories}
+            onCreated={() => {
+              setUnlinkedRefreshTick((t) => t + 1);
+              setIncludeUnlinked(true);
+              void onRefresh();
+            }}
+            onClose={() => setComposerOpen(false)}
+          />
+        )}
+      </>
     );
   }
 
@@ -186,11 +248,21 @@ export function InterleavedPracticeView({
                 : "Mix eligible questions across multiple notes in one session."}
             </p>
           </div>
-          <span className="px-3 py-1 rounded-full border border-zinc-200 bg-zinc-50 text-xs font-mono text-zinc-600">
-            {zh
-              ? `${selectedNoteIds.length} 篇 · ${poolQuestions.length} 題`
-              : `${selectedNoteIds.length} notes · ${poolQuestions.length} qs`}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setComposerOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 bg-white hover:border-zinc-900 text-xs font-medium text-zinc-800 cursor-pointer transition-colors"
+            >
+              <Plus size={13} />
+              <span>{zh ? "新增獨立題目" : "New Standalone Q"}</span>
+            </button>
+            <span className="px-3 py-1 rounded-full border border-zinc-200 bg-zinc-50 text-xs font-mono text-zinc-600">
+              {zh
+                ? `${selectedNoteIds.length} 篇${includeUnlinked ? " + 獨立題" : ""} · ${poolQuestions.length} 題`
+                : `${selectedNoteIds.length} notes${includeUnlinked ? " + standalone" : ""} · ${poolQuestions.length} qs`}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -213,16 +285,22 @@ export function InterleavedPracticeView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedNoteIds(notesWithQuestions.map((n) => n.id))}
+                  onClick={() => {
+                    setSelectedNoteIds(notesWithQuestions.map((n) => n.id));
+                    if (unlinkedCount > 0) setIncludeUnlinked(true);
+                  }}
                   className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 hover:border-zinc-900 text-xs font-medium text-zinc-800 cursor-pointer"
                 >
                   {zh
-                    ? `全選 (${notesWithQuestions.length})`
-                    : `All (${notesWithQuestions.length})`}
+                    ? `全選 (${notesWithQuestions.length + (unlinkedCount > 0 ? 1 : 0)})`
+                    : `All (${notesWithQuestions.length + (unlinkedCount > 0 ? 1 : 0)})`}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedNoteIds([])}
+                  onClick={() => {
+                    setSelectedNoteIds([]);
+                    setIncludeUnlinked(false);
+                  }}
                   className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-100 text-xs font-medium text-zinc-500 cursor-pointer"
                 >
                   {zh ? "清除" : "Clear"}
@@ -242,6 +320,45 @@ export function InterleavedPracticeView({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pr-1">
+              {unlinkedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setIncludeUnlinked(!includeUnlinked)}
+                  className={`w-full text-left p-3.5 rounded-xl border transition-colors cursor-pointer flex items-start justify-between gap-3 ${
+                    includeUnlinked
+                      ? "border-zinc-950 bg-zinc-950 text-white"
+                      : "border-zinc-200 bg-zinc-50/70 hover:border-zinc-400 text-zinc-900"
+                  }`}
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="text-xs font-semibold flex items-center gap-1.5 truncate">
+                      <Unlink size={12} className="shrink-0" />
+                      <span>{zh ? "未連結／獨立題目" : "Standalone / Unlinked"}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-mono">
+                      <span className={includeUnlinked ? "text-zinc-300" : "text-zinc-500"}>
+                        {unlinkedCount} {zh ? "題" : "qs"}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded ${
+                          includeUnlinked ? "bg-white/15 text-white" : "bg-zinc-100 text-zinc-700"
+                        }`}
+                      >
+                        SM-2
+                      </span>
+                    </div>
+                  </div>
+                  <div
+                    className={`w-4 h-4 rounded flex items-center justify-center shrink-0 mt-0.5 border ${
+                      includeUnlinked
+                        ? "bg-white text-zinc-950 border-white"
+                        : "border-zinc-300 bg-white"
+                    }`}
+                  >
+                    {includeUnlinked && <Check size={11} strokeWidth={2.5} />}
+                  </div>
+                </button>
+              )}
               {filteredNotes.map((note) => {
                 const picked = selectedNoteIds.includes(note.id);
                 const rev = activeRevisionByNote.get(note.id);
@@ -328,17 +445,18 @@ export function InterleavedPracticeView({
               <Loader2 size={15} className="animate-spin" />
               <span>{zh ? "彙整題目池與熟練度紀錄中..." : "Loading question pool..."}</span>
             </div>
-          ) : selectedNoteIds.length === 0 ? (
+          ) : !hasSelection ? (
             <div className="bg-white rounded-2xl border border-zinc-200 p-8 text-center text-xs text-zinc-400">
-              {zh ? "請至少選擇一篇筆記以載入題目池。" : "Select at least one note above."}
+              {zh ? "請至少選擇一篇筆記或未連結題目池。" : "Select at least one note or standalone pool above."}
             </div>
           ) : (
             <QuizSetupPanel
               questions={poolQuestions}
               masteryMap={poolMastery}
               lang={lang}
-              onStart={(picked) => {
+              onStart={(picked, opts) => {
                 setActiveSessionQuestions(picked);
+                setSessionTimeLimitMinutes(opts?.timeLimitMinutes ?? null);
                 setStage("quiz");
               }}
             />
@@ -369,12 +487,28 @@ export function InterleavedPracticeView({
             standalone={false}
             isInterleaved
             mode="practice"
+            timeLimitMinutes={sessionTimeLimitMinutes}
+            collapseQuestionsOnSubmit
             onStatsChanged={onRefresh}
             onPracticeLogged={onRefresh}
             onBackToSetup={() => setStage("setup")}
             onClose={() => setStage("setup")}
           />
         </div>
+      )}
+
+      {composerOpen && (
+        <ManualQuestionComposer
+          note={null}
+          lang={lang}
+          existingCategories={existingCategories}
+          onCreated={() => {
+            setUnlinkedRefreshTick((t) => t + 1);
+            setIncludeUnlinked(true);
+            void onRefresh();
+          }}
+          onClose={() => setComposerOpen(false)}
+        />
       )}
     </div>
   );

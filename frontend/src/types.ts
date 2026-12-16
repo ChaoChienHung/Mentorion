@@ -97,8 +97,11 @@ export interface QuizQuestion {
   reference_points?: string[];
   explanation?: string;
   source: "sidecar" | "inline_schema" | "llm" | "bank" | "manual";
-  owner_note_id?: number;
-  owner_note_title?: string;
+  note_ids?: number[];
+  category?: string | null;
+  linked_note_titles?: string[];
+  owner_note_id?: number | null;
+  owner_note_title?: string | null;
   owner_note_category?: string;
   owner_note_pattern?: "A" | "B" | "C";
   owner_has_revision?: boolean;

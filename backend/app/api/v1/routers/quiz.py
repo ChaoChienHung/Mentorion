@@ -20,6 +20,7 @@ from ....db.models import (
     User as DBUser,
 )
 from ....domain.question_bank import (
+    append_first_class_question,
     append_questions_for_note,
     delete_question_for_note,
     delete_unlinked_questions,
@@ -28,6 +29,7 @@ from ....domain.question_bank import (
     reassign_unlinked_questions,
     unlink_single_question_from_note,
     update_question_for_note,
+    update_question_links,
 )
 from ....domain.question_export import to_csv, to_markdown
 from ....domain.quiz_engine import (
@@ -50,6 +52,7 @@ from ....schemas.quiz import (
     QuestionExplainPromptResponse,
     QuestionExplainRequest,
     QuestionExplainResponse,
+    QuestionLinksUpdateRequest,
     QuestionPayloadBase,
     QuestionSource,
     QuizGenerateRequest,
@@ -76,42 +79,84 @@ def load_multi_note_quiz_pool(
     db: Session = Depends(get_db),
     current_user: DBUser = Depends(get_current_user_optional),
 ):
-    """Loads combined question pool across multiple notes with active revision pattern & mastery metadata."""
-    notes_query = db.query(DBNote).filter(
-        DBNote.user_id == current_user.id,
-        or_(DBNote.source_doc_id.is_(None), DBNote.source_doc_id != INTERLEAVED_SYSTEM_DOC_ID),
-    )
-    if payload.note_ids:
-        notes_query = notes_query.filter(DBNote.id.in_(payload.note_ids))
-    selected_notes = notes_query.order_by(DBNote.id.asc()).all()
-    if not selected_notes:
-        return {"questions": [], "mastery": {}, "total": 0}
-
-    note_id_list = [n.id for n in selected_notes]
-    active_rev_note_ids = {
-        row[0]
-        for row in db.query(DBTask.note_id)
+    """Loads combined question pool across selected notes and/or unlinked standalone questions."""
+    all_user_notes = (
+        db.query(DBNote)
         .filter(
-            DBTask.note_id.in_(note_id_list),
-            DBTask.is_completed == 0,
-            DBTask.is_archived == 0,
-            DBTask.type != "practice",
+            DBNote.user_id == current_user.id,
+            or_(DBNote.source_doc_id.is_(None), DBNote.source_doc_id != INTERLEAVED_SYSTEM_DOC_ID),
         )
+        .order_by(DBNote.id.asc())
         .all()
-    }
+    )
+    notes_by_id = {n.id: n for n in all_user_notes}
+
+    if payload.note_ids:
+        requested = set(payload.note_ids)
+        selected_notes = [n for n in all_user_notes if n.id in requested]
+    elif payload.include_unlinked:
+        selected_notes = []
+    else:
+        selected_notes = all_user_notes
+
+    active_rev_note_ids: set[int] = set()
+    if selected_notes:
+        note_id_list = [n.id for n in selected_notes]
+        active_rev_note_ids = {
+            row[0]
+            for row in db.query(DBTask.note_id)
+            .filter(
+                DBTask.note_id.in_(note_id_list),
+                DBTask.is_completed == 0,
+                DBTask.is_archived == 0,
+                DBTask.type != "practice",
+            )
+            .all()
+        }
 
     items: list[dict[str, Any]] = []
+    seen_qids: set[str] = set()
+
     for note in selected_notes:
         has_rev = note.id in active_rev_note_ids
         eff_pattern = note.pattern if (has_rev and note.pattern in ("A", "B", "C")) else "C"
         for q in get_questions_for_note(db, note):
+            if q.id and q.id in seen_qids:
+                continue
+            if q.id:
+                seen_qids.add(q.id)
             q_dict = q.model_dump(mode="json")
+            linked_ids = [nid for nid in (q.note_ids or ([note.id])) if nid in notes_by_id]
+            linked_titles = [notes_by_id[nid].title for nid in linked_ids]
+            q_dict["note_ids"] = linked_ids
+            q_dict["linked_note_titles"] = linked_titles
             q_dict["owner_note_id"] = note.id
             q_dict["owner_note_title"] = note.title
-            q_dict["owner_note_category"] = note.category
+            q_dict["owner_note_category"] = q.category or note.category
             q_dict["owner_note_pattern"] = eff_pattern
             q_dict["owner_has_revision"] = has_rev
             items.append(q_dict)
+
+    if payload.include_unlinked:
+        for q in list_unlinked_questions(db):
+            if q.id and q.id in seen_qids:
+                continue
+            if q.id:
+                seen_qids.add(q.id)
+            q_dict = q.model_dump(mode="json")
+            q_dict["note_ids"] = []
+            q_dict["linked_note_titles"] = []
+            q_dict["owner_note_id"] = None
+            q_dict["owner_note_title"] = q.former_note_title
+            q_dict["owner_note_category"] = q.category or "General"
+            q_dict["owner_note_pattern"] = "C"
+            q_dict["owner_has_revision"] = False
+            items.append(q_dict)
+
+    if payload.categories:
+        allowed_cats = {c.strip() for c in payload.categories if c.strip()}
+        if allowed_cats:
+            items = [it for it in items if (it.get("owner_note_category") or "") in allowed_cats]
 
     mastery_rows = (
         db.query(DBQuestionMastery)
@@ -428,10 +473,22 @@ def create_manual_question(
     payload: ManualQuestionRequest,
     db: Session = Depends(get_db),
 ):
-    """Validates and appends a user-authored question (mcq, fill_in_blank, essay, etc.) to data/questions.json."""
-    note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
-    if not note:
-        raise HTTPException(status_code=404, detail="Note not found")
+    """Validates and appends a user-authored question (standalone or linked to 1..N notes) to data/questions.json."""
+    requested_ids: list[int] = []
+    for nid in payload.note_ids:
+        if nid not in requested_ids:
+            requested_ids.append(nid)
+    if not requested_ids and payload.note_id is not None:
+        requested_ids = [payload.note_id]
+
+    target_notes: list[DBNote] = []
+    if requested_ids:
+        found = db.query(DBNote).filter(DBNote.id.in_(requested_ids)).all()
+        by_id = {n.id: n for n in found}
+        missing = [nid for nid in requested_ids if nid not in by_id]
+        if missing:
+            raise HTTPException(status_code=404, detail="Note not found")
+        target_notes = [by_id[nid] for nid in requested_ids]
 
     raw_item = _build_raw_question_item(payload, "manual")
 
@@ -440,14 +497,53 @@ def create_manual_question(
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Invalid question payload: {exc}")
 
-    added, skipped = append_questions_for_note(db, note, validated)
-    if skipped > 0 and not added:
-        raise HTTPException(status_code=409, detail="A very similar question already exists for this note.")
+    added, is_dup = append_first_class_question(
+        db, target_notes, validated[0], category=payload.category
+    )
+    if is_dup or added is None:
+        raise HTTPException(status_code=409, detail="A very similar question already exists.")
+
+    primary = target_notes[0] if target_notes else None
+    return {
+        "ok": True,
+        "question": added.model_dump(),
+        "total_for_note": len(primary.question_ids or []) if primary else 0,
+    }
+
+
+@router.put("/questions/{question_id}/links")
+def update_question_links_endpoint(
+    question_id: str,
+    payload: QuestionLinksUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Updates the 0..N notes linked to a question and its fallback category."""
+    requested_ids: list[int] = []
+    for nid in payload.note_ids:
+        if nid not in requested_ids:
+            requested_ids.append(nid)
+
+    target_notes: list[DBNote] = []
+    if requested_ids:
+        found = (
+            db.query(DBNote)
+            .filter(DBNote.id.in_(requested_ids), DBNote.user_id == current_user.id)
+            .all()
+        )
+        by_id = {n.id: n for n in found}
+        missing = [nid for nid in requested_ids if nid not in by_id]
+        if missing:
+            raise HTTPException(status_code=404, detail="Target note not found")
+        target_notes = [by_id[nid] for nid in requested_ids]
+
+    updated = update_question_links(db, question_id, target_notes, category=payload.category)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Question not found")
 
     return {
         "ok": True,
-        "question": added[0].model_dump() if added else validated[0].model_dump(),
-        "total_for_note": len(note.question_ids or []),
+        "question": updated.model_dump(mode="json"),
     }
 
 

@@ -82,9 +82,15 @@ html {
   padding-left: 24px;
 }
 
+.editorial-prose ul ul,
+.editorial-prose ol ol,
+.editorial-prose ol ul,
+.editorial-prose ul ol {
+  margin: 6px 0 6px;
+}
+
 .editorial-prose ul ul {
   list-style-type: circle;
-  margin: 6px 0 6px;
 }
 
 .editorial-prose ol {

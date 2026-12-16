@@ -69,12 +69,17 @@ export function QuestionExplainDrawer({
   );
 
   const buildPayload = () => {
-    const ownerNoteId = question.owner_note_id ?? note.id;
-    const ownerTitle = question.owner_note_title || note.title;
+    const ownerNoteId =
+      question.owner_note_id ?? (note.id > 0 ? note.id : null);
+    const ownerTitle =
+      question.owner_note_title ||
+      question.former_note_title ||
+      question.category ||
+      (note.id > 0 ? note.title : zh ? "獨立題目" : "Standalone Question");
     // In interleaved mode, only pass note.content inline when it belongs to this question's note;
     // otherwise let backend load the owner note's content via `note_id`.
     const ownerContent =
-      question.owner_note_id && question.owner_note_id !== note.id ? "" : note.content;
+      ownerNoteId !== null && ownerNoteId === note.id ? note.content : "";
     return {
       note_id: ownerNoteId,
       title: ownerTitle,

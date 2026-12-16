@@ -48,7 +48,9 @@ QuestionDifficulty = Annotated[Literal[1, 2, 3, 4, 5], BeforeValidator(_coerce_d
 
 class BaseQuizQuestion(BaseModel):
     id: Optional[str] = None
+    note_ids: List[int] = Field(default_factory=list)
     owner_note_id: Optional[int] = None
+    category: Optional[str] = None
     source_doc_id: Optional[str] = None
     former_note_title: Optional[str] = None
     former_source_doc_id: Optional[str] = None
@@ -57,6 +59,18 @@ class BaseQuizQuestion(BaseModel):
     prompt: str = Field(..., min_length=1)
     explanation: Optional[str] = None
     source: QuestionSource = "llm"
+
+    @model_validator(mode="after")
+    def sync_note_links(self) -> "BaseQuizQuestion":
+        deduped: List[int] = []
+        for nid in self.note_ids:
+            if isinstance(nid, int) and nid > 0 and nid not in deduped:
+                deduped.append(nid)
+        if not deduped and self.owner_note_id is not None and self.owner_note_id > 0:
+            deduped = [self.owner_note_id]
+        self.note_ids = deduped
+        self.owner_note_id = deduped[0] if deduped else None
+        return self
 
 
 class MCQQuestion(BaseQuizQuestion):
@@ -293,6 +307,13 @@ class UnlinkedDeleteRequest(BaseModel):
 
 class QuizPoolRequest(BaseModel):
     note_ids: List[int] = Field(default_factory=list)
+    include_unlinked: bool = False
+    categories: List[str] = Field(default_factory=list)
+
+
+class QuestionLinksUpdateRequest(BaseModel):
+    note_ids: List[int] = Field(default_factory=list)
+    category: Optional[str] = None
 
 
 class QuestionPayloadBase(BaseModel):
@@ -310,7 +331,9 @@ class QuestionPayloadBase(BaseModel):
 
 
 class ManualQuestionRequest(QuestionPayloadBase):
-    note_id: int
+    note_id: Optional[int] = None
+    note_ids: List[int] = Field(default_factory=list)
+    category: Optional[str] = None
 
 
 class QuestionAttemptRequest(BaseModel):

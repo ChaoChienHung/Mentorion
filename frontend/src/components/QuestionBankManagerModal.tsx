@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { MathText } from "./MathText";
-import { ArrowLeft, Check, Download, Loader2, Pencil, Plus, Search, Sparkles, Trash2, Unlink, X } from "lucide-react";
+import { ArrowLeft, Check, Download, Link2, Loader2, Pencil, Plus, Search, Sparkles, Trash2, Unlink, X } from "lucide-react";
+import { useToast } from "../context/toastContext";
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 import { ManualQuestionComposer } from "./ManualQuestionComposer";
@@ -10,6 +11,7 @@ import { ConfirmDialog } from "./FeedbackOverlay";
 
 interface QuestionBankManagerModalProps {
   note: Note;
+  initialQuestions?: QuizQuestion[];
   lang?: MentorionLang;
   onChanged: () => void;
   onClose: () => void;
@@ -29,13 +31,17 @@ const TYPE_LABELS: Record<string, { zh: string; en: string }> = {
 
 export function QuestionBankManagerModal({
   note,
+  initialQuestions,
   lang = "zh-Hant",
   onChanged,
   onClose,
 }: QuestionBankManagerModalProps) {
   const zh = lang === "zh-Hant";
-  const [questions, setQuestions] = useState<QuizQuestion[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { showToast } = useToast();
+  const [questions, setQuestions] = useState<QuizQuestion[]>(() => initialQuestions ?? []);
+  const [loading, setLoading] = useState(
+    () => !(initialQuestions && initialQuestions.length > 0),
+  );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [view, setView] = useState<"list" | "create" | "edit" | "ai">("list");
   const [editingQuestion, setEditingQuestion] = useState<QuizQuestion | null>(null);
@@ -46,6 +52,11 @@ export function QuestionBankManagerModal({
   const [deletingQuestion, setDeletingQuestion] = useState<QuizQuestion | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [unlinkingId, setUnlinkingId] = useState<string | null>(null);
+  const [linkingQuestionId, setLinkingQuestionId] = useState<string | null>(null);
+  const [allNotes, setAllNotes] = useState<Note[] | null>(null);
+  const [linkDraftIds, setLinkDraftIds] = useState<number[]>([]);
+  const [linkFilter, setLinkFilter] = useState("");
+  const [linkSaving, setLinkSaving] = useState(false);
   const [llmAvailable, setLlmAvailable] = useState(false);
 
   useEffect(() => {
@@ -64,26 +75,29 @@ export function QuestionBankManagerModal({
     };
   }, []);
 
-  const loadQuestions = useCallback(async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const res = await fetch(`/api/notes/${note.id}/questions`);
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.detail || `Failed to load questions (${res.status})`);
+  const loadQuestions = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      setErrorMsg(null);
+      try {
+        const res = await fetch(`/api/notes/${note.id}/questions`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.detail || `Failed to load questions (${res.status})`);
+        }
+        setQuestions((data.questions || []) as QuizQuestion[]);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      } finally {
+        setLoading(false);
       }
-      setQuestions((data.questions || []) as QuizQuestion[]);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [note.id]);
+    },
+    [note.id],
+  );
 
   useEffect(() => {
-    void loadQuestions();
-  }, [loadQuestions]);
+    void loadQuestions(Boolean(initialQuestions && initialQuestions.length > 0));
+  }, [loadQuestions, initialQuestions]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -178,6 +192,72 @@ export function QuestionBankManagerModal({
     }
   };
 
+  const openLinkEditor = async (q: QuizQuestion) => {
+    if (!q.id) return;
+    if (linkingQuestionId === q.id) {
+      setLinkingQuestionId(null);
+      return;
+    }
+    const initialIds =
+      q.note_ids && q.note_ids.length > 0
+        ? q.note_ids
+        : q.owner_note_id
+          ? [q.owner_note_id]
+          : [note.id];
+    setLinkingQuestionId(q.id);
+    setLinkDraftIds(initialIds);
+    setLinkFilter("");
+    if (allNotes === null) {
+      try {
+        const res = await fetch("/api/notes");
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) setAllNotes(data as Note[]);
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+  };
+
+  const saveQuestionLinks = async (q: QuizQuestion) => {
+    if (!q.id || linkSaving) return;
+    setLinkSaving(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/questions/${encodeURIComponent(q.id)}/links`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          note_ids: linkDraftIds,
+          category: q.category ?? note.category,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || `Failed to update links (${res.status})`);
+      }
+      setLinkingQuestionId(null);
+      showToast(
+        linkDraftIds.length === 0
+          ? zh
+            ? "已解除所有筆記連結（題目保留於獨立題庫）"
+            : "Unlinked from all notes (kept in standalone pool)"
+          : zh
+            ? `已更新題目連結（共 ${linkDraftIds.length} 篇筆記）`
+            : `Updated links (${linkDraftIds.length} note(s))`,
+      );
+      await loadQuestions();
+      onChanged();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMsg(msg);
+      showToast(msg, "error");
+    } finally {
+      setLinkSaving(false);
+    }
+  };
+
   const getTypeLabel = (type: string) => {
     const meta = TYPE_LABELS[type];
     if (!meta) return type;
@@ -195,7 +275,7 @@ export function QuestionBankManagerModal({
         if (e.target === e.currentTarget && !deletingQuestion) onClose();
       }}
     >
-      <div className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-hidden">
+      <div className="w-full max-w-4xl h-[min(85vh,760px)] flex flex-col rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-zinc-200 bg-zinc-50/70">
           <div className="min-w-0">
@@ -218,7 +298,10 @@ export function QuestionBankManagerModal({
                       : "Question Bank"}
               </h3>
               <span className="px-2 py-0.5 rounded-full border border-zinc-200 bg-white text-[11px] font-mono text-zinc-700 font-semibold shrink-0">
-                {questions.length} {zh ? "題" : "Qs"}
+                {loading && questions.length === 0
+                  ? (note.question_ids?.length ?? 0)
+                  : questions.length}{" "}
+                {zh ? "題" : "Qs"}
               </span>
             </div>
             <p className="text-xs text-zinc-500 truncate mt-0.5">{note.title}</p>
@@ -440,9 +523,31 @@ export function QuestionBankManagerModal({
                             )}
                             <span>·</span>
                             <span className="text-zinc-400">{q.source}</span>
+                            {(q.note_ids?.length ?? 0) > 1 && (
+                              <>
+                                <span>·</span>
+                                <span className="px-1.5 py-0.5 rounded bg-zinc-900 text-white font-sans font-medium">
+                                  {zh ? `跨 ${q.note_ids!.length} 篇` : `${q.note_ids!.length} notes`}
+                                </span>
+                              </>
+                            )}
                           </div>
 
                           <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={!q.id}
+                              onClick={() => void openLinkEditor(q)}
+                              title={zh ? "連結到 0..N 篇筆記" : "Link to 0..N notes"}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium disabled:opacity-40 cursor-pointer transition-colors ${
+                                linkingQuestionId === q.id
+                                  ? "bg-zinc-900 text-white border-zinc-900"
+                                  : "border-zinc-200 bg-white hover:border-zinc-900 text-zinc-700"
+                              }`}
+                            >
+                              <Link2 size={11} />
+                              <span>{zh ? "連結" : "Links"}</span>
+                            </button>
                             <button
                               type="button"
                               disabled={!q.id}
@@ -563,6 +668,79 @@ export function QuestionBankManagerModal({
                           <p className="text-xs text-zinc-500 border-t border-zinc-200/80 pt-2">
                             <MathText text={q.explanation} />
                           </p>
+                        )}
+
+                        {linkingQuestionId === q.id && (
+                          <div className="rounded-lg border border-zinc-200 bg-white p-3 space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] font-semibold text-zinc-700">
+                                {zh
+                                  ? `連結筆記（已選 ${linkDraftIds.length} 篇；可全不選以移至獨立題庫）`
+                                  : `Linked Notes (${linkDraftIds.length} selected; empty = standalone)`}
+                              </span>
+                              <input
+                                type="text"
+                                value={linkFilter}
+                                onChange={(e) => setLinkFilter(e.target.value)}
+                                placeholder={zh ? "篩選筆記..." : "Filter notes..."}
+                                className="px-2.5 py-1 rounded-md border border-zinc-200 bg-zinc-50 text-[11px] focus:bg-white focus:border-zinc-400 focus:outline-none"
+                              />
+                            </div>
+                            <div className="max-h-36 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              {(allNotes ?? [note])
+                                .filter((n) => {
+                                  const f = linkFilter.trim().toLowerCase();
+                                  return (
+                                    !f ||
+                                    n.title.toLowerCase().includes(f) ||
+                                    n.category.toLowerCase().includes(f)
+                                  );
+                                })
+                                .map((n) => {
+                                  const checked = linkDraftIds.includes(n.id);
+                                  return (
+                                    <button
+                                      key={n.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setLinkDraftIds((prev) =>
+                                          prev.includes(n.id)
+                                            ? prev.filter((id) => id !== n.id)
+                                            : [...prev, n.id],
+                                        )
+                                      }
+                                      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-left text-[11px] cursor-pointer ${
+                                        checked
+                                          ? "border-zinc-950 bg-zinc-950 text-white"
+                                          : "border-zinc-200 bg-zinc-50 hover:border-zinc-400 text-zinc-800"
+                                      }`}
+                                    >
+                                      <span className="truncate">{n.title}</span>
+                                      {checked && <Check size={11} className="shrink-0" />}
+                                    </button>
+                                  );
+                                })}
+                            </div>
+                            <div className="flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                disabled={linkSaving}
+                                onClick={() => setLinkingQuestionId(null)}
+                                className="px-2.5 py-1 rounded-lg border border-zinc-200 text-[11px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+                              >
+                                {zh ? "取消" : "Cancel"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={linkSaving}
+                                onClick={() => void saveQuestionLinks(q)}
+                                className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-[11px] font-medium cursor-pointer"
+                              >
+                                {linkSaving && <Loader2 size={11} className="animate-spin" />}
+                                <span>{zh ? "儲存連結" : "Save Links"}</span>
+                              </button>
+                            </div>
+                          </div>
                         )}
                       </div>
                     );

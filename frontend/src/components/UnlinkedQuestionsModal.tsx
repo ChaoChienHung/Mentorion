@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MathText } from "./MathText";
-import { ArrowRightLeft, CheckSquare, Loader2, Search, Square, Trash2, Unlink, X } from "lucide-react";
+import { ArrowRightLeft, CheckSquare, Loader2, Plus, Search, Square, Trash2, Unlink, X } from "lucide-react";
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
+import type { CategoryOption } from "./CategoryCombobox";
 import { ConfirmDialog } from "./FeedbackOverlay";
 import { CustomSelect } from "./CustomSelect";
+import { ManualQuestionComposer } from "./ManualQuestionComposer";
 import { getCategorySuffix } from "../utils/category";
 import { getQuestionTypeLabel } from "../utils/questionMeta";
 
@@ -32,6 +34,18 @@ export function UnlinkedQuestionsModal({
   const [noteFilter, setNoteFilter] = useState("");
   const [targetNoteId, setTargetNoteId] = useState<number | "">("");
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [composerOpen, setComposerOpen] = useState(false);
+
+  const existingCategories = useMemo<CategoryOption[]>(() => {
+    const counts = new Map<string, number>();
+    for (const n of notes) {
+      const cat = (n.category || "").trim();
+      if (cat) counts.set(cat, (counts.get(cat) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([name, count]) => ({ name, count }));
+  }, [notes]);
 
   const loadUnlinked = useCallback(async () => {
     setLoading(true);
@@ -65,13 +79,13 @@ export function UnlinkedQuestionsModal({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !confirmDeleteOpen && !busy) {
+      if (e.key === "Escape" && !confirmDeleteOpen && !composerOpen && !busy) {
         onClose();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [confirmDeleteOpen, busy, onClose]);
+  }, [confirmDeleteOpen, composerOpen, busy, onClose]);
 
   const filteredQuestions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -225,14 +239,24 @@ export function UnlinkedQuestionsModal({
                 : "Questions detached from removed notes stay isolated here with mastery preserved until reassigned or deleted."}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="p-2 rounded-lg text-zinc-400 hover:text-zinc-900 hover:bg-zinc-200/60 cursor-pointer"
-          >
-            <X size={16} />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setComposerOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer transition-colors"
+            >
+              <Plus size={13} />
+              <span>{zh ? "新增獨立題目" : "New Standalone"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="p-2 rounded-lg text-zinc-400 hover:text-zinc-900 hover:bg-zinc-200/60 cursor-pointer"
+            >
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         {/* Action & Reassign Toolbar */}
@@ -401,12 +425,19 @@ export function UnlinkedQuestionsModal({
                       )}
                     </div>
 
-                    {(q.former_note_title || q.former_source_doc_id) && (
-                      <span className="px-2 py-0.5 rounded-full border border-zinc-200 bg-zinc-50 text-[11px] text-zinc-600 max-w-xs truncate">
-                        {zh ? "原屬：" : "From: "}
-                        {q.former_note_title || q.former_source_doc_id}
-                      </span>
-                    )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {q.category && (
+                        <span className="px-2 py-0.5 rounded-full border border-zinc-200 bg-zinc-100 text-[11px] text-zinc-700 max-w-[140px] truncate">
+                          {getCategorySuffix(q.category)}
+                        </span>
+                      )}
+                      {(q.former_note_title || q.former_source_doc_id) && (
+                        <span className="px-2 py-0.5 rounded-full border border-zinc-200 bg-zinc-50 text-[11px] text-zinc-600 max-w-xs truncate">
+                          {zh ? "原屬：" : "From: "}
+                          {q.former_note_title || q.former_source_doc_id}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <p className="text-sm font-medium text-zinc-950 leading-relaxed"><MathText text={q.prompt} /></p>
@@ -434,6 +465,19 @@ export function UnlinkedQuestionsModal({
           if (!busy) setConfirmDeleteOpen(false);
         }}
       />
+
+      {composerOpen && (
+        <ManualQuestionComposer
+          note={null}
+          lang={lang}
+          existingCategories={existingCategories}
+          onCreated={() => {
+            void loadUnlinked();
+            onChanged();
+          }}
+          onClose={() => setComposerOpen(false)}
+        />
+      )}
     </div>
   );
 }
