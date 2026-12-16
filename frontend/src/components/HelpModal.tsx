@@ -271,10 +271,10 @@ export function HelpModal({ open, lang, onClose }: HelpModalProps) {
         </div>
 
         {/* Body: 2-pane on desktop, tabbed on mobile */}
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-zinc-200">
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] divide-y lg:divide-y-0 lg:divide-x divide-zinc-200">
           {/* Left: Rendered Markdown User Guide */}
           <div
-            className={`lg:col-span-7 overflow-y-auto px-6 py-5 bg-white ${
+            className={`min-w-0 overflow-y-auto px-6 py-5 bg-white ${
               mobileTab === "doc" ? "block" : "hidden lg:block"
             }`}
           >
@@ -297,17 +297,17 @@ export function HelpModal({ open, lang, onClose }: HelpModalProps) {
 
           {/* Right: Tri-Track Help LLM Assistant */}
           <div
-            className={`lg:col-span-5 flex flex-col min-h-0 bg-zinc-50/70 ${
+            className={`min-w-0 flex flex-col min-h-0 bg-zinc-50/70 ${
               mobileTab === "ai" ? "flex" : "hidden lg:flex"
             }`}
           >
-            <div className="p-5 space-y-4 overflow-y-auto flex-1">
-              <div className="space-y-1">
-                <div className="flex items-center gap-1.5 text-sm font-semibold text-zinc-950">
-                  <Sparkles size={15} />
+            <div className="p-3.5 space-y-2.5 overflow-y-auto flex-1">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-950">
+                  <Sparkles size={13} />
                   <span>{zh ? "LLM 規則協助（Tri-Track）" : "LLM Help Assistant (Tri-Track)"}</span>
                 </div>
-                <p className="text-xs text-zinc-500 leading-relaxed">
+                <p className="text-[11px] text-zinc-500 leading-snug">
                   {zh
                     ? "會將整份使用手冊連同你的問題一起送出；支援 Cloud API、Local LLM，或免金鑰複製 Prompt 給外部 LLM。"
                     : "Sends the entire user guide with your question via Cloud API, Local LLM, or zero-key Prompt Bridge."}
@@ -315,13 +315,13 @@ export function HelpModal({ open, lang, onClose }: HelpModalProps) {
               </div>
 
               {/* Track selector */}
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-3 gap-1">
                 <button
                   type="button"
                   disabled={!hasCloud}
                   onClick={() => setTrack("cloud")}
                   title={!hasCloud ? (zh ? "尚未設定雲端 API Key" : "No Cloud API key configured") : undefined}
-                  className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium border transition-colors ${
+                  className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
                     !hasCloud
                       ? "border-zinc-200 bg-zinc-100 text-zinc-400 cursor-not-allowed"
                       : track === "cloud"
@@ -329,7 +329,7 @@ export function HelpModal({ open, lang, onClose }: HelpModalProps) {
                         : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 cursor-pointer"
                   }`}
                 >
-                  {hasCloud ? <Cloud size={13} /> : <Lock size={12} />}
+                  {hasCloud ? <Cloud size={11} /> : <Lock size={11} />}
                   <span>Cloud API</span>
                 </button>
 
@@ -338,7 +338,7 @@ export function HelpModal({ open, lang, onClose }: HelpModalProps) {
                   disabled={!hasLocal}
                   onClick={() => setTrack("local")}
                   title={!hasLocal ? (zh ? "尚未設定 Local LLM 端點" : "No Local LLM configured") : undefined}
-                  className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium border transition-colors ${
+                  className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
                     !hasLocal
                       ? "border-zinc-200 bg-zinc-100 text-zinc-400 cursor-not-allowed"
                       : track === "local"
@@ -346,32 +346,32 @@ export function HelpModal({ open, lang, onClose }: HelpModalProps) {
                         : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 cursor-pointer"
                   }`}
                 >
-                  {hasLocal ? <Cpu size={13} /> : <Lock size={12} />}
+                  {hasLocal ? <Cpu size={11} /> : <Lock size={11} />}
                   <span>Local LLM</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setTrack("prompt")}
-                  className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                  className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
                     track === "prompt"
                       ? "border-zinc-950 bg-zinc-950 text-white"
                       : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400"
                   }`}
                 >
-                  <ClipboardCopy size={13} />
+                  <ClipboardCopy size={11} />
                   <span>Prompt</span>
                 </button>
               </div>
 
               {/* Quick starter questions */}
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-1">
                 {QUICK_QUESTIONS[lang].map((preset) => (
                   <button
                     key={preset}
                     type="button"
                     onClick={() => setQuestion(preset)}
-                    className="px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:border-zinc-400 text-[11px] text-zinc-600 transition-colors cursor-pointer text-left"
+                    className="px-2 py-0.5 rounded-md border border-zinc-200 bg-white hover:border-zinc-400 text-[11px] leading-snug text-zinc-600 transition-colors cursor-pointer text-left"
                   >
                     {preset}
                   </button>
@@ -379,7 +379,7 @@ export function HelpModal({ open, lang, onClose }: HelpModalProps) {
               </div>
 
               {/* Question input */}
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <textarea
                   value={question}
                   onChange={(e) => setQuestion(e.target.value)}
@@ -389,41 +389,43 @@ export function HelpModal({ open, lang, onClose }: HelpModalProps) {
                       void handleSubmit();
                     }
                   }}
-                  rows={3}
+                  rows={2}
                   placeholder={
                     zh
                       ? "輸入你想問的操作或規則問題（Ctrl/⌘ + Enter 送出）..."
                       : "Ask anything about Mentorion rules or workflows (Ctrl/⌘ + Enter)..."
                   }
-                  className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:outline-none resize-none"
+                  className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:outline-none resize-none"
                 />
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-zinc-400 flex items-center gap-1">
-                    <BookOpen size={11} />
-                    {track === "prompt"
-                      ? zh
-                        ? "將附帶整份手冊並自動複製"
-                        : "Bundles full guide & copies"
-                      : track === "local"
-                        ? `Local · ${localProvider?.model ?? "default"}`
-                        : `Cloud · ${
-                            (llmStatus?.active_provider && llmStatus.active_provider !== "local"
-                              ? cloudProviders.find((p) => p.id === llmStatus.active_provider)?.name
-                              : cloudProviders[0]?.name) ?? "API"
-                          }`}
+                  <span className="text-[10px] text-zinc-400 flex items-center gap-1 min-w-0 truncate">
+                    <BookOpen size={10} className="shrink-0" />
+                    <span className="truncate">
+                      {track === "prompt"
+                        ? zh
+                          ? "將附帶整份手冊並自動複製"
+                          : "Bundles full guide & copies"
+                        : track === "local"
+                          ? `Local · ${localProvider?.model ?? "default"}`
+                          : `Cloud · ${
+                              (llmStatus?.active_provider && llmStatus.active_provider !== "local"
+                                ? cloudProviders.find((p) => p.id === llmStatus.active_provider)?.name
+                                : cloudProviders[0]?.name) ?? "API"
+                            }`}
+                    </span>
                   </span>
                   <button
                     type="button"
                     disabled={!question.trim() || asking}
                     onClick={() => void handleSubmit()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-semibold transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 text-white text-[11px] font-semibold transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                   >
                     {asking ? (
-                      <Loader2 size={13} className="animate-spin" />
+                      <Loader2 size={12} className="animate-spin" />
                     ) : track === "prompt" ? (
-                      copied ? <Check size={13} /> : <ClipboardCopy size={13} />
+                      copied ? <Check size={12} /> : <ClipboardCopy size={12} />
                     ) : (
-                      <Send size={13} />
+                      <Send size={12} />
                     )}
                     <span>
                       {track === "prompt"
@@ -439,7 +441,7 @@ export function HelpModal({ open, lang, onClose }: HelpModalProps) {
               </div>
 
               {askError && (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-800">
                   {askError}
                 </div>
               )}
@@ -450,13 +452,13 @@ export function HelpModal({ open, lang, onClose }: HelpModalProps) {
                   prompt={promptText}
                   copyLabel={zh ? "重新複製" : "Copy again"}
                   onCopy={() => void copyPrompt(promptText)}
-                  maxHeightClass="max-h-72"
+                  maxHeightClass="max-h-60"
                 />
               )}
 
               {answer !== null && (
-                <div className="rounded-xl border border-zinc-200 bg-white p-4 space-y-2.5">
-                  <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400">
+                <div className="rounded-lg border border-zinc-200 bg-white p-3 space-y-2">
+                  <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400">
                     <span>{zh ? "AI 回答" : "AI Answer"}</span>
                     <span>
                       {answer.provider} · {answer.model}

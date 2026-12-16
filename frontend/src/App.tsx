@@ -560,9 +560,6 @@ export default function App() {
               <h1 className="text-[19px] leading-none font-bold text-white tracking-[-0.02em] font-display group-hover:opacity-85 transition-opacity">
                 Mentorion
               </h1>
-              <span className="block mt-1.5 text-[10px] leading-none font-medium tracking-[0.16em] uppercase text-zinc-400/75 truncate">
-                {t.subtitle}
-              </span>
             </div>
           </button>
           <button
@@ -760,7 +757,7 @@ export default function App() {
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-zinc-300">
                     <span className="font-medium">
-                      {lang === "zh-Hant" ? "必修 · 到期複習" : "Core · Due Revisions"}
+                      {lang === "zh-Hant" ? "今日到期複習" : "Due Revisions"}
                     </span>
                     <span className="font-mono text-white font-semibold">
                       {stats.todayDueRevisionsCompleted ?? 0} / {stats.todayDueRevisionsTotal ?? 0}

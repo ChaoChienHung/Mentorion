@@ -36,10 +36,7 @@ export function OverviewView({
     <div className="max-w-5xl mx-auto space-y-20 pb-20 mentorion-view-enter" id="view-cover">
       {/* 00 · Full-Viewport Minimal Hero Cover */}
       <section className="min-h-[78vh] flex flex-col items-center justify-center text-center relative border-b border-zinc-200/70">
-        <div className="text-[11px] font-mono uppercase tracking-[0.26em] text-zinc-400">
-          {t.heroKicker}
-        </div>
-        <h2 className="text-6xl md:text-7xl font-bold font-display tracking-tight text-zinc-950 mt-5">
+        <h2 className="text-6xl md:text-7xl font-bold font-display tracking-tight text-zinc-950">
           Mentorion
         </h2>
         <p className="text-lg md:text-xl text-zinc-500 max-w-xl mt-5 leading-relaxed">

@@ -7,7 +7,6 @@ export const MENTORION_LANGUAGES: { value: MentorionLang; label: string }[] = [
 
 export const MENTORION_COPY = {
   "zh-Hant": {
-    subtitle: "主動回憶 · 間隔重複",
     navOverview: "總覽",
     navReading: "筆記庫",
     navQuestionBank: "題庫",
@@ -28,7 +27,6 @@ export const MENTORION_COPY = {
     settings: "設定",
     language: "介面語言",
     languageHint: "切換 Mentorion 介面顯示語言",
-    heroKicker: "主動回憶 · 間隔重複",
     heroTitleLine1: "Mentorion",
     heroTitleLine2: "",
     heroDesc: "讓每一次主動回憶，都在最適合的時間發生。",
@@ -64,7 +62,6 @@ export const MENTORION_COPY = {
     schemaFilenameField: "檔名模式",
   },
   en: {
-    subtitle: "Active Recall · SM-2",
     navOverview: "Overview",
     navReading: "Library",
     navQuestionBank: "Question Bank",
@@ -85,7 +82,6 @@ export const MENTORION_COPY = {
     settings: "Settings",
     language: "Language",
     languageHint: "Switch Mentorion interface language",
-    heroKicker: "LOCAL-FIRST ACTIVE RECALL & SPACED REPETITION",
     heroTitleLine1: "Mentorion",
     heroTitleLine2: "",
     heroDesc: "Active recall and spaced repetition, scheduled around your memory.",
