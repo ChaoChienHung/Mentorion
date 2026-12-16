@@ -2,6 +2,16 @@
 
 ## Awaiting review
 
+- [ ] 2026-12-16 可變數字題目（參數化題目）
+  - **Delivered:** 題目可帶選填 `variables`，文字裡用 `{{公式}}`；`core/question_variables.py` 以 AST 白名單求值（不用 `eval`），存檔時試算擋下壞公式，`/quiz/pool`、`/quiz/load`、`/quiz/generate` 每次代入新數字（`variable_values`），題庫與編輯畫面保留模板。出題規則加上用法說明與適合／不適合的例子（三條軌道共用），Function Calling 宣告加 `variables`。前端：手動出題加「可變數字（選填）」欄（`v = 40..120 step 10`、`t = 2, 3, 4`），填空題編輯器裡公式寫成 `{=公式}`；題庫列顯示「變數」標籤；參數化填空題的「算我答對」不再把數字存成別名。
+  - **Evidence:** `pytest` 180 passed（新增 `test_question_variables.py` 7 個：求值白名單與拒絕 `__import__`／屬性存取／超大次方、數字格式、schema 陣列形式與各種壞模板、代入後答案在選項內、prompt 例子只在適合題型出現、API 存模板＋測驗回代入副本＋壞模板 422＋編輯移除變數、填空別名不寫入模板）。`tsc`、`lint`、`build` 通過。瀏覽器（Vault 副本，:8010／:5180）：在題庫新增速度題，練習時題目變成「時速 80 公里行駛 2 小時」、選項 160／82／40／320，選 160 判對、解析顯示「80 × 2 = 160」；30 次抽樣 `t` 平均分布；填空題 `{=a} + {=b} = {{{=a+b}}}` 能載入並原樣存回。修了新增後「可變數字」欄沒清空。**沒有**用真的 LLM 出題看它會不會適度使用變數；手機版只確認版面沒壞，沒看到題庫列上的新標籤。
+  - **Review focus:** 公式可用函式是否夠；`short_answer` 的參考答案代入數字後，AI 批改是否會用到（目前 `short_answer` 判分照舊）；要不要在題庫列加「預覽一組數字」。
+
+- [ ] 2026-12-16 題庫頁效能＋選擇題干擾選項規則
+  - **Delivered:** `QuestionBankView` 一次只畫 10 題，捲到底自動再載 10 題（另有「顯示更多」按鈕），列改成 memo、處理函式穩定，勾選／展開／打字只重畫變動的列。`quiz_engine._question_rules` 在要求 `mcq` / `multi_select` 時加入干擾選項規則（同概念、部分正確、長度相近、「以上皆是／皆非」只偶爾使用），三條出題軌道共用。
+  - **Evidence:** 真實題庫（941 題）量測：勾選 697→27 ms、搜尋輸入 753→21 ms、開頁 2.1→0.6 s（dev 模式）、DOM 節點 66k→3k；捲動載入 10→20 題。`pytest` 173 passed（新增 `test_option_rules_only_when_choice_types_requested`）、`tsc`、`lint`、`build` 通過。**沒有**用真的 LLM 實際出題看新規則的效果；手機版版面沒有變動，沒有重新檢查。
+  - **Review focus:** 拿幾篇筆記實際出題，看干擾選項是否變得難以分辨、長度是否平均。
+
 - [ ] 2026-12-16 題庫：題目搬進 SQLite＋不綁筆記的題庫頁
   - **Delivered:**
     - **題目存進 SQLite**：新增 `questions`（一題一列，`payload` 存驗證後的 `QuizQuestionItem`）與 `note_questions(note_id, question_id, position)`（唯一的連結來源，`position` 最小為 owner）。`Note.question_ids` 改成從連結表推導的唯讀屬性，原本 JSON ↔ `notes.question_ids` 的雙向同步、自我修復與 `verify_bidirectional_consistency` 都拿掉（改成 `verify_question_links`）。`domain/question_bank.py` 重寫，函式名稱大致不變，router 只改呼叫參數。

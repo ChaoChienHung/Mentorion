@@ -74,6 +74,14 @@ export interface DailyPoints {
 
 export type QuestionDifficultyStars = 1 | 2 | 3 | 4 | 5;
 
+/** One variable of a parameterized question: explicit `values`, or `min`..`max` by `step`. */
+export interface QuestionVariableSpec {
+  min?: number;
+  max?: number;
+  step?: number;
+  values?: number[];
+}
+
 export interface QuizQuestion {
   id?: string;
   type:
@@ -96,6 +104,10 @@ export interface QuizQuestion {
   rubric?: string[];
   reference_points?: string[];
   explanation?: string;
+  /** Parameterized question template: `{{formula}}` in the text, filled in by the backend when served. */
+  variables?: Record<string, QuestionVariableSpec> | null;
+  /** Set on served copies of a parameterized question: the numbers drawn for this session. */
+  variable_values?: Record<string, number> | null;
   source: "sidecar" | "inline_schema" | "llm" | "bank" | "manual";
   note_ids?: number[];
   category?: string | null;

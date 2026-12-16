@@ -8,6 +8,7 @@ import { ModalShell } from "./ModalShell";
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 import { QUESTION_TYPE_META } from "../utils/questionMeta";
+import { formatVariables, fromTemplate, parseVariables, toTemplate } from "../utils/questionVariables";
 
 type ComposerQuestionType = QuizQuestion["type"];
 
@@ -60,6 +61,9 @@ function normalizeDifficultyValue(diff?: number | null): "" | 1 | 2 | 3 | 4 | 5 
 
 // Options are not fixed at four; this only keeps the manual editor usable.
 const MAX_OPTIONS = 12;
+// `{{answer}}` marks a blank; a blank's answer may itself hold `{=formula}` (parameterized questions).
+const FIB_BLANK_RE = /\{\{((?:[^{}]|\{=[^{}]*\})+)\}\}/g;
+const VARIABLE_TYPES: ComposerQuestionType[] = ["mcq", "multi_select", "short_answer", "fill_in_blank"];
 
 export function ManualQuestionComposer({
   note,
@@ -91,6 +95,7 @@ export function ManualQuestionComposer({
       : "",
   );
   const [explanation, setExplanation] = useState(() => editingQuestion?.explanation || "");
+  const [variablesText, setVariablesText] = useState(() => formatVariables(editingQuestion?.variables));
 
   // MCQ state (2 to 6 dynamic options + selected correct index)
   const [mcqOptions, setMcqOptions] = useState<string[]>(() => {
@@ -166,8 +171,10 @@ export function ManualQuestionComposer({
       setTfAnswer(true);
       setShortAnswer("");
       setReferencePointsText("");
+      setVariablesText("");
       return;
     }
+    setVariablesText(formatVariables(editingQuestion.variables));
     setQType(normalizeComposerType(editingQuestion.type));
     setDifficulty(normalizeDifficultyValue(editingQuestion.difficulty));
     setPrompt(editingQuestion.type !== "fill_in_blank" ? editingQuestion.prompt || "" : "");
@@ -190,7 +197,7 @@ export function ManualQuestionComposer({
     }
     setFibRawText(
       editingQuestion.type === "fill_in_blank"
-        ? reconstructFibText(editingQuestion.prompt || "", editingQuestion.blanks)
+        ? reconstructFibText(fromTemplate(editingQuestion.prompt || ""), editingQuestion.blanks?.map(fromTemplate))
         : "",
     );
     setTfAnswer(editingQuestion.answer === true || editingQuestion.answer === "true");
@@ -232,7 +239,7 @@ export function ManualQuestionComposer({
   // Parse {{answer}} markers from fibRawText into prompt (with ___) and ordered blanks[]
   const fibParsed = useMemo(() => {
     const blanks: string[] = [];
-    const displayPrompt = fibRawText.replace(/\{\{([^}]+)\}\}/g, (_full, inner: string) => {
+    const displayPrompt = fibRawText.replace(FIB_BLANK_RE, (_full, inner: string) => {
       const cleaned = inner.trim();
       if (!cleaned) return "";
       blanks.push(cleaned);
@@ -264,7 +271,7 @@ export function ManualQuestionComposer({
 
   const handleRestoreBlank = (blankIdx: number) => {
     let current = 0;
-    const updated = fibRawText.replace(/\{\{([^}]+)\}\}/g, (full, inner: string) => {
+    const updated = fibRawText.replace(FIB_BLANK_RE, (full, inner: string) => {
       if (current === blankIdx) {
         current += 1;
         return inner;
@@ -317,8 +324,8 @@ export function ManualQuestionComposer({
         );
         return;
       }
-      payload.prompt = fibParsed.displayPrompt.trim();
-      payload.blanks = fibParsed.blanks;
+      payload.prompt = toTemplate(fibParsed.displayPrompt.trim());
+      payload.blanks = fibParsed.blanks.map(toTemplate);
     } else {
       if (!prompt.trim()) {
         setError(zh ? "請輸入題目內容。" : "Please enter a question prompt.");
@@ -377,6 +384,19 @@ export function ManualQuestionComposer({
       payload.rubric = pts;
     }
 
+    if (VARIABLE_TYPES.includes(qType)) {
+      const parsedVars = parseVariables(variablesText);
+      if (parsedVars.error) {
+        setError(
+          zh
+            ? `看不懂這行變數：「${parsedVars.error}」。格式例如 v = 40..120 step 10 或 t = 2, 3, 4`
+            : `Cannot read variable line "${parsedVars.error}". Use e.g. v = 40..120 step 10 or t = 2, 3, 4`,
+        );
+        return;
+      }
+      if (parsedVars.variables) payload.variables = parsedVars.variables;
+    }
+
     setSaving(true);
     try {
       const endpoint =
@@ -422,6 +442,7 @@ export function ManualQuestionComposer({
         setShortAnswer("");
         setReferencePointsText("");
         setExplanation("");
+        setVariablesText("");
         setMcqOptions(["", "", "", ""]);
         setMcqCorrectIdx(0);
         setMultiCorrect([]);
@@ -838,6 +859,31 @@ export function ManualQuestionComposer({
           className="w-full px-4 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm"
         />
       </div>
+
+      {VARIABLE_TYPES.includes(qType) && (
+        <div className="space-y-1.5">
+          <label className="text-xs font-semibold tracking-wide text-zinc-500 block">
+            {zh ? "可變數字（選填）" : "Variable numbers (optional)"}
+          </label>
+          <textarea
+            rows={2}
+            value={variablesText}
+            onChange={(e) => setVariablesText(e.target.value)}
+            spellCheck={false}
+            placeholder={zh ? "v = 40..120 step 10\nt = 2, 3, 4" : "v = 40..120 step 10\nt = 2, 3, 4"}
+            className="w-full px-4 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm font-mono"
+          />
+          <p className="text-[11px] text-zinc-400 leading-relaxed">
+            {qType === "fill_in_blank"
+              ? zh
+                ? "每次練習隨機帶入數字。句子裡用 {=v} 插入數字，答案用公式，例如 {=v} × {=t} = {{{=v*t}}}。"
+                : "Numbers are drawn each practice. Insert values with {=v}; blank answers can be formulas, e.g. {=v} × {=t} = {{{=v*t}}}."
+              : zh
+                ? "每次練習隨機帶入數字。題目、選項、答案與解析裡用 {{v}} 或 {{v*t}} 寫公式；干擾選項可寫成常見算錯的公式，例如 {{v+t}}。"
+                : "Numbers are drawn each practice. Write {{v}} or {{v*t}} in the prompt, options, answer and explanation; distractors can be formulas for common mistakes, e.g. {{v+t}}."}
+          </p>
+        </div>
+      )}
 
       {error && (
         <div className="px-4 py-2.5 rounded-xl border border-zinc-300 bg-zinc-100 text-xs text-zinc-800">

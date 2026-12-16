@@ -51,6 +51,8 @@ from ....domain.quiz_engine import (
     load_inline_schema_questions,
     load_sidecar_questions,
     parse_pasted_questions,
+    serve_question,
+    serve_question_dict,
     validate_questions,
 )
 from ....schemas.quiz import (
@@ -147,7 +149,7 @@ def load_multi_note_quiz_pool(
                 continue
             if q.id:
                 seen_qids.add(q.id)
-            q_dict = q.model_dump(mode="json")
+            q_dict = serve_question_dict(q.model_dump(mode="json"))
             linked_ids = [nid for nid in (q.note_ids or ([note.id])) if nid in notes_by_id]
             linked_titles = [notes_by_id[nid].title for nid in linked_ids]
             q_dict["note_ids"] = linked_ids
@@ -167,7 +169,7 @@ def load_multi_note_quiz_pool(
             seen_qids.add(qid)
             linked_ids = [nid for nid in q.note_ids if nid in notes_by_id]
             owner = notes_by_id.get(linked_ids[0]) if linked_ids else None
-            q_dict = q.model_dump(mode="json")
+            q_dict = serve_question_dict(q.model_dump(mode="json"))
             q_dict["note_ids"] = linked_ids
             q_dict["linked_note_titles"] = [notes_by_id[nid].title for nid in linked_ids]
             q_dict["owner_note_id"] = owner.id if owner else None
@@ -183,7 +185,7 @@ def load_multi_note_quiz_pool(
                 continue
             if q.id:
                 seen_qids.add(q.id)
-            q_dict = q.model_dump(mode="json")
+            q_dict = serve_question_dict(q.model_dump(mode="json"))
             q_dict["note_ids"] = []
             q_dict["linked_note_titles"] = []
             q_dict["owner_note_id"] = None
@@ -289,7 +291,7 @@ def load_quiz_questions(
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc))
 
-    return QuizResponse(questions=questions, sources_used=sources_used)
+    return QuizResponse(questions=[serve_question(q) for q in questions], sources_used=sources_used)
 
 
 @router.post("/quiz/generate", response_model=QuizResponse)
@@ -328,13 +330,13 @@ def generate_quiz_questions(
     if db_note:
         added, _ = append_questions_for_note(db, db_note, llm_qs)
         all_for_note = get_questions_for_note(db, db_note)
-        return QuizResponse(questions=added or all_for_note, sources_used=["llm"])
+        return QuizResponse(questions=[serve_question(q) for q in (added or all_for_note)], sources_used=["llm"])
 
     if payload.save_standalone:
         added, _ = append_standalone_questions(db, llm_qs, category=payload.category)
-        return QuizResponse(questions=added, sources_used=["llm"])
+        return QuizResponse(questions=[serve_question(q) for q in added], sources_used=["llm"])
 
-    return QuizResponse(questions=llm_qs, sources_used=["llm"])
+    return QuizResponse(questions=[serve_question(q) for q in llm_qs], sources_used=["llm"])
 
 
 @router.post("/quiz/prompt", response_model=QuizPromptResponse)
@@ -539,6 +541,8 @@ def _build_raw_question_item(payload: QuestionPayloadBase, source: QuestionSourc
         raw_item["difficulty"] = payload.difficulty
     if payload.bloom_level in ("recall", "understand", "apply", "analyze"):
         raw_item["bloom_level"] = payload.bloom_level
+    if payload.variables:
+        raw_item["variables"] = {k: v.model_dump(exclude_none=True) for k, v in payload.variables.items()}
     return raw_item
 
 

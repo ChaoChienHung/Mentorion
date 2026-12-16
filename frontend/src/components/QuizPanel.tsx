@@ -1312,7 +1312,13 @@ export function QuizPanel({
                             <Check size={12} />
                           )}
                           <span>
-                            {zh ? "算我答對並加入答案" : "Accept & Save Alias"}
+                            {q.variable_values
+                              ? zh
+                                ? "算我答對"
+                                : "Count as correct"
+                              : zh
+                                ? "算我答對並加入答案"
+                                : "Accept & Save Alias"}
                           </span>
                         </button>
                       ) : null}

@@ -145,6 +145,20 @@ Schema 定義於 `backend/app/schemas/note_ai.py`，整理與解析邏輯位於 
 - 手動新增題目（`POST /questions/manual` 等）同樣以 `answers` 傳入。
 - `multi_select` 只有在 `question_types` 包含它時才會出現在出題規則與範例中。
 
+**可變數字（參數化題目）**：任何題型都可帶選填 `variables`，讓計算題每次練習換一組數字，避免背答案（求值在 `backend/app/core/question_variables.py`）。
+
+```json
+{ "type": "mcq", "prompt": "A car travels at {{v}} km/h for {{t}} hours. How far?",
+  "options": ["{{v*t}} km", "{{v+t}} km", "{{v*t*2}} km"], "answer": "{{v*t}} km",
+  "variables": { "v": { "min": 40, "max": 120, "step": 10 }, "t": { "values": [2, 3, 4] } } }
+```
+
+- `variables` 以名稱為 key（英文識別字，最多 6 個）；每個變數給 `values`，或 `min` / `max`（`step` 預設 1）。也接受 LLM 用的陣列形式 `[{ "name": "v", "min": 40, ... }]`。
+- `prompt`、`explanation`、`answer`、`options`、`answers`、`blanks`、`rubric`、`reference_points` 裡的 `{{公式}}` 會被代入；公式只允許數字、變數、`+ - * / // % **`、`round`、`abs`、`min`、`max`、`sqrt`、`floor`、`ceil`、`log`、`log10`、`exp`、`pi`（AST 白名單，不用 `eval`）。整數不帶小數點，其他最多 6 位小數。
+- 存檔時（出題、貼回解析、`POST /questions/manual`、`PUT /questions/{id}` 等）先試算：公式無法解析、用到未定義的變數、所有抽樣都失敗（例如除以零），或選項代入後總是相同，回 `422`。沒有 `variables` 的題目，文字裡的 `{{` 照原樣保留（例如 LaTeX）。
+- 題庫與編輯端點（`GET /questions*`、`GET /notes/{id}/questions`）回傳模板；測驗端點（`POST /quiz/pool`、`/quiz/load`、`/quiz/generate`）每次回傳代入後的副本：`variables: null`、`variable_values` 為這次抽到的數字、`id` 不變，前端照一般題目判分。抽到的選項互相重複時會重抽。
+- 出題規則只在要求 `mcq`、`multi_select`、`fill_in_blank` 或 `short_answer` 時說明變數用法，附一個適合（計算題）與不適合（定義、常數、年份、筆記寫明的數值）的例子。
+
 ## 每日學習模式（Daily Study Mode）
 
 - `GET /api/daily-mode` → `DailyModeStatus`；`PUT /api/daily-mode`（body `DailyModeSettings`：`enabled`、`start_date`、`end_date?`（`null` = 沒有結束日）、`daily_target` 1–50，預設 `5`；`end_date < start_date` 回 `422`）→ 存入 SQLite `daily_study_settings`（每位使用者一筆）並回傳最新 `DailyModeStatus`。Schema 在 `backend/app/schemas/daily_mode.py`，計算在 `backend/app/domain/daily_mode.py`。
@@ -171,6 +185,6 @@ Schema 定義於 `backend/app/schemas/note_ai.py`，整理與解析邏輯位於 
 - `POST /api/tasks/practice-log`：於閱讀頁或「綜合強化練習」完成測驗後，依使用者確認記錄一筆當日已完成 `practice` 任務（+1 pt Study Load；`note_id` 可為 `null` 以寫入跨筆記綜合練習），不動既有 `revision` 排程。
 - `POST /api/quiz/pool`：依選定多篇 `note_ids`（及選填 `include_unlinked`、`categories`），或直接給 `question_ids`（題庫「練習所選」，此時只回這些題目、忽略 `note_ids` / `include_unlinked`）回傳去重後的題目池、各題連結筆記資訊（`note_ids`、`linked_note_titles`）、目前有效 Revision Pattern 與 `question_mastery` 狀態。
 - `POST /api/questions/attempt` 與 `POST /api/questions/attempts/batch`：每完成一題即透過 `/api/questions/attempt` 即時寫入單題作答（含 `difficulty_stars` 與 `is_correct`，`attempts/batch` 保留作未寫入項目補送與相容端點），採用單軌純對錯啟發式更新 `question_mastery`（對 `+1`、錯 `-1`，範圍 `0–5`，不維護第二套單題排程）；整輪任務／練習結算與統計僅於點擊「完成本次測驗」後才執行。
-- `POST /api/questions/{question_id}/blanks/accept`：填空題於揭曉後由使用者確認「算我答對並加入答案」時，將尚未匹配的作答以 `|` 附加至 `blanks` 作為可接受別名並更正當次作答與 `question_mastery`。
+- `POST /api/questions/{question_id}/blanks/accept`：填空題於揭曉後由使用者確認「算我答對並加入答案」時，將尚未匹配的作答以 `|` 附加至 `blanks` 作為可接受別名並更正當次作答與 `question_mastery`。題目有 `variables` 時只更正作答，不新增別名（作答是這次抽到的數字，不能寫進模板）。
 - `GET /api/questions/mastery?note_id=<id>`：取得使用者各題熟練度分數與 `last_practiced_at`。
 - `GET /api/stats`：支援重複 `?genres=<suffix>` 領域後綴多選過濾；回傳 `completedSeries`（含歷史畢業紀錄的完成系列數）、`todayDueRevisionsCompleted`／`todayDueRevisionsTotal`（到期複習清空率）、`todayStudyLoad`（`{ points, newCount, revisionCount, practiceCount }`，由後端 `study_completions` 依實際完成日計算：`New +2`、`Revision +1`、`Practice +1`）、`availableGenres`、`selectedGenres`、`genreStats`、`totalQuestionsAnswered`、`questionsByDifficulty`（`1`–`5` 星各完成題數）與近一年 `activityHeatmap`、`activeDays`、`currentStreak`、`maxStreak`。

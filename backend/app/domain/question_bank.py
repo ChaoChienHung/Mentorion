@@ -38,7 +38,8 @@ logger = logging.getLogger(__name__)
 LEGACY_QUESTION_BANK_PATH = Path(settings.DATABASE) / "questions.json"
 _ITEM_ADAPTER = TypeAdapter(QuizQuestionItem)
 _QUESTION_LIST_ADAPTER = TypeAdapter(List[QuizQuestionItem])
-_LINK_FIELDS = {"id", "note_ids", "owner_note_id"}
+# Not stored in the payload: links live in note_questions; `variable_values` only exists on served copies.
+_LINK_FIELDS = {"id", "note_ids", "owner_note_id", "variable_values"}
 _ROWID = literal_column("questions.rowid")
 
 LinkMode = Literal["set", "add", "remove"]
@@ -574,6 +575,10 @@ def append_blank_aliases(
     q = get_question(db, question_id)
     if q is None or q.type != "fill_in_blank" or not getattr(q, "blanks", None):
         return None, []
+    if q.variables:
+        # Answers to a parameterized question are specific numbers; saving one as an alias would
+        # pin it into the template. Count the attempt as correct without editing the blanks.
+        return q, []
 
     new_blanks = list(q.blanks)
     added_aliases: List[str] = []

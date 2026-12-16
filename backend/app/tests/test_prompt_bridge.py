@@ -59,6 +59,16 @@ def test_bridge_prompt_rules_language_is_independent_of_question_language():
     assert "Generate 1 high-signal" in build_bridge_prompt("t", "c", 1, ["mcq"], language="ja")
 
 
+def test_option_rules_only_when_choice_types_requested():
+    # Distractor rules: same concept, partially correct, similar length. Shared by every track via _question_rules.
+    en = build_bridge_prompt("t", "c", 1, ["mcq"], language="en")
+    assert "partially correct" in en and "same length" in en
+    zh = build_bridge_prompt("t", "c", 1, ["multi_select"], language="zh-Hant")
+    assert "部分正確" in zh and "長度" in zh
+    no_choice = build_bridge_prompt("t", "c", 1, ["fill_in_blank", "short_essay"], language="en")
+    assert "partially correct" not in no_choice
+
+
 def test_extract_json_text_strips_fences_and_chatter():
     assert extract_json_text('Sure!\n```json\n{"a": 1}\n```\nBye') == '{"a": 1}'
     assert extract_json_text('Result: [{"a": 1}] done') == '[{"a": 1}]'

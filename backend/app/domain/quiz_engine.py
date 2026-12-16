@@ -10,6 +10,7 @@ from google.genai import types
 from pydantic import TypeAdapter, ValidationError
 
 from ..core.ai_client import create_gemini_client
+from ..core.question_variables import TemplateError, instantiate
 from ..core.config import settings
 from ..core.llm import BaseLLMProvider, ToolSpec, require_active_provider
 from ..schemas.quiz import (
@@ -89,6 +90,28 @@ QUIZ_FUNCTION_DECLARATION = types.FunctionDeclaration(
                             "type": "STRING",
                             "description": "Optional explanation clarifying why the answer is correct.",
                         },
+                        "variables": {
+                            "type": "ARRAY",
+                            "description": (
+                                "Optional, only for calculation questions whose numbers can change: each variable "
+                                "is used as {{name}} or {{formula}} in prompt, options, answer, blanks and explanation."
+                            ),
+                            "items": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "name": {"type": "STRING", "description": "Identifier such as v or n_1."},
+                                    "min": {"type": "NUMBER"},
+                                    "max": {"type": "NUMBER"},
+                                    "step": {"type": "NUMBER", "description": "Defaults to 1."},
+                                    "values": {
+                                        "type": "ARRAY",
+                                        "items": {"type": "NUMBER"},
+                                        "description": "Explicit choices instead of min/max.",
+                                    },
+                                },
+                                "required": ["name"],
+                            },
+                        },
                     },
                     "required": ["type", "prompt"],
                 },
@@ -108,6 +131,27 @@ def _normalize_raw_question(raw: Dict[str, Any], source: QuestionSource, idx: in
         item["answer"] = item["answer"].strip().lower() in ("true", "1", "yes")
 
     return item
+
+
+def serve_question_dict(item: Dict[str, Any]) -> Dict[str, Any]:
+    """Fill a parameterized question's `{{...}}` templates with fresh numbers for one quiz session.
+
+    Plain questions pass through. The copy has `variables: None` and `variable_values`, so the frontend
+    grades it like any other question. Templates were checked on save, so a failure here is unexpected;
+    the template is then served as-is rather than failing the whole quiz.
+    """
+    if not item.get("variables"):
+        return item
+    try:
+        return instantiate(item)
+    except TemplateError:
+        return item
+
+
+def serve_question(q: QuizQuestionItem) -> QuizQuestionItem:
+    if not q.variables:
+        return q
+    return _ITEM_ADAPTER.validate_python(serve_question_dict(q.model_dump(mode="json")))
 
 
 def validate_questions(
@@ -174,6 +218,19 @@ _RULES_TEXT: Dict[str, Dict[str, str]] = {
         "types": "Allowed question types: [{types}].\n",
         "mcq": "- For `mcq`, there is no fixed number of options: give as many as the question needs (at least 2; do not default to 4) and ensure `answer` matches one option verbatim.\n",
         "multi": "- For `multi_select`, there is no fixed number of options either (at least 2, as many as the concept needs); list EVERY correct option verbatim in `answers` (one or more; e.g. all synonyms of a word). Say in the prompt that more than one may be correct.\n",
+        "options": (
+            "- Make the options of {types} genuinely hard to tell apart; someone with only a vague idea of the concept should not be able to pick the answer:\n"
+            "  - Every distractor tests the SAME concept as the correct option: a common misconception, a near-miss, or a statement that is true elsewhere in the note but wrong here. Never use options about an unrelated idea that can be ruled out at a glance.\n"
+            "  - Write distractors as partially correct statements: keep most of it right and get one key detail wrong (swap the condition, direction, cause and effect, scope, or a number). Only the fully correct option counts as correct.\n"
+            "  - Keep all options about the same length, structure, and level of detail. The correct option must not stand out by being the longest, the most qualified, or the only one with hedges or specifics.\n"
+            "  - Use 'all of the above' / 'none of the above' only occasionally, when it genuinely tests the concept; in most questions it is too easy to spot. Do not put absolute words (always, never, only) only in the distractors. Vary the position of the correct option across questions.\n"
+        ),
+        "variables": (
+            "- Optional variable numbers, so learners cannot just memorize a figure: when a question is a calculation and the specific numbers are not the point, add `variables` and write `{{name}}` or `{{formula}}` wherever a number appears in the prompt, options, answer, blanks, and explanation. Each variable is `{\"name\": ..., \"min\": ..., \"max\": ..., \"step\": ...}` or `{\"name\": ..., \"values\": [...]}`. Formulas may use + - * / // % ** and round(x, n), abs, min, max, sqrt, floor, ceil, log, log10, exp, pi. Write `answer` as the same template string as the correct option, and make each distractor a formula for a typical mistake.\n"
+            "  - Good fit (use variables): `{\"type\": \"mcq\", \"prompt\": \"A car travels at {{v}} km/h for {{t}} hours. How far does it go?\", \"options\": [\"{{v*t}} km\", \"{{v+t}} km\", \"{{round(v/t, 1)}} km\", \"{{v*t*2}} km\"], \"answer\": \"{{v*t}} km\", \"variables\": [{\"name\": \"v\", \"min\": 40, \"max\": 120, \"step\": 10}, {\"name\": \"t\", \"values\": [2, 3, 4]}], \"explanation\": \"Distance = speed × time = {{v}} × {{t}} = {{v*t}} km.\"}`\n"
+            "  - Poor fit (keep the number fixed, no variables): facts where the number itself is what must be remembered, such as a definition, a constant (the speed of light), a date, a standard threshold (p < 0.05), or a value stated in the note.\n"
+            "  - Pick ranges that keep every option distinct and the arithmetic sensible (no division by zero, no negative lengths). Most questions should NOT use variables.\n"
+        ),
         "blank": "- For `fill_in_blank`, use `___` for each blank in `prompt` and provide the exact ordered answers in `blanks`.\n",
         "essay": "- For `short_essay` or `essay`, provide clear `reference_points` and `rubric` criteria.\n",
         "levels": "- Assign each question an integer difficulty from 1 to 5 (1=basic recall, 2=elementary, 3=application, 4=analysis, 5=hard synthesis).\n",
@@ -193,6 +250,19 @@ _RULES_TEXT: Dict[str, Dict[str, str]] = {
         "types": "允許的題型：[{types}]。\n",
         "mcq": "- `mcq`（選擇題）：選項數量不固定，依題目需要決定（至少 2 個，不必預設 4 個），`answer` 必須與其中一個選項一字不差。\n",
         "multi": "- `multi_select`（多選題）：選項數量同樣不固定（至少 2 個，依概念需要決定），`answers` 列出所有正確選項（一個或多個，例如某詞的所有同義詞），每個都要與選項一字不差；題目中要註明可能不只一個正確答案。\n",
+        "options": (
+            "- {types} 的選項要真的難以分辨，只有模糊印象的人不能靠刪去法選出答案：\n"
+            "  - 每個干擾選項都考「同一個概念」：常見誤解、差一點就對的說法，或在筆記別處成立、放在這裡卻不成立的敘述。不要放一看就能排除、跟主題無關的選項。\n"
+            "  - 干擾選項寫成「部分正確」的敘述：大部分內容正確，只錯一個關鍵細節（條件、方向、因果、範圍或數值對調）。只有完全正確的那個選項才算對。\n"
+            "  - 所有選項的長度、句型與細節程度要差不多；正確選項不能因為最長、限定詞最多、或唯一附帶細節而顯得突出。\n"
+            "  - 「以上皆是／以上皆非」可以用，但只偶爾在真的能考到概念時使用；多數題目用了會太容易看穿。不要只在干擾選項裡用絕對字眼（總是、絕不、只有）。正確選項的位置在各題之間要有變化。\n"
+        ),
+        "variables": (
+            "- 選用的可變數字，讓學習者沒辦法只背答案：題目是計算題、而且具體數字不是重點時，加上 `variables`，並在題目、選項、答案、填空答案與解析中所有出現數字的地方寫成 `{{變數名}}` 或 `{{公式}}`。每個變數寫成 `{\"name\": ..., \"min\": ..., \"max\": ..., \"step\": ...}` 或 `{\"name\": ..., \"values\": [...]}`；變數名用英文識別字。公式可用 + - * / // % ** 與 round(x, n)、abs、min、max、sqrt、floor、ceil、log、log10、exp、pi。`answer` 要和正確選項是同一個模板字串，每個干擾選項寫成一種常見算錯方式的公式。\n"
+            "  - 適合用變數的例子：`{\"type\": \"mcq\", \"prompt\": \"一台車以時速 {{v}} 公里行駛 {{t}} 小時，共行駛多遠？\", \"options\": [\"{{v*t}} 公里\", \"{{v+t}} 公里\", \"{{round(v/t, 1)}} 公里\", \"{{v*t*2}} 公里\"], \"answer\": \"{{v*t}} 公里\", \"variables\": [{\"name\": \"v\", \"min\": 40, \"max\": 120, \"step\": 10}, {\"name\": \"t\", \"values\": [2, 3, 4]}], \"explanation\": \"距離 = 速度 × 時間 = {{v}} × {{t}} = {{v*t}} 公里。\"}`\n"
+            "  - 不適合（數字保持固定，不加變數）：數字本身就是要記住的事實，例如定義、物理常數（光速）、年份、慣用門檻（p < 0.05），或筆記中明確寫出的數值。\n"
+            "  - 範圍要選得讓每個選項都不會算出相同結果、算式也合理（不會除以零、長度不會變負數）。大多數題目不需要用變數。\n"
+        ),
         "blank": "- `fill_in_blank`（填空題）：在 `prompt` 中每個空格用 `___` 表示，並在 `blanks` 依序列出每格的正確答案。\n",
         "essay": "- `short_essay` 或 `essay`（申論題）：提供清楚的 `reference_points`（參考要點）與 `rubric`（評分標準）。\n",
         "levels": "- 每題標上 1–5 的整數難度（1=基本記憶、2=基礎、3=應用、4=分析、5=高難度綜合）。\n",
@@ -212,6 +282,12 @@ _RULES_TEXT: Dict[str, Dict[str, str]] = {
 
 def _rules_text(rules_lang: Optional[str]) -> Dict[str, str]:
     return _RULES_TEXT.get(rules_lang or "en", _RULES_TEXT["en"])
+
+
+def _options_rule(t: Dict[str, str], question_types: Sequence[QuestionType]) -> str:
+    """Distractor-quality rules, naming only the choice types actually requested."""
+    choice = [f"`{qt}`" for qt in ("mcq", "multi_select") if qt in question_types]
+    return t["options"].format(types=" / ".join(choice)) if choice else ""
 
 
 def _normalize_difficulties(
@@ -251,6 +327,8 @@ def _question_rules(
         + t["types"].format(types=", ".join(question_types))
         + t["mcq"]
         + (t["multi"] if "multi_select" in question_types else "")
+        + _options_rule(t, question_types)
+        + (t["variables"] if {"mcq", "multi_select", "fill_in_blank", "short_answer"} & set(question_types) else "")
         + t["blank"]
         + t["essay"]
         + t["levels"]

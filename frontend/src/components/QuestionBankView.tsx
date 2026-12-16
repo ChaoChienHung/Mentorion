@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ChevronDown,
@@ -69,6 +69,9 @@ const DEFAULT_FILTERS: Filters = {
   sort: "newest",
 };
 
+// Rows mount in pages: rendering the whole bank (~1k rows) at once froze the page.
+const PAGE_SIZE = 10;
+
 type PendingAction =
   | { kind: "links"; ids: string[]; initial: number[]; batch: boolean }
   | { kind: "category"; ids: string[] }
@@ -128,6 +131,8 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
     timeLimit: number | null;
   } | null>(null);
   const [practiceLoading, setPracticeLoading] = useState(false);
+  const [renderWindow, setRenderWindow] = useState<{ key: string; count: number }>({ key: "", count: PAGE_SIZE });
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   // Debounce free-text search so typing does not refetch per keystroke.
   useEffect(() => {
@@ -171,6 +176,24 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
 
   const items = useMemo(() => data?.items ?? [], [data]);
   const visibleIds = useMemo(() => items.map((e) => e.question.id).filter(Boolean) as string[], [items]);
+  // Reset to the first page whenever the result set changes (filters, search, reload).
+  const renderCount = renderWindow.key === loadedKey ? renderWindow.count : PAGE_SIZE;
+  const renderedItems = useMemo(() => items.slice(0, renderCount), [items, renderCount]);
+  const hasMore = renderCount < items.length;
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || !hasMore) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setRenderWindow({ key: loadedKey ?? "", count: renderCount + PAGE_SIZE });
+        }
+      },
+      { rootMargin: "600px 0px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMore, renderCount, loadedKey]);
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
   const selectedIds = useMemo(() => [...selected], [selected]);
 
@@ -234,20 +257,47 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
 
   const patchFilters = (patch: Partial<Filters>) => setFilters((prev) => ({ ...prev, ...patch }));
 
-  const toggleSelected = (id: string) =>
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  const toggleExpanded = (id: string) =>
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  // Stable row handlers so memoized rows skip re-rendering when another row changes.
+  const toggleSelected = useCallback(
+    (id: string) =>
+      setSelected((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      }),
+    [],
+  );
+  const toggleExpanded = useCallback(
+    (id: string) =>
+      setExpanded((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      }),
+    [],
+  );
+  const editQuestion = useCallback((entry: QuestionBankEntry) => setComposer({ editing: entry.question }), []);
+  const editLinks = useCallback(
+    (entry: QuestionBankEntry) =>
+      entry.question.id &&
+      setPending({
+        kind: "links",
+        ids: [entry.question.id],
+        initial: entry.linked_notes.map((n) => n.id),
+        batch: false,
+      }),
+    [],
+  );
+  const deleteQuestion = useCallback(
+    (entry: QuestionBankEntry) => entry.question.id && setPending({ kind: "delete", ids: [entry.question.id] }),
+    [],
+  );
+  const filterByNote = useCallback(
+    (noteId: number) => setFilters((prev) => ({ ...prev, noteId: String(noteId), link: "all" })),
+    [],
+  );
   const toggleSelectVisible = () =>
     setSelected((prev) => {
       const next = new Set(prev);
@@ -546,31 +596,38 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
           </p>
         </div>
       ) : (
-        <ul className="space-y-2.5">
-          {items.map((entry) => (
-            <QuestionRow
-              key={entry.question.id}
-              entry={entry}
-              lang={lang}
-              selected={selected.has(entry.question.id || "")}
-              expanded={expanded.has(entry.question.id || "")}
-              onToggleSelected={() => entry.question.id && toggleSelected(entry.question.id)}
-              onToggleExpanded={() => entry.question.id && toggleExpanded(entry.question.id)}
-              onEdit={() => setComposer({ editing: entry.question })}
-              onLinks={() =>
-                entry.question.id &&
-                setPending({
-                  kind: "links",
-                  ids: [entry.question.id],
-                  initial: entry.linked_notes.map((n) => n.id),
-                  batch: false,
-                })
-              }
-              onDelete={() => entry.question.id && setPending({ kind: "delete", ids: [entry.question.id] })}
-              onFilterNote={(id) => patchFilters({ noteId: String(id), link: "all" })}
-            />
-          ))}
-        </ul>
+        <>
+          <ul className="space-y-2.5">
+            {renderedItems.map((entry) => (
+              <QuestionRow
+                key={entry.question.id}
+                entry={entry}
+                lang={lang}
+                selected={selected.has(entry.question.id || "")}
+                expanded={expanded.has(entry.question.id || "")}
+                onToggleSelected={toggleSelected}
+                onToggleExpanded={toggleExpanded}
+                onEdit={editQuestion}
+                onLinks={editLinks}
+                onDelete={deleteQuestion}
+                onFilterNote={filterByNote}
+              />
+            ))}
+          </ul>
+          {hasMore && (
+            <div ref={sentinelRef} className="flex justify-center py-3">
+              <button
+                type="button"
+                onClick={() => setRenderWindow({ key: loadedKey ?? "", count: renderCount + PAGE_SIZE })}
+                className="text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer"
+              >
+                {zh
+                  ? `顯示更多（${renderCount} / ${items.length}）`
+                  : `Show more (${renderCount} / ${items.length})`}
+              </button>
+            </div>
+          )}
+        </>
       )}
 
       {/* Batch bar */}
@@ -787,7 +844,7 @@ function ExportMenu({ lang }: { lang: MentorionLang }) {
   );
 }
 
-function QuestionRow({
+const QuestionRow = memo(function QuestionRow({
   entry,
   lang,
   selected,
@@ -803,22 +860,23 @@ function QuestionRow({
   lang: MentorionLang;
   selected: boolean;
   expanded: boolean;
-  onToggleSelected: () => void;
-  onToggleExpanded: () => void;
-  onEdit: () => void;
-  onLinks: () => void;
-  onDelete: () => void;
+  onToggleSelected: (id: string) => void;
+  onToggleExpanded: (id: string) => void;
+  onEdit: (entry: QuestionBankEntry) => void;
+  onLinks: (entry: QuestionBankEntry) => void;
+  onDelete: (entry: QuestionBankEntry) => void;
   onFilterNote: (noteId: number) => void;
 }) {
   const zh = lang === "zh-Hant";
   const q = entry.question;
+  const id = q.id || "";
   const mastery = getMasteryDotMeta(entry.mastery_score ?? undefined, lang);
   const difficulty = typeof q.difficulty === "number" && q.difficulty >= 1 ? q.difficulty : null;
   const actions = (
     <>
-      <IconButton label={zh ? "編輯" : "Edit"} onClick={onEdit} icon={<Pencil size={14} />} />
-      <IconButton label={zh ? "筆記連結" : "Links"} onClick={onLinks} icon={<Link2 size={14} />} />
-      <IconButton label={zh ? "刪除" : "Delete"} onClick={onDelete} icon={<Trash2 size={14} />} danger />
+      <IconButton label={zh ? "編輯" : "Edit"} onClick={() => onEdit(entry)} icon={<Pencil size={14} />} />
+      <IconButton label={zh ? "筆記連結" : "Links"} onClick={() => onLinks(entry)} icon={<Link2 size={14} />} />
+      <IconButton label={zh ? "刪除" : "Delete"} onClick={() => onDelete(entry)} icon={<Trash2 size={14} />} danger />
     </>
   );
 
@@ -832,14 +890,14 @@ function QuestionRow({
         <input
           type="checkbox"
           checked={selected}
-          onChange={onToggleSelected}
+          onChange={() => id && onToggleSelected(id)}
           aria-label={zh ? "選取題目" : "Select question"}
           className="mt-1 w-4 h-4 shrink-0 accent-zinc-950 cursor-pointer"
         />
         <div className="min-w-0 flex-1 space-y-2">
           <button
             type="button"
-            onClick={onToggleExpanded}
+            onClick={() => id && onToggleExpanded(id)}
             aria-expanded={expanded}
             className="w-full text-left cursor-pointer"
           >
@@ -855,6 +913,14 @@ function QuestionRow({
             <span className="px-1.5 py-0.5 rounded border border-zinc-200 text-zinc-600 font-mono" title={entry.effective_category}>
               {getCategorySuffix(entry.effective_category)}
             </span>
+            {q.variables && Object.keys(q.variables).length > 0 && (
+              <span
+                className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 font-mono"
+                title={zh ? "每次練習隨機帶入數字" : "Numbers change every practice"}
+              >
+                {zh ? "變數" : "vars"} · {Object.keys(q.variables).join(", ")}
+              </span>
+            )}
             {difficulty && (
               <span className="px-1.5 py-0.5 rounded bg-zinc-50 text-zinc-500 font-mono">{"★".repeat(difficulty)}</span>
             )}
@@ -909,7 +975,7 @@ function QuestionRow({
       )}
     </li>
   );
-}
+});
 
 function IconButton({
   label,

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from typing import Annotated, Any, List, Literal, Optional, Union
+from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, BeforeValidator, Field, model_validator
+
+from backend.app.core.question_variables import check_templates, validate_variable_specs
 
 QuestionSource = Literal["sidecar", "inline_schema", "llm", "bank", "manual"]
 QuestionType = Literal[
@@ -46,6 +48,29 @@ def _coerce_difficulty_stars(value: Any) -> Optional[int]:
 QuestionDifficulty = Annotated[Literal[1, 2, 3, 4, 5], BeforeValidator(_coerce_difficulty_stars)]
 
 
+class QuestionVariable(BaseModel):
+    """One variable of a parameterized question: an explicit `values` list, or `min`..`max` by `step`."""
+
+    min: Optional[float] = None
+    max: Optional[float] = None
+    step: Optional[float] = None
+    values: Optional[List[float]] = None
+
+
+def _variables_from_list(value: Any) -> Any:
+    # LLM tool schemas cannot express free-form object keys, so generation uses a list of
+    # `{name, min, max, step, values}`; store it keyed by name.
+    if isinstance(value, list):
+        out: Dict[str, Any] = {}
+        for item in value:
+            if not isinstance(item, dict) or not str(item.get("name") or "").strip():
+                raise ValueError("each variable needs a name")
+            spec = {k: v for k, v in item.items() if k != "name"}
+            out[str(item["name"]).strip()] = spec
+        return out or None
+    return value
+
+
 class BaseQuizQuestion(BaseModel):
     id: Optional[str] = None
     note_ids: List[int] = Field(default_factory=list)
@@ -59,6 +84,20 @@ class BaseQuizQuestion(BaseModel):
     prompt: str = Field(..., min_length=1)
     explanation: Optional[str] = None
     source: QuestionSource = "llm"
+    # Parameterized questions: `{{expr}}` templates in the text are filled from these variables each
+    # time the question is served (`core/question_variables.py`). Served copies carry `variable_values`.
+    variables: Annotated[Optional[Dict[str, QuestionVariable]], BeforeValidator(_variables_from_list)] = None
+    variable_values: Optional[Dict[str, float]] = None
+
+    @model_validator(mode="after")
+    def check_variable_templates(self) -> "BaseQuizQuestion":
+        if not self.variables:
+            self.variables = None
+            return self
+        specs = {k: v.model_dump(exclude_none=True) for k, v in self.variables.items()}
+        validate_variable_specs(specs)
+        check_templates({**self.model_dump(exclude={"variables"}), "variables": specs})
+        return self
 
     @model_validator(mode="after")
     def sync_note_links(self) -> "BaseQuizQuestion":
@@ -340,6 +379,8 @@ class QuestionPayloadBase(BaseModel):
     explanation: Optional[str] = None
     bloom_level: Optional[str] = None
     difficulty: Optional[QuestionDifficulty] = None
+    # Same shape as BaseQuizQuestion.variables (dict keyed by name, or a list with `name`).
+    variables: Annotated[Optional[Dict[str, QuestionVariable]], BeforeValidator(_variables_from_list)] = None
 
 
 class ManualQuestionRequest(QuestionPayloadBase):
