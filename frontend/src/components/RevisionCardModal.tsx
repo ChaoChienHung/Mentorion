@@ -811,14 +811,16 @@ export function RevisionCardModal({
           </div>
         )}
 
-        {/* STAGE 3: ACTIVE RECALL QUIZ + SM-2 COMPLETION */}
-        {mode === "quiz" && (
-          <div className="px-6 pb-6 space-y-5">
+        {/* STAGE 3: ACTIVE RECALL QUIZ + SM-2 COMPLETION (kept mounted across Note switches) */}
+        {activeQuizSlice.length > 0 && (
+          <div className={mode === "quiz" ? "px-6 pb-6 space-y-5" : "hidden"}>
             <div className="pt-4 flex items-center justify-between">
               <button
                 type="button"
                 onClick={() => {
+                  setActiveQuizSlice([]);
                   setQuizSubmitted(false);
+                  setQuizHud(null);
                   setMode("setup");
                 }}
                 className="text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer"
@@ -842,6 +844,7 @@ export function RevisionCardModal({
                 standalone={false}
                 mode={task.type === "practice" ? "practice" : "revision"}
                 timeLimitMinutes={quizTimeLimitMinutes}
+                timerPaused={mode !== "quiz" && quizTimeLimitMinutes === null}
                 externalHud
                 onHudStateChange={setQuizHud}
                 submitTriggerRef={quizSubmitRef}

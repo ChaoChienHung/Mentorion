@@ -105,6 +105,7 @@ interface QuizPanelProps {
   isInterleaved?: boolean;
   mode?: "quiz" | "revision" | "practice";
   timeLimitMinutes?: number | null;
+  timerPaused?: boolean;
   externalHud?: boolean;
   onHudStateChange?: (hud: QuizHudState) => void;
   submitTriggerRef?: MutableRefObject<(() => void) | null>;
@@ -135,6 +136,7 @@ export function QuizPanel({
   isInterleaved = false,
   mode = "quiz",
   timeLimitMinutes,
+  timerPaused = false,
   externalHud = false,
   onHudStateChange,
   submitTriggerRef,
@@ -196,12 +198,12 @@ export function QuizPanel({
   const totalCount = displayedQuestions.length;
 
   useEffect(() => {
-    if (stage !== "quiz" || sessionSubmitted || totalCount === 0) return;
+    if (stage !== "quiz" || sessionSubmitted || timerPaused || totalCount === 0) return;
     const id = window.setInterval(() => {
       setElapsedSeconds((prev) => prev + 1);
     }, 1000);
     return () => window.clearInterval(id);
-  }, [stage, sessionSubmitted, totalCount]);
+  }, [stage, sessionSubmitted, timerPaused, totalCount]);
 
   useEffect(() => {
     if (
