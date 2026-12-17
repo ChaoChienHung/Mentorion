@@ -35,6 +35,30 @@ def _import_legacy_question_bank():
     finally:
         db.close()
 
+def _backfill_question_review_dates():
+    """Gives practiced questions their cooldown date; rows written before it was stored have none."""
+    from .db.models import QuestionMastery
+    from .domain.question_schedule import question_next_review_date
+
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(QuestionMastery)
+            .filter(QuestionMastery.next_review_date.is_(None), QuestionMastery.mastery_score > 0)
+            .all()
+        )
+        changed = False
+        for row in rows:
+            due = question_next_review_date(row.last_practiced_at, row.mastery_score)
+            if due is not None:
+                row.next_review_date = due
+                changed = True
+        if changed:
+            db.commit()
+    finally:
+        db.close()
+
+
 def _ensure_sqlite_columns():
     """Lightweight non-destructive migration adding missing columns to existing SQLite tables."""
     from sqlalchemy import text
@@ -83,6 +107,7 @@ async def lifespan(_app: FastAPI):
     _ensure_sqlite_columns()
     _import_legacy_question_bank()
     _backfill_study_completions()
+    _backfill_question_review_dates()
     from .core.config import settings
     from .core.runtime_registry import register_backend_runtime
 

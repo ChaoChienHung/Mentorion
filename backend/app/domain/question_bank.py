@@ -32,6 +32,7 @@ from ..db.models import (
     QuestionMastery as DBQuestionMastery,
 )
 from ..schemas.quiz import QuizQuestionItem
+from .question_schedule import MAX_MASTERY_SCORE
 
 logger = logging.getLogger(__name__)
 
@@ -874,7 +875,7 @@ UNCATEGORIZED_LABEL = "General"
 
 
 def _mastery_bucket(score: Optional[int]) -> str:
-    """Same buckets as the frontend mastery chips: unseen 0, weak 1-2, fair 3, mastered 4-5."""
+    """Same buckets as the frontend mastery chips: unseen 0, weak 1-2, fair 3, mastered 4-5, learned 6."""
     s = score or 0
     if s <= 0:
         return "unseen"
@@ -882,7 +883,9 @@ def _mastery_bucket(score: Optional[int]) -> str:
         return "weak"
     if s == 3:
         return "fair"
-    return "mastered"
+    if s < MAX_MASTERY_SCORE:
+        return "mastered"
+    return "learned"
 
 
 def query_question_bank(

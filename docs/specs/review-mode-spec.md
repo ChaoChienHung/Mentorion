@@ -9,7 +9,7 @@
 | 層級 | 權責 | 資料來源 | 核心規則 |
 | --- | --- | --- | --- |
 | **任務層（Task-Level Schedule）** | 決定某篇筆記「何時」該出現在 Calendar 複習 | `notes`、`tasks`、`review_logs`（SQLite） | Pattern A（`2ⁿ`）、Pattern B（`3ⁿ`）、Pattern C（SM-2）；每篇筆記最多一筆未完成 Revision；`≥ 365` 天畢業；`Practice` 為單次 +1 pt 不改排程 |
-| **單題層（Question-Level Mastery & Pool）** | 決定進入測驗時「抽哪些題目、怎麼排序」 | `questions` / `note_questions` + `question_mastery` / `question_attempts`（SQLite） | 題目不綁定筆記的 `2ⁿ / 3ⁿ` pattern；純對 `+1` / 錯 `-1`（`0–5`）；按提交批次寫入；依 `last_practiced_at` 與熟練度過濾／排序當日可複習題目池 |
+| **單題層（Question-Level Mastery & Pool）** | 決定進入測驗時「抽哪些題目、怎麼排序」 | `questions` / `note_questions` + `question_mastery` / `question_attempts`（SQLite） | 題目不綁定筆記的 `2ⁿ / 3ⁿ` pattern；純對 `+1` / 錯 `-1`（`0–6`，6 = 已熟練）；逐題寫入；後端依熟練度算出並儲存冷卻到期日 `next_review_date`，前端以它過濾、以熟練度排序當日可複習題目池 |
 
 ---
 
@@ -61,17 +61,18 @@
 ### 3.2 單題熟練度啟發式與逐題即時寫入
 
 - 單題熟練度記錄於 SQLite `question_mastery` 與 `question_attempts`（絕不寫入唯讀外部 vault，也不寫進題目本身的 `questions` 資料列）。
-- **純對錯啟發式（`0–5`）**：
-  - 答對（選擇／是非／填空正確、簡答／開放／申論題 AI 判定 `is_correct == true`，或無 LLM 時／直接查看答案後自評「答對」）：`mastery_score = min(5, mastery_score + 1)`。
+- **純對錯啟發式（`0–6`，上限 `MAX_MASTERY_SCORE` 定義在 `backend/app/domain/question_schedule.py`）**：
+  - 答對（選擇／是非／填空正確、簡答／開放／申論題 AI 判定 `is_correct == true`，或無 LLM 時／直接查看答案後自評「答對」）：`mastery_score = min(6, mastery_score + 1)`。
   - 答錯（或 AI 判定 `is_correct == false`、自由作答自評「未熟」）：`mastery_score = max(0, mastery_score - 1)`。
-  - 題卡標題列以彩色圓點呈現目前熟練度（灰 `未練過`、紅 `不熟 1–2/5`、黃 `模糊 3/5`、綠 `精熟 4–5/5`）。
+  - 題卡標題列以彩色圓點呈現目前熟練度（灰 `未練過`、紅 `不熟 1–2/6`、黃 `模糊 3/6`、綠 `精熟 4–5/6`、深綠 `已熟練`（6））。
 - **逐題即時入帳，任務整輪才結算**：每解完一題（鎖定作答結果或自由題自我檢核／AI 批改完成後）前端即立刻呼叫 `POST /api/questions/attempt` 寫入 `question_attempts`、更新 `question_mastery` 與題卡熟練度圓點（若單題儲存失敗，於結束時再透過 `POST /api/questions/attempts/batch` 補送，不重複入帳）；即使中途切回筆記查閱也不會遺失已作答題目的熟練度，而整輪複習任務評價（SM-2）或 `Practice` 任務紀錄仍於按下「完成本次測驗」後才結算。
 
 ### 3.3 單題可複習題目池與排序（不綁定任務 Pattern）
 
-- 題目本身不綁定筆記的 `2ⁿ / 3ⁿ` pattern，而是統一以單題的 `last_practiced_at` 與 `mastery_score` 決定：
+- 題目本身不綁定筆記的 `2ⁿ / 3ⁿ` pattern，而是統一以單題的 `mastery_score`、`last_practiced_at` 與後端存的 `next_review_date` 決定：
   - **排序順序（Mastery-First）**：`今日未練優先` → `熟練度由低到高（未練視為 0）` → `越久未練越前` → `同級內 Fisher–Yates 洗牌`。
-  - **可複習題目池過濾（Eligible Cooldown Pool）**：熟練度高且距離 `last_practiced_at` 間隔過短的題目（基礎冷卻：`0→0d`、`1→1d`、`2→3d`、`3→10d`、`4→30d`、`5→90d`，滿分 5 分後依累計答對次數按 `min(365, 90 × 2^(correct_count - 5))` 延伸至 `180d / 365d` 封頂；任一答錯即降級回較低熟練度與較短冷卻期），於組池時自動暫時濾出，保留可選開關允許手動強制納入冷卻中題目（若全部題目皆在冷卻中則自動顯示全題庫）。
+  - **冷卻排程（後端單一來源）**：每次寫入熟練度（作答、批次補送、填空「算我答對」），後端以 `domain/question_schedule.py` 依分數算出冷卻天數 `0→0d`、`1→1d`、`2→3d`、`3→10d`、`4→30d`、`5→90d`、`6→180d`，把 `last_practiced_at` 當天加上冷卻天數存成 `question_mastery.next_review_date`（`0` 分為 `null`）。冷卻最長 180 天：已熟練（6）的題目每次答對都固定 180 天、仍留在輪替中，不像任務層那樣畢業；任一答錯即降一級、冷卻跟著縮短。啟動時替尚無到期日的既有紀錄回填一次。
+  - **可複習題目池過濾（Eligible Cooldown Pool）**：`next_review_date` 晚於今天的題目於組池時自動暫時濾出（前端只比對日期，不重算排程），保留可選開關允許手動強制納入冷卻中題目（若全部題目皆在冷卻中則自動顯示全題庫）。
 
 ---
 

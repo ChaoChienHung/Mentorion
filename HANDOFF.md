@@ -2,10 +2,10 @@
 
 ## 快照（Snapshot）
 
-- Updated: 2026-12-16. Branch: `main`.
-- Stopping point: 完成兩項功能並記進 `REVIEW.md`：(1) 每日學習模式雙軌學分制（必修鞏固 `Rev +1` / `Prac<25 +1` vs 選修推進 `New +2` / `Prac>=25 +1`，預設 10 pt/日，`todayStudyLoad` 嚴格加總）；(2) 側邊欄底部 Info 使用手冊（`docs/guide/user-guide.md` SSOT）＋Tri-Track Help LLM（`/api/help/doc|ask|ask-prompt` 與 `HelpModal`）。另已將「Question Bank 10 萬題規模化（Phase 1 / Phase 2）」記進 `TODO.md`。
-- 驗證狀態：`pytest` 187 passed、`npx tsc --noEmit`、`npm run lint`、`npm run build`、`python3 tools/check_docs.py`（0 problem）皆通過；尚未在真實瀏覽器驗證新 UI 版面。
-- Working tree: 上述變更與先前提及的題庫變更尚未 commit。
+- Updated: 2026-12-17. Branch: `main`.
+- Stopping point: 題目冷卻排程搬到後端（`domain/question_schedule.py`，存 `question_mastery.next_review_date`，啟動回填），熟練度改 0–6（6＝已熟練，固定 180 天冷卻、仍輪替）。細節與驗證見 `REVIEW.md` 最上面一筆。
+- 驗證狀態：`pytest` 193 passed、`npx tsc --noEmit`、`npm run lint`、`npm run build`、`python3 tools/check_docs.py` 通過；新標籤尚未在瀏覽器目視。
+- Working tree: 本次變更尚未 commit。
 
 ## 進行中工作（In-progress work）
 

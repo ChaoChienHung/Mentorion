@@ -36,20 +36,25 @@ export function toggleDifficultyStar(current: DifficultyStar[], star: Difficulty
     : [...current, star].sort((a, b) => a - b);
 }
 
-export type MasteryBucket = "unseen" | "weak" | "fair" | "mastered";
+/** Question mastery runs 0..MAX_MASTERY_SCORE (backend `domain/question_schedule.py`); 6 = 已熟練. */
+export const MAX_MASTERY_SCORE = 6;
+
+export type MasteryBucket = "unseen" | "weak" | "fair" | "mastered" | "learned";
 
 export const MASTERY_BUCKET_ORDER: readonly MasteryBucket[] = [
   "unseen",
   "weak",
   "fair",
   "mastered",
+  "learned",
 ];
 
 export function getMasteryBucket(score: number | undefined): MasteryBucket {
   if (score === undefined || score <= 0) return "unseen";
   if (score <= 2) return "weak";
   if (score === 3) return "fair";
-  return "mastered";
+  if (score < MAX_MASTERY_SCORE) return "mastered";
+  return "learned";
 }
 
 export function getMasteryBucketLabel(bucket: MasteryBucket, lang: MentorionLang): string {
@@ -63,6 +68,8 @@ export function getMasteryBucketLabel(bucket: MasteryBucket, lang: MentorionLang
       return zh ? "模糊 (3)" : "Fair (3)";
     case "mastered":
       return zh ? "精熟 (4–5)" : "Mastered (4–5)";
+    case "learned":
+      return zh ? "已熟練 (6)" : "Learned (6)";
   }
 }
 
@@ -79,19 +86,26 @@ export function getMasteryDotMeta(score: number | undefined, lang: MentorionLang
     return {
       dotClass: "bg-rose-500",
       textClass: "text-rose-700",
-      label: zh ? `不熟 ${score}/5` : `Weak ${score}/5`,
+      label: zh ? `不熟 ${score}/${MAX_MASTERY_SCORE}` : `Weak ${score}/${MAX_MASTERY_SCORE}`,
     };
   }
   if (score === 3) {
     return {
       dotClass: "bg-amber-400",
       textClass: "text-amber-700",
-      label: zh ? "模糊 3/5" : "Fair 3/5",
+      label: zh ? `模糊 3/${MAX_MASTERY_SCORE}` : `Fair 3/${MAX_MASTERY_SCORE}`,
+    };
+  }
+  if (score < MAX_MASTERY_SCORE) {
+    return {
+      dotClass: "bg-emerald-500",
+      textClass: "text-emerald-700",
+      label: zh ? `精熟 ${score}/${MAX_MASTERY_SCORE}` : `Mastered ${score}/${MAX_MASTERY_SCORE}`,
     };
   }
   return {
-    dotClass: "bg-emerald-500",
-    textClass: "text-emerald-700",
-    label: zh ? `精熟 ${score}/5` : `Mastered ${score}/5`,
+    dotClass: "bg-emerald-700",
+    textClass: "text-emerald-800",
+    label: zh ? "已熟練" : "Learned",
   };
 }

@@ -41,6 +41,7 @@ from ....domain.question_bank import (
     update_question_links,
 )
 from ....domain.question_export import to_csv, to_markdown
+from ....domain.question_schedule import MAX_MASTERY_SCORE, question_next_review_date
 from ....domain.quiz_engine import (
     build_bridge_prompt,
     build_grade_essay_prompt,
@@ -93,6 +94,21 @@ from ..dependencies import get_current_user_optional
 from .helpers import INTERLEAVED_SYSTEM_DOC_ID, _utc_now_iso
 
 router = APIRouter()
+
+
+def _mastery_dict(row: DBQuestionMastery) -> dict[str, Any]:
+    return {
+        "mastery_score": int(row.mastery_score or 0),
+        "attempts": int(row.attempts or 0),
+        "correct_count": int(row.correct_count or 0),
+        "last_practiced_at": row.last_practiced_at,
+        "next_review_date": row.next_review_date,
+    }
+
+
+def _reschedule_question(mastery: DBQuestionMastery) -> None:
+    """Stores when the question leaves its cooldown (`domain/question_schedule.py`)."""
+    mastery.next_review_date = question_next_review_date(mastery.last_practiced_at, mastery.mastery_score)
 
 
 @router.post("/quiz/pool")
@@ -206,13 +222,7 @@ def load_multi_note_quiz_pool(
         .all()
     )
     mastery_dict = {
-        row.question_id: {
-            "mastery_score": int(row.mastery_score or 0),
-            "attempts": int(row.attempts or 0),
-            "correct_count": int(row.correct_count or 0),
-            "last_practiced_at": row.last_practiced_at,
-            "next_review_date": row.next_review_date,
-        }
+        row.question_id: _mastery_dict(row)
         for row in mastery_rows
     }
     return {"questions": items, "mastery": mastery_dict, "total": len(items)}
@@ -821,7 +831,7 @@ def _apply_question_attempt(
     payload: QuestionAttemptRequest,
     now_iso: str,
 ) -> DBQuestionMastery:
-    """Applies single-track pure +1/-1 (0..5) mastery update without a separate per-question schedule."""
+    """Applies the pure +1/-1 (0..MAX_MASTERY_SCORE) mastery update and reschedules the question's cooldown."""
     mastery = (
         db.query(DBQuestionMastery)
         .filter(
@@ -833,7 +843,7 @@ def _apply_question_attempt(
     existing_score = int(mastery.mastery_score) if mastery else 0
 
     if payload.is_correct is True:
-        new_score = min(5, existing_score + 1)
+        new_score = min(MAX_MASTERY_SCORE, existing_score + 1)
     elif payload.is_correct is False:
         new_score = max(0, existing_score - 1)
     elif payload.mastery_rating is not None:
@@ -861,7 +871,6 @@ def _apply_question_attempt(
             mastery.difficulty_stars = payload.difficulty_stars
         mastery.mastery_score = new_score
         mastery.last_practiced_at = now_iso
-        mastery.next_review_date = None
 
     if not payload.update_only:
         mastery.attempts = int(mastery.attempts or 0) + 1
@@ -879,6 +888,7 @@ def _apply_question_attempt(
                 created_at=now_iso,
             )
         )
+    _reschedule_question(mastery)
     return mastery
 
 
@@ -888,7 +898,7 @@ def record_question_attempt(
     db: Session = Depends(get_db),
     current_user: DBUser = Depends(get_current_user_optional),
 ):
-    """Records a per-question attempt and updates pure +1/-1 mastery score (single-track, no per-question schedule)."""
+    """Records a per-question attempt, updating the +1/-1 mastery score and the question's cooldown date."""
     now_iso = datetime.now().isoformat()
     mastery = _apply_question_attempt(db, current_user.id, payload, now_iso)
     db.commit()
@@ -923,13 +933,7 @@ def record_question_attempts_batch(
         "ok": True,
         "recorded": len(payload.items),
         "mastery": {
-            qid: {
-                "mastery_score": int(m.mastery_score or 0),
-                "attempts": int(m.attempts or 0),
-                "correct_count": int(m.correct_count or 0),
-                "last_practiced_at": m.last_practiced_at,
-                "next_review_date": m.next_review_date,
-            }
+            qid: _mastery_dict(m)
             for qid, m in updated_mastery.items()
         },
     }
@@ -1003,25 +1007,20 @@ def accept_fill_in_blank_aliases(
             mastery.correct_count = int(mastery.correct_count or 0) + 1
 
         if payload.previous_mastery_score is not None:
-            mastery.mastery_score = min(5, int(payload.previous_mastery_score) + 1)
+            mastery.mastery_score = min(MAX_MASTERY_SCORE, int(payload.previous_mastery_score) + 1)
         else:
             cur = int(mastery.mastery_score or 0)
-            mastery.mastery_score = min(5, cur + (2 if cur > 0 else 1))
+            mastery.mastery_score = min(MAX_MASTERY_SCORE, cur + (2 if cur > 0 else 1))
         mastery.last_practiced_at = now_iso
 
+    _reschedule_question(mastery)
     db.commit()
     db.refresh(mastery)
     return {
         "ok": True,
         "question": updated_q.model_dump(mode="json"),
         "added_aliases": added_aliases,
-        "mastery": {
-            "mastery_score": int(mastery.mastery_score or 0),
-            "attempts": int(mastery.attempts or 0),
-            "correct_count": int(mastery.correct_count or 0),
-            "last_practiced_at": mastery.last_practiced_at,
-            "next_review_date": mastery.next_review_date,
-        },
+        "mastery": _mastery_dict(mastery),
     }
 
 
@@ -1038,13 +1037,7 @@ def get_question_mastery(
     rows = query.all()
     return {
         "mastery": {
-            row.question_id: {
-                "mastery_score": int(row.mastery_score or 0),
-                "attempts": int(row.attempts or 0),
-                "correct_count": int(row.correct_count or 0),
-                "last_practiced_at": row.last_practiced_at,
-                "next_review_date": row.next_review_date,
-            }
+            row.question_id: _mastery_dict(row)
             for row in rows
         }
     }

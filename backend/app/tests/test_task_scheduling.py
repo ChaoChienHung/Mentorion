@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -9,6 +9,11 @@ from backend.app.db.base import Base
 from backend.app.db.dependency import get_db
 from backend.app.db.models import Note as DBNote, QuestionAttempt as DBQuestionAttempt, Task as DBTask, User as DBUser
 from backend.app.main import app
+
+
+def _tomorrow() -> str:
+    """Score 1 holds a question back for one day (`domain/question_schedule.py`)."""
+    return (date.today() + timedelta(days=1)).isoformat()
 
 
 def _make_test_client():
@@ -567,7 +572,7 @@ def test_question_attempts_mastery_and_stats_by_difficulty():
         )
         assert res3.status_code == 200
         assert res3.json()["mastery_score"] == 1
-        assert res3.json()["next_review_date"] is None
+        assert res3.json()["next_review_date"] == _tomorrow()
 
         mastery_res = client.get(f"/api/questions/mastery?note_id={note_id}")
         assert mastery_res.status_code == 200
@@ -764,7 +769,7 @@ def test_deleting_note_terminates_all_linked_tasks():
         app.dependency_overrides.clear()
 
 
-def test_batch_question_attempts_pure_heuristic_no_per_question_schedule():
+def test_batch_question_attempts_pure_heuristic_and_cooldown_date():
     client, SessionLocal = _make_test_client()
     try:
         note_id, _ = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
@@ -783,7 +788,7 @@ def test_batch_question_attempts_pure_heuristic_no_per_question_schedule():
         body1 = res1.json()
         assert body1["recorded"] == 2
         assert body1["mastery"]["q_a"]["mastery_score"] == 1
-        assert body1["mastery"]["q_a"]["next_review_date"] is None
+        assert body1["mastery"]["q_a"]["next_review_date"] == _tomorrow()
         assert body1["mastery"]["q_b"]["mastery_score"] == 0
         assert body1["mastery"]["q_b"]["next_review_date"] is None
 

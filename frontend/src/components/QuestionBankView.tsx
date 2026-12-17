@@ -245,6 +245,7 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
     { value: "weak", label: zh ? "不熟 (1–2)" : "Weak (1–2)" },
     { value: "fair", label: zh ? "模糊 (3)" : "Fair (3)" },
     { value: "mastered", label: zh ? "精熟 (4–5)" : "Mastered (4–5)" },
+    { value: "learned", label: zh ? "已熟練 (6)" : "Learned (6)" },
   ];
   const sortOptions = [
     { value: "newest", label: zh ? "最新建立" : "Newest" },

@@ -159,7 +159,7 @@ export interface QuestionBankListResponse {
 }
 
 export type QuestionBankLinkFilter = "all" | "linked" | "unlinked";
-export type QuestionBankMasteryFilter = "all" | "unseen" | "weak" | "fair" | "mastered";
+export type QuestionBankMasteryFilter = "all" | "unseen" | "weak" | "fair" | "mastered" | "learned";
 export type QuestionBankSort = "newest" | "oldest" | "mastery_asc" | "mastery_desc";
 
 /** Pre-applied filter when another view opens the Question Bank tab. */

@@ -405,7 +405,7 @@ class BatchQuestionAttemptsRequest(BaseModel):
 
 class FillInBlankAcceptRequest(BaseModel):
     user_blanks: List[str] = Field(..., min_length=1)
-    previous_mastery_score: Optional[int] = Field(default=None, ge=0, le=5)
+    previous_mastery_score: Optional[int] = Field(default=None, ge=0, le=6)
 
 
 class QuestionExplainRequest(BaseModel):
@@ -438,7 +438,7 @@ class QuestionExplainResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 QuestionBankLinkFilter = Literal["all", "linked", "unlinked"]
-QuestionBankMasteryFilter = Literal["all", "unseen", "weak", "fair", "mastered"]
+QuestionBankMasteryFilter = Literal["all", "unseen", "weak", "fair", "mastered", "learned"]
 QuestionBankSort = Literal["newest", "oldest", "mastery_asc", "mastery_desc"]
 
 

@@ -2,6 +2,11 @@
 
 ## Awaiting review
 
+- [ ] 2026-12-17 題目冷卻排程搬到後端＋熟練度 0–6（已熟練）
+  - **Delivered:** 新增 `domain/question_schedule.py`（`MAX_MASTERY_SCORE = 6`、冷卻表 `0/1/3/10/30/90/180` 天、算到期日），作答、批次補送與填空「算我答對」都由後端把 `question_mastery.next_review_date` 存好；啟動時 `_backfill_question_review_dates` 替舊紀錄回填一次（只補空值）。前端 `isQuestionEligibleToday` 只比對 `next_review_date` 與今天，刪掉原本在前端的冷卻表與倍增計算（違反「前端不重算排程」）。熟練度上限 5 → 6：6 分＝已熟練，冷卻固定 180 天、仍留在輪替；題庫篩選新增 `mastery=learned`，題卡圓點顯示「已熟練」，其他分級改成 `/6`。原本 5 分後依答對次數倍增到 365 天的規則拿掉。
+  - **Evidence:** `pytest` 193 passed（新增 `test_question_schedule.py` 4 個：冷卻表與 180 天上限、到期日計算、API 連續作答到 6 分與答錯降級、啟動回填；`test_task_scheduling.py` 兩個原本斷言「不排程」的測試改成斷言到期日）。`npx tsc --noEmit`、`npm run lint`、`npm run build`、`python3 tools/check_docs.py` 通過。**沒有**在瀏覽器目視題卡與題庫篩選的新標籤，也沒有對真實 `data/app.db` 跑過回填。
+  - **Review focus:** 既有 5 分的題目不會自動升到 6，要再答對一次；回填用的是原本的 `last_practiced_at`，舊的 5 分題目會從最後練習日起算 90 天。
+
 - [ ] 2026-12-16 每日學習模式雙軌學分制＋側邊欄 Info 使用手冊與 Tri-Track Help LLM
   - **Delivered:**
     - **雙軌學分制（Core vs. Elective Credits）**：`study_completions` 非破壞性新增 `questions_answered` 欄位（`main.py` `_ensure_sqlite_columns` 自動補欄），`POST /api/tasks/practice-log` 寫入結構化作答題數。每日學習模式（`schemas/daily_mode.py`、`domain/daily_mode.py`、`GET/PUT /api/daily-mode`）改為選修推進學分制：`New` `+2 pt`、`Practice (>= 25 題)` `+1 pt`，預設每日目標 `10 pt`（`1–200`）；`Revision` 與 `Practice (< 25 題)` 歸入必修／鞏固學分（各 `+1 pt`）。`GET /api/stats` 的 `todayStudyLoad` 回傳 `corePoints`、`electivePoints`、`corePracticeCount`、`electivePracticeCount`，總分 `points` 嚴格等於 `corePoints + electivePoints`。前端 `DailyModePanel` 與側邊欄「今日學習量」同步更新。
