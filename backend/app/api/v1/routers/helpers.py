@@ -5,13 +5,13 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from ....domain.note_schedule import advance_note_schedule, elapsed_days_since, note_mastery_level
 from ....db.models import (
     Note as DBNote,
     StudyCompletion as DBStudyCompletion,
     Task as DBTask,
 )
 
-SM2_GRADUATION_INTERVAL_DAYS = 365
 INTERLEAVED_SYSTEM_DOC_ID = "__interleaved_recall__"
 STUDY_LOAD_WEIGHTS: dict[str, int] = {"new": 2, "revision": 1, "practice": 1}
 
@@ -113,49 +113,28 @@ def _detach_completions_for_note(db: Session, note_id: int) -> None:
     )
 
 
-def _advance_note_schedule(
-    pattern: str,
-    ease_factor: float,
-    repetitions: int,
-    interval_days: int,
-    grade: int,
-) -> tuple[float, int, int, bool]:
-    """Computes next (ease_factor, repetitions, interval_days, graduated) for Pattern A/B/C."""
-    ef = float(ease_factor or 2.5)
-    reps = int(repetitions or 0)
-    iv = int(interval_days or 0)
+def _review_note(note: DBNote, grade: int, review_day: str) -> int:
+    """Applies one graded review to the note (Pattern A/B steps or Pattern C FSRS). Returns the new interval."""
+    sched = advance_note_schedule(
+        note.pattern,
+        repetitions=int(note.repetitions or 0),
+        interval_days=int(note.interval_days or 0),
+        stability=note.stability,
+        difficulty=note.difficulty,
+        ease_factor=note.ease_factor,
+        grade=grade,
+        elapsed_days=elapsed_days_since(note.last_reviewed_at, review_day, fallback=int(note.interval_days or 0)),
+    )
+    note.repetitions = sched.repetitions
+    note.interval_days = sched.interval_days
+    note.stability = sched.stability
+    note.difficulty = sched.difficulty
+    return sched.interval_days
 
-    if pattern in ("A", "B"):
-        base = 2 if pattern == "A" else 3
-        current_n = max(0, reps)
-        if iv == 0 or grade == 0:
-            next_n = 0
-        elif grade == 1:
-            next_n = max(0, current_n - 1)
-        elif grade in (2, 3):
-            next_n = current_n
-        else:
-            next_n = current_n + 1
-        raw_interval_days = base ** next_n
-        return ef, next_n, raw_interval_days, raw_interval_days >= SM2_GRADUATION_INTERVAL_DAYS
 
-    # Pattern C (SM-2 Adaptive)
-    if grade >= 3:
-        if reps == 0:
-            raw_interval_days = 1
-        elif reps == 1:
-            raw_interval_days = 6
-        else:
-            raw_interval_days = max(1, int(round(max(1, iv) * ef)))
-        reps += 1
-        graduated = raw_interval_days >= SM2_GRADUATION_INTERVAL_DAYS
-    else:
-        reps = 0
-        raw_interval_days = 1
-        graduated = False
-
-    ef = max(1.3, ef + (0.1 - (5 - grade) * (0.08 + (5 - grade) * 0.02)))
-    return ef, reps, raw_interval_days, graduated
+def note_mastery(note: DBNote) -> int:
+    """0-6 mastery label for a note (6 = 已熟練); display only."""
+    return note_mastery_level(note.pattern, note.stability, note.difficulty, note.interval_days, note.ease_factor)
 
 
 def _extract_genre_suffix(category: Optional[str]) -> str:

@@ -125,8 +125,12 @@ class VaultStatusResponse(BaseModel):
 class ExternalReviewRecordRequest(BaseModel):
     source_doc_id: str = Field(..., min_length=1)
     file_path: Optional[str] = None
-    mode: Literal["sm2", "custom_date"] = "sm2"
+    # "fsrs" (default) and the legacy alias "sm2" grade with the note's pattern; "custom_date" sets the date.
+    mode: Literal["fsrs", "sm2", "custom_date"] = "fsrs"
+    # Legacy SM-2 0-5 score, converted to a four-level grade (0-1 -> 1, 2-3 -> 2, 4 -> 3, 5 -> 4).
     rating: int = Field(default=4, ge=0, le=5)
+    # Four-level grade (1 忘了, 2 困難, 3 記得, 4 簡單); wins over `rating` when given.
+    grade: Optional[int] = Field(default=None, ge=1, le=4)
     next_review_date: Optional[str] = None
     anchor_option: Literal["A", "B"] = "B"
     actual_date: Optional[str] = None
@@ -137,14 +141,18 @@ class ExternalReviewRecordResponse(BaseModel):
     scheduled: bool
     note_id: Optional[int] = None
     source_doc_id: str
-    mode: Literal["sm2", "custom_date", "practice"]
+    mode: Literal["fsrs", "sm2", "custom_date", "practice"]
     rating: int
+    grade: Optional[int] = None
     last_reviewed_at: str
     next_review_date: Optional[str] = None
     interval_days: Optional[int] = None
-    ease_factor: Optional[float] = None
+    ease_factor: Optional[float] = None  # legacy SM-2 value, no longer used for scheduling
     repetitions: Optional[int] = None
-    graduated: bool = False
+    stability: Optional[float] = None
+    difficulty: Optional[float] = None
+    mastery_level: Optional[int] = None
+    graduated: bool = False  # always false: nothing graduates under FSRS (kept for older callers)
 
 
 class TrackedSourceItem(BaseModel):

@@ -35,7 +35,10 @@ class PracticeLogRequest(BaseModel):
 
 class MarkReviewedRequest(BaseModel):
     source_doc_id: str
-    grade: int = 4
+    # Legacy SM-2 0-5 score (Nexus sends 4); converted to a four-level grade (0-1 -> 1, 2-3 -> 2, 4 -> 3, 5 -> 4).
+    grade: int = Field(default=4, ge=0, le=5)
+    # Four-level grade (1 忘了, 2 困難, 3 記得, 4 簡單); wins over `grade` when given.
+    rating: Optional[int] = Field(default=None, ge=1, le=4)
     feedback: str = "Reviewed in Nexus"
 
 
@@ -49,10 +52,6 @@ class SchemaSourceCreate(BaseModel):
 
 class UpdateNotePathRequest(BaseModel):
     file_path: str
-
-
-class EaseFactorUpdateRequest(BaseModel):
-    ease_factor: float = Field(..., ge=1.3, le=3.0)
 
 
 class PickPathRequest(BaseModel):

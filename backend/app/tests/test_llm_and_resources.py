@@ -205,7 +205,7 @@ def test_record_review_by_source_sm2_and_custom_date():
             for item in tracked.json()
         )
 
-        # 3. SM-2 mode updates existing scheduled note
+        # 3. Legacy "sm2" mode (0-5 rating 5 -> grade 4 簡單) updates the note with FSRS
         res_sm2 = client.post(
             "/api/review/record-by-source",
             json={"source_doc_id": "doc.attention_mechanism", "mode": "sm2", "rating": 5},
@@ -214,9 +214,11 @@ def test_record_review_by_source_sm2_and_custom_date():
         d1 = res_sm2.json()
         assert d1["scheduled"] is True
         assert d1["mode"] == "sm2"
+        assert d1["grade"] == 4
         assert d1["repetitions"] == 1
-        assert d1["interval_days"] == 1
-        assert d1["ease_factor"] >= 2.5
+        assert d1["interval_days"] == 16  # first grade 4: S = w[3] = 15.6911
+        assert d1["next_review_date"] == "2026-12-13"
+        assert d1["stability"] == 15.6911
 
         # 4. Custom next_review_date mode updates the newly spawned pending task
         res_custom = client.post(
@@ -232,7 +234,9 @@ def test_record_review_by_source_sm2_and_custom_date():
         d2 = res_custom.json()
         assert d2["scheduled"] is True
         assert d2["mode"] == "custom_date"
-        assert d2["next_review_date"] == "2030-01-15"
+        # Custom dates are capped at the 180-day maximum interval from the anchor (2026-12-13).
+        assert d2["interval_days"] == 180
+        assert d2["next_review_date"] == "2027-06-11"
         assert d2["repetitions"] == 2
 
 

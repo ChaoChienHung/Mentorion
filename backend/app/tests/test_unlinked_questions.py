@@ -64,14 +64,14 @@ def test_delete_note_unlinks_questions_and_preserves_mastery_and_consistency(tmp
         by_id = {q["id"]: q for q in unlinked["questions"]}
         assert by_id[q1_id]["owner_note_id"] is None
         assert by_id[q1_id]["former_note_title"] == "Old Policy Note"
-        assert by_id[q1_id]["mastery_score"] == 1
+        assert by_id[q1_id]["mastery_score"] == 2  # first right answer: FSRS S 3.173 -> level 2
         assert by_id[q2_id]["former_note_title"] == "Old Value Note"
 
         db = SessionLocal()
         try:
             assert qb_domain.verify_question_links(db) == []
             m = db.query(DBQuestionMastery).filter(DBQuestionMastery.question_id == q1_id).first()
-            assert m is not None and m.note_id is None and m.mastery_score == 1
+            assert m is not None and m.note_id is None and m.mastery_score == 2
         finally:
             db.close()
     finally:
@@ -272,7 +272,7 @@ def test_first_class_standalone_and_multi_note_question_lifecycle(tmp_path, monk
             json={"note_id": None, "question_id": sq_id, "difficulty_stars": 3, "is_correct": True},
         )
         assert att.status_code == 200
-        assert att.json()["mastery_score"] == 1
+        assert att.json()["mastery_score"] == 2
 
         # 2. Link the standalone question to both n1 and n2 via PUT /api/questions/{id}/links
         link_res = client.put(
@@ -318,7 +318,7 @@ def test_first_class_standalone_and_multi_note_question_lifecycle(tmp_path, monk
         assert unlinked["count"] == 1
         assert unlinked["questions"][0]["id"] == sq_id
         assert unlinked["questions"][0]["category"] == "Systems"
-        assert unlinked["questions"][0]["mastery_score"] == 1
+        assert unlinked["questions"][0]["mastery_score"] == 2
         assert unlinked["questions"][0]["former_note_title"] == "Game Theory"
 
         db = SessionLocal()

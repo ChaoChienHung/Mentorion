@@ -43,7 +43,7 @@
 1. **永遠附帶合理的開箱預設值（Sensible Defaults）**：所有計算模組（如 `quizSelection.ts` 的 `DEFAULT_EXPECTED_SECONDS_BY_TYPE`）必須有即用預設值與安全上下界，確保零設定即可正常運作。
 2. **凡取決於個人習慣或學科領域的參數，皆收斂至「設定（`SettingsModal`）」開放覆寫與一鍵重設**：
    - 使用者可透過設定介面調整並儲存至本機（`localStorage` + `PACE_TARGETS_CHANGED_EVENT` 即時廣播，支援一鍵 `恢復預設`）。
-   - `QuizSetupPanel` 與 `QuizPanel` 透過共用 hook（`usePaceTargets`）讀取同一份設定，確保出題預估時長、一鍵「套用建議 X 分」與交卷 SM-2 節奏判定始終一致。
+   - `QuizSetupPanel` 與 `QuizPanel` 透過共用 hook（`usePaceTargets`）讀取同一份設定，確保出題預估時長、一鍵「套用建議 X 分」與交卷建議評分的節奏判定始終一致。
 
 ## 防閃爍彈窗與延遲載入：`ModalShell` ＋ `useDelayedLoading`
 

@@ -35,26 +35,13 @@ def _import_legacy_question_bank():
     finally:
         db.close()
 
-def _backfill_question_review_dates():
-    """Gives practiced questions their cooldown date; rows written before it was stored have none."""
-    from .db.models import QuestionMastery
-    from .domain.question_schedule import question_next_review_date
+def _run_fsrs_migrations():
+    """SM-2 era -> FSRS-5 conversions (ratings, question / note memory, graduated notes); idempotent."""
+    from .domain.fsrs_migration import run_fsrs_migrations
 
     db = SessionLocal()
     try:
-        rows = (
-            db.query(QuestionMastery)
-            .filter(QuestionMastery.next_review_date.is_(None), QuestionMastery.mastery_score > 0)
-            .all()
-        )
-        changed = False
-        for row in rows:
-            due = question_next_review_date(row.last_practiced_at, row.mastery_score)
-            if due is not None:
-                row.next_review_date = due
-                changed = True
-        if changed:
-            db.commit()
+        run_fsrs_migrations(db)
     finally:
         db.close()
 
@@ -72,6 +59,21 @@ def _ensure_sqlite_columns():
             "question_ids": "JSON DEFAULT '[]'",
             "last_reviewed_at": "VARCHAR",
             "next_review_date": "VARCHAR",
+            "stability": "FLOAT",
+            "difficulty": "FLOAT",
+            "status": "VARCHAR NOT NULL DEFAULT 'active'",
+        },
+        "questions": {
+            "status": "VARCHAR NOT NULL DEFAULT 'active'",
+        },
+        "question_mastery": {
+            "stability": "FLOAT",
+            "difficulty": "FLOAT",
+        },
+        "question_attempts": {
+            "prev_stability": "FLOAT",
+            "prev_difficulty": "FLOAT",
+            "prev_practiced_at": "VARCHAR",
         },
         "journal_events": {
             "user_id": "INTEGER NOT NULL DEFAULT 1",
@@ -107,7 +109,7 @@ async def lifespan(_app: FastAPI):
     _ensure_sqlite_columns()
     _import_legacy_question_bank()
     _backfill_study_completions()
-    _backfill_question_review_dates()
+    _run_fsrs_migrations()
     from .core.config import settings
     from .core.runtime_registry import register_backend_runtime
 

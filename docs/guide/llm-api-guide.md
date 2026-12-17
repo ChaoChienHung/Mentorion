@@ -44,7 +44,7 @@ export GEMINI_MODEL="gemini-2.5-flash"
 ```
 
 > **無 API Key 時的降級行為**：
-> 若未設定 `GEMINI_API_KEY`，Mentorion 仍可完整執行筆記庫閱讀、SM-2 排程、集中題庫查詢與手動複習；在閱讀器左側 Hover 工具列點擊 **Copy Prompt（複製出題 Prompt）**，即可將結構化 Prompt 複製到任何外部 AI 工具使用。
+> 若未設定 `GEMINI_API_KEY`，Mentorion 仍可完整執行筆記庫閱讀、FSRS 排程、集中題庫查詢與手動複習；在閱讀器左側 Hover 工具列點擊 **Copy Prompt（複製出題 Prompt）**，即可將結構化 Prompt 複製到任何外部 AI 工具使用。
 > 要把外部 AI 出的題目**存進題庫**，用題庫（或「新增題目」）的 **AI 出題**：「用 LLM API 產生」在沒有 Key 時鎖住；「產生 Prompt（貼到任何 LLM）」不需要 Key，回答貼回後由 `POST /api/quiz/parse` 驗證、預覽、確認後存入（見 [api.md](../api.md) 的 Prompt Bridge）。筆記庫的「新增筆記至筆記庫 → AI 結構化整理」亦支援相同的雙軌流程（`POST /api/library/notes/ai-prompt` + `/ai-parse` 與 `POST /api/library/notes/ai-generate`）。
 
 ---
@@ -87,7 +87,7 @@ Mentorion **不依賴自由文本 JSON 解析**，而是強制模型呼叫宣告
 
 - **實作位置**：`backend/app/domain/quiz_engine.py` → `grade_essay_via_function_calling(...)`
 - **對應 API**：`POST /api/quiz/grade-essay`
-- **回傳結構**（`EssayGradeResponse`）：`score`（0–5）、`correct_points`、`corrections`、`suggestions`、`summary_feedback`。
+- **回傳結構**（`EssayGradeResponse`）：`score`（0–5 答題品質）、`correct_points`、`corrections`、`suggestions`、`summary_feedback`；`/api/quiz/grade-essay` 另回後端換算的 `review_grade`（1–4，`0–1 → 1`、`2–3 → 2`、`4 → 3`、`5 → 4`）送進排程。
 
 ### 3.3 五大 Study Coach Function Calling 工具（`backend/app/domain/study_coach.py`）
 
@@ -98,8 +98,8 @@ Mentorion **不依賴自由文本 JSON 解析**，而是強制模型呼叫宣告
 | `propose_reschedule` | `POST /api/coach/reschedule/plan` → `/apply` | 自然語言排程重排（先 dry-run 預覽，使用者確認後套用） |
 | `submit_quiz_questions`（補題模式） | `POST /api/coach/remediate` | 針對答錯或低分題自動生成鷹架／反例補題並去重入庫 |
 | `submit_question_audit` | `POST /api/coach/audit-questions` | 以 Bloom 認知層次（`recall`/`understand`/`apply`/`analyze`）標記題庫並移除重複題 |
-| `ask_followup_hint` / `commit_review_rating` | `POST /api/coach/socratic` | 蘇格拉底式多輪口試追問，答出關鍵點或第 3 輪後自動結算 SM-2 評分 |
-| `submit_weekly_diagnosis` | `POST /api/coach/weekly-diagnosis` → `/apply` | 學習健康週報、頑固筆記（低 Ease Factor）診斷與一鍵補強排程 |
+| `ask_followup_hint` / `commit_review_rating` | `POST /api/coach/socratic` | 蘇格拉底式多輪口試追問，答出關鍵點或第 3 輪後自動結算四級評分 `rating`（1 忘了／2 困難／3 記得／4 簡單，規則文字為 `study_coach.REVIEW_GRADE_RULE`，三軌共用） |
+| `submit_weekly_diagnosis` | `POST /api/coach/weekly-diagnosis` → `/apply` | 學習健康週報、頑固筆記（FSRS 難度高、熟練度低或停滯）診斷與一鍵補強排程 |
 
 ### 3.4 筆記結構化整理：`submit_structured_note`（`backend/app/domain/note_synthesizer.py`）
 

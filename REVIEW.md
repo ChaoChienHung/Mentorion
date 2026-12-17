@@ -2,6 +2,17 @@
 
 ## Awaiting review
 
+- [ ] 2026-12-17 排程統一到 FSRS-5（取代 SM-2 與題目冷卻表）＋複習中／封存
+  - **Delivered:**
+    - **FSRS-5 純 Python**：`domain/fsrs.py`，依 Noema `docs/specs/fsrs-spec.md`；保留率 0.9、最長 180 天、熟練度 0–6 由穩定度換算（6＝已熟練，只是標籤）。共用測試資料複製到 `tests/fixtures/fsrs-vectors.json`，全部通過（規格與資料沒發現問題）。
+    - **題目**：`question_schedule.py` 改成每次作答跑 FSRS（答錯 1、答對／「算我答對」3、`mastery_rating` 1–4），`question_mastery` 加 `stability`／`difficulty`，作答記錄作答前狀態（`prev_*`）供「算我答對」重算。申論 `score` 0–5 保留，後端另回 `review_grade` 1–4。
+    - **筆記任務**：新 `domain/note_schedule.py`；A（2ⁿ）／B（3ⁿ）改四級（忘了降一階、困難維持、記得／簡單升一階），上限 180；C 改 FSRS（舊進度用 SM-2 換算）。拿掉 365 天畢業與 ease-factor 端點；任務評分四級。
+    - **封存**：`questions.status`／`notes.status`；`POST /api/questions/batch/status`、`PATCH /api/notes/{id}/status`、`GET /api/questions?status=`。封存的不進題目池、不排任務，排程保留。題庫頁逐題／批次封存＋篩選；閱讀頁側欄封存按鈕。
+    - **啟動換算**：`domain/fsrs_migration.py`（非破壞、可重入，`app_migrations` 記一次性步驟）：舊 0–5 評分換四級、題目 S＝舊冷卻天數 D＝5、Pattern C 筆記 SM-2 換算、已畢業筆記重新排一筆 Revision。
+    - **前端／提示**：四級評分按鈕（`utils/reviewGrades.ts`）、`computeSuggestedRating`、任務卡與交卷文字、蘇格拉底口試 `rating`（`study_coach.REVIEW_GRADE_RULE` 三軌共用）。文件：spec §1–§6、`api.md`、user／llm guide、README、AGENTS 不變條件等。
+  - **Evidence:** `pytest` 229 passed（新增 `test_fsrs.py` 28、`test_fsrs_migration.py` 5，改寫 `test_question_schedule.py` 7 與多個排程測試）；`npx tsc --noEmit`、`npm run lint`、`npm run build`、`python3 tools/check_docs.py` 通過。**舊資料（真實 Vault 的副本，scratchpad）**：任務評分換算 11、完成紀錄 11、review_logs 20、題目作答 0；題目補 S／D 168 列（熟練度分佈不變：99 列 1、69 列 2，原本都沒有到期日，補成 2026-12-16～20）；Pattern C 筆記換算 4 篇；已畢業筆記 0 篇 → **新增任務 0 筆**；第二次執行 0 變動。真實 `app.db` 沒動。瀏覽器（Vault 副本，:8010／:5180，暫時 HOME）桌面與 375px：B 筆記評「簡單」→ 3→9 天；C 筆記評「忘了」→ S 6→1.3216、與 Python 計算相同；題庫逐題／批次封存、篩選、取消封存；封存題目不進題目池（API）；筆記封存後任務隱藏、取消封存回到原日期；console 無錯誤。**沒有**在瀏覽器跑一輪測驗看交卷建議評分、沒有測 AI 批改與口試（無 API Key）。
+  - **Review focus:** 舊題目到期日回填後多數在這幾天到期（舊冷卻只有 1／3 天）；Nexus 仍送 `mode: "sm2"` 與 0–5 分（後端相容換算），是否要改成 `grade`；`completedSeries` 現在是「熟練度 6 的筆記＋舊畢業紀錄」；舊的 2026-12-17「題目冷卻排程搬到後端」一筆已被本項取代。
+
 - [ ] 2026-12-17 題目冷卻排程搬到後端＋熟練度 0–6（已熟練）
   - **Delivered:** 新增 `domain/question_schedule.py`（`MAX_MASTERY_SCORE = 6`、冷卻表 `0/1/3/10/30/90/180` 天、算到期日），作答、批次補送與填空「算我答對」都由後端把 `question_mastery.next_review_date` 存好；啟動時 `_backfill_question_review_dates` 替舊紀錄回填一次（只補空值）。前端 `isQuestionEligibleToday` 只比對 `next_review_date` 與今天，刪掉原本在前端的冷卻表與倍增計算（違反「前端不重算排程」）。熟練度上限 5 → 6：6 分＝已熟練，冷卻固定 180 天、仍留在輪替；題庫篩選新增 `mastery=learned`，題卡圓點顯示「已熟練」，其他分級改成 `/6`。原本 5 分後依答對次數倍增到 365 天的規則拿掉。
   - **Evidence:** `pytest` 193 passed（新增 `test_question_schedule.py` 4 個：冷卻表與 180 天上限、到期日計算、API 連續作答到 6 分與答錯降級、啟動回填；`test_task_scheduling.py` 兩個原本斷言「不排程」的測試改成斷言到期日）。`npx tsc --noEmit`、`npm run lint`、`npm run build`、`python3 tools/check_docs.py` 通過。**沒有**在瀏覽器目視題卡與題庫篩選的新標籤，也沒有對真實 `data/app.db` 跑過回填。

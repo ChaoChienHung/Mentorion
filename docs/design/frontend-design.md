@@ -98,4 +98,4 @@
 - **題庫雙維度篩選（題型 × 難度）與不固定選項數**：
   - **取捨**：題庫原本只有單選的題型 chip，題目一多就得逐題捲動。改為 `QuestionBankManagerModal` 內共用的 `FilterRow`：「題型」與「難度（★1–5，無標記歸為「未標」）」兩列各自可複選、附題數，空集合即「全部」，兩列之間取交集，並與文字搜尋疊加；全選自動回到「全部」以免狀態分叉。選項數不再固定 4 個：出題規則與 Prompt Bridge 範例改為「至少 2 個、依題目需要決定」，解析器本就接受任意長度的 `options`（`test_parser_keeps_any_number_of_options` 鎖定），手動出題上限放寬為 12 個（`MAX_OPTIONS`）以維持編輯器可用性。
 - **可自訂學習節奏參數（預設值 ＋ Settings 調整）與共用唯讀檢視器**：
-  - **取捨**：測驗預期作答秒數與 SM-2 節奏判定因人與學科而異，提供合理預設並於 `SettingsModal` 開放各題型自訂秒數與一鍵重設；題目與解析顯示則抽為共用 `QuestionContentViewer`，相關設計模式紀錄見 [ui-component-patterns.md](../tech/ui-component-patterns.md)。
+  - **取捨**：測驗預期作答秒數與交卷建議評分的節奏判定因人與學科而異，提供合理預設並於 `SettingsModal` 開放各題型自訂秒數與一鍵重設；題目與解析顯示則抽為共用 `QuestionContentViewer`，相關設計模式紀錄見 [ui-component-patterns.md](../tech/ui-component-patterns.md)。

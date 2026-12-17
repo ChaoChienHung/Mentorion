@@ -103,18 +103,24 @@ ASK_FOLLOWUP_HINT_DECL = types.FunctionDeclaration(
     },
 )
 
+# Four-level review grade shared by every track (FSRS-5 scheduling; contract: docs/specs/review-mode-spec.md).
+REVIEW_GRADE_RULE = (
+    "1 = forgot (忘了: could not recall the core idea), 2 = hard (困難: recalled with major gaps or effort), "
+    "3 = good (記得: recalled the core idea correctly), 4 = easy (簡單: complete, accurate and effortless)"
+)
+
 COMMIT_REVIEW_RATING_DECL = types.FunctionDeclaration(
     name="commit_review_rating",
-    description="Use when the student's answer is sufficiently complete (or final round reached) to finalize an SM-2 score (0-5).",
+    description="Use when the student's answer is sufficiently complete (or final round reached) to finalize a four-level review grade (1-4).",
     parameters={
         "type": "OBJECT",
         "properties": {
-            "sm2_rating": {"type": "INTEGER", "description": "0 (blackout) to 5 (perfect mastery)."},
+            "rating": {"type": "INTEGER", "description": f"Review grade: {REVIEW_GRADE_RULE}."},
             "summary": {"type": "STRING"},
             "strengths": {"type": "ARRAY", "items": {"type": "STRING"}},
             "missing_points": {"type": "ARRAY", "items": {"type": "STRING"}},
         },
-        "required": ["sm2_rating", "summary"],
+        "required": ["rating", "summary"],
     },
 )
 
@@ -122,7 +128,7 @@ COMMIT_REVIEW_RATING_DECL = types.FunctionDeclaration(
 # 4. Weekly Study Health & Leech Diagnosis Tool
 SUBMIT_WEEKLY_DIAGNOSIS_DECL = types.FunctionDeclaration(
     name="submit_weekly_diagnosis",
-    description="Diagnose study health, highlight leech (low ease-factor) notes, and propose remedial review tasks.",
+    description="Diagnose study health, highlight leech notes (high FSRS difficulty, low mastery or many lapses), and propose remedial review tasks.",
     parameters={
         "type": "OBJECT",
         "properties": {
@@ -227,7 +233,7 @@ def plan_reschedule_via_fc(
 ) -> ReschedulePlanResponse:
     today = today_str or datetime.now().strftime("%Y-%m-%d")
     task_lines = "\n".join(
-        f"- task_id={t['id']} | date={t['scheduled_date']} | title={t['note_title']} | ease={t.get('ease_factor', 2.5)} | type={t['type']}"
+        f"- task_id={t['id']} | date={t['scheduled_date']} | title={t['note_title']} | mastery={t.get('mastery_level', 0)}/6 | type={t['type']}"
         for t in pending_tasks
     )
     prompt = (
@@ -235,7 +241,7 @@ def plan_reschedule_via_fc(
         f"User instruction: {instruction}\n\n"
         f"Pending tasks:\n{task_lines or '(none)'}\n\n"
         "Call `propose_reschedule` with ONLY valid task_ids from the list above and YYYY-MM-DD dates. "
-        "Preserve high-priority or low-ease tasks earlier when balancing load."
+        "Preserve high-priority or low-mastery tasks earlier when balancing load."
     )
     _, args = _invoke_fc(
         prompt=prompt,
@@ -424,7 +430,7 @@ def socratic_probe_via_fc(
         f"Student Answer:\n{user_answer}\n\n"
         "Decide:\n"
         "- If the answer is missing key concepts AND round_number < 3, call `ask_followup_hint` with a concise nudge and 1 focused follow-up question.\n"
-        "- Otherwise (answer is solid, OR round_number >= 3), call `commit_review_rating` with an SM-2 rating (0-5).\n\n"
+        f"- Otherwise (answer is solid, OR round_number >= 3), call `commit_review_rating` with a review grade: {REVIEW_GRADE_RULE}.\n\n"
         f"Source Note Excerpt:\n{content[:8000]}"
     )
     allowed = ["commit_review_rating"] if round_number >= 3 else ["ask_followup_hint", "commit_review_rating"]
@@ -445,10 +451,10 @@ def socratic_probe_via_fc(
             strengths=[str(x) for x in (args.get("strengths") or [])],
             summary=str(args.get("summary", "")),
         )
-    rating = max(0, min(5, int(args.get("sm2_rating", 3))))
+    rating = max(1, min(4, int(args.get("rating", 3))))
     return SocraticResponse(
         action="commit",
-        sm2_rating=rating,
+        rating=rating,
         missing_points=[str(x) for x in (args.get("missing_points") or [])],
         strengths=[str(x) for x in (args.get("strengths") or [])],
         summary=str(args.get("summary", "")),
@@ -465,14 +471,14 @@ def diagnose_study_health_via_fc(
 ) -> WeeklyDiagnosisResponse:
     today = today_str or datetime.now().strftime("%Y-%m-%d")
     note_lines = "\n".join(
-        f"- note_id={n['id']} | title={n['title']} | category={n['category']} | ease={n['ease_factor']:.2f} | reps={n['repetitions']} | interval={n['interval_days']}d"
+        f"- note_id={n['id']} | title={n['title']} | category={n['category']} | pattern={n['pattern']} | difficulty={n['difficulty'] if n['difficulty'] is not None else 'n/a'} | mastery={n['mastery_level']}/6 | reps={n['repetitions']} | interval={n['interval_days']}d"
         for n in notes_summary
     )
     prompt = (
         f"Today is {today}. You are Mentorion's Weekly Study Mentor.\n"
         f"Metrics: overdue_tasks={overdue_count}, deficit_points={deficit_points}.\n"
         f"Library Notes:\n{note_lines or '(none)'}\n\n"
-        "Identify leech notes (low ease_factor or stalled repetitions), write a concise diagnosis, "
+        "Identify leech notes (high FSRS difficulty 1-10, low mastery 0-6 or stalled repetitions), write a concise diagnosis, "
         "and propose up to 3 remedial review tasks with YYYY-MM-DD dates using `submit_weekly_diagnosis`."
     )
     _, args = _invoke_fc(
@@ -495,7 +501,8 @@ def diagnose_study_health_via_fc(
             LeechNoteItem(
                 note_id=nid,
                 title=str(meta["title"]),
-                ease_factor=float(meta["ease_factor"]),
+                difficulty=meta["difficulty"],
+                mastery_level=int(meta["mastery_level"]),
                 repetitions=int(meta["repetitions"]),
                 reason=str(item.get("reason", "")),
             )

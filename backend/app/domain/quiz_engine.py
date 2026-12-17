@@ -471,14 +471,14 @@ GRADE_ESSAY_DECLARATION = types.FunctionDeclaration(
     name="grade_essay_answer",
     description=(
         "Grade a learner's short_answer, open, short_essay, or essay response against the source study note "
-        "on the 0-5 SM-2 scale with pass/fail judgment, feedback, corrections, and suggestions."
+        "on a 0-5 answer-quality scale with pass/fail judgment, feedback, corrections, and suggestions."
     ),
     parameters={
         "type": "OBJECT",
         "properties": {
             "score": {
                 "type": "INTEGER",
-                "description": "SM-2 mastery grade from 0 (no recall) to 5 (complete, accurate mastery).",
+                "description": "Answer-quality score from 0 (no recall) to 5 (complete, accurate mastery).",
             },
             "is_correct": {
                 "type": "BOOLEAN",
@@ -557,7 +557,7 @@ def build_grade_essay_prompt(
 
     parts = [
         "You are a rigorous but encouraging spaced-repetition tutor. Grade the learner's free-text answer strictly against the reference criteria and source note.\n",
-        "## Rubric (0–5 SM-2 Scale)",
+        "## Rubric (0–5 Answer Quality)",
         "- **5**: Thorough, accurate, and hits all core concepts",
         "- **4**: Mostly accurate with minor omissions",
         "- **3**: Core idea correct with noticeable gaps (passing threshold: `is_correct = true`)",
@@ -599,7 +599,7 @@ def grade_essay_via_function_calling(
 ) -> EssayGradeResponse:
     """
     Uses structured Tool/Function Calling (`grade_essay_answer`) via the active LLM provider
-    to evaluate a learner's short_essay / essay response on a 0-5 SM-2 scale.
+    to evaluate a learner's short_essay / essay response on a 0-5 answer-quality scale.
     """
     zh = not (language or "").lower().startswith("en")
     ref_ans_block = f"Reference Answer: {reference_answer.strip()}\n" if (reference_answer or "").strip() else ""
@@ -614,7 +614,7 @@ def grade_essay_via_function_calling(
 
     eval_prompt = (
         f"You are a rigorous but encouraging spaced-repetition tutor.\n"
-        f"Grade the learner's free-text answer (short_answer, open, short_essay, or essay) strictly against the source study note on a 0-5 SM-2 scale:\n"
+        f"Grade the learner's free-text answer (short_answer, open, short_essay, or essay) strictly against the source study note on a 0-5 answer-quality scale:\n"
         f"5 = thorough & accurate; 4 = mostly accurate with minor gaps; 3 = core idea right but noticeable gaps; "
         f"2 = partial recall with errors; 1 = mostly incorrect; 0 = blank/irrelevant.\n"
         f"Set `is_correct` to true if the core answer is solid (score >= 3), otherwise false.\n"

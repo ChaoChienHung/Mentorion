@@ -71,8 +71,14 @@ def _variables_from_list(value: Any) -> Any:
     return value
 
 
+# Review status shared by questions and notes: 複習中 / 封存 (archived: out of every quiz pool, schedule kept).
+ReviewStatus = Literal["active", "archived"]
+
+
 class BaseQuizQuestion(BaseModel):
     id: Optional[str] = None
+    # Row-owned (questions.status); never part of the stored payload or LLM output.
+    status: ReviewStatus = "active"
     note_ids: List[int] = Field(default_factory=list)
     owner_note_id: Optional[int] = None
     category: Optional[str] = None
@@ -286,7 +292,9 @@ class EssayGradePromptResponse(BaseModel):
 
 
 class EssayGradeResponse(BaseModel):
+    # Answer quality 0-5 from the grader; `review_grade` is its four-level schedule grade (0-1 -> 1, 2-3 -> 2, 4 -> 3, 5 -> 4).
     score: int = Field(..., ge=0, le=5)
+    review_grade: Optional[int] = Field(default=None, ge=1, le=4)
     is_correct: Optional[bool] = None
     correct_points: List[str] = Field(default_factory=list)
     corrections: List[str] = Field(default_factory=list)
@@ -394,7 +402,8 @@ class QuestionAttemptRequest(BaseModel):
     question_id: str = Field(..., min_length=1)
     difficulty_stars: Optional[QuestionDifficulty] = None
     is_correct: Optional[bool] = None
-    mastery_rating: Optional[int] = Field(default=None, ge=1, le=5)
+    # Four-level grade (1 忘了, 2 困難, 3 記得, 4 簡單); overrides is_correct (right = 3, wrong = 1) for scheduling.
+    mastery_rating: Optional[int] = Field(default=None, ge=1, le=4)
     mode: str = "quiz"
     update_only: bool = False
 
@@ -405,7 +414,6 @@ class BatchQuestionAttemptsRequest(BaseModel):
 
 class FillInBlankAcceptRequest(BaseModel):
     user_blanks: List[str] = Field(..., min_length=1)
-    previous_mastery_score: Optional[int] = Field(default=None, ge=0, le=6)
 
 
 class QuestionExplainRequest(BaseModel):
@@ -440,6 +448,7 @@ class QuestionExplainResponse(BaseModel):
 QuestionBankLinkFilter = Literal["all", "linked", "unlinked"]
 QuestionBankMasteryFilter = Literal["all", "unseen", "weak", "fair", "mastered", "learned"]
 QuestionBankSort = Literal["newest", "oldest", "mastery_asc", "mastery_desc"]
+QuestionBankStatusFilter = Literal["all", "active", "archived"]
 
 
 class QuestionBankLinkedNote(BaseModel):
@@ -456,6 +465,7 @@ class QuestionBankEntry(BaseModel):
     attempts: int = 0
     correct_count: int = 0
     last_practiced_at: Optional[str] = None
+    next_review_date: Optional[str] = None
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
 
@@ -476,6 +486,7 @@ class QuestionBankFacets(BaseModel):
     notes: List[QuestionBankNoteFacet] = Field(default_factory=list)
     types: List[QuestionBankFacetCount] = Field(default_factory=list)
     unlinked_count: int = 0
+    archived_count: int = 0
 
 
 class QuestionBankListResponse(BaseModel):
@@ -500,6 +511,11 @@ class QuestionBatchUpdateRequest(BaseModel):
         if self.note_ids is None and not (self.category and self.category.strip()):
             raise ValueError("Provide a category and/or note_ids to update")
         return self
+
+
+class QuestionStatusUpdateRequest(BaseModel):
+    question_ids: List[str] = Field(..., min_length=1)
+    status: ReviewStatus
 
 
 class QuestionBatchDeleteRequest(BaseModel):

@@ -367,30 +367,31 @@ def test_uncomplete_task_revokes_completion_in_daily_mode_and_stats(api):
     assert client.get("/api/stats").json()["totalCompletedNew"] == 0
 
 
-def test_uncomplete_revision_after_clear_completed_still_rolls_back_sm2(api):
+def test_uncomplete_revision_after_clear_completed_still_rolls_back_fsrs(api):
     client, SessionLocal = api
     created = client.post(
         "/api/notes",
-        json={"title": "SM2 Rollback", "type": "new", "pattern": "C", "first_date": "2026-12-10"},
+        json={"title": "FSRS Rollback", "type": "new", "pattern": "C", "first_date": "2026-12-10"},
     ).json()
     note_id = created["id"]
     t_new = next(t["id"] for t in client.get("/api/tasks").json() if t["note_id"] == note_id)
-    assert client.post(f"/api/tasks/{t_new}/complete", json={"rating": 4}).status_code == 200
+    assert client.post(f"/api/tasks/{t_new}/complete", json={"rating": 3}).status_code == 200
 
     # Clear completed new task -> hard-deleted from tasks, preserved in study_completions
     assert client.post("/api/tasks/clear-completed").status_code == 200
 
     # Complete the spawned revision task (rev 1)
     t_rev = next(t["id"] for t in client.get("/api/tasks").json() if t["note_id"] == note_id and t["is_completed"] == 0)
-    assert client.post(f"/api/tasks/{t_rev}/complete", json={"rating": 4}).status_code == 200
+    assert client.post(f"/api/tasks/{t_rev}/complete", json={"rating": 3}).status_code == 200
 
-    # Uncomplete rev 1 -> SM-2 must roll back to the post-new-task state (reps=1, interval=1), not 0!
+    # Uncomplete rev 1 -> FSRS must roll back to the post-new-task state (first grade 3: S 3.173, 3 days), not 0!
     assert client.post(f"/api/tasks/{t_rev}/uncomplete").status_code == 200
     db = SessionLocal()
     try:
         note = db.get(DBNote, note_id)
         assert note.repetitions == 1
-        assert note.interval_days == 1
+        assert note.interval_days == 3
+        assert note.stability == 3.173
         assert note.last_reviewed_at is not None
     finally:
         db.close()

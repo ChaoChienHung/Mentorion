@@ -292,7 +292,7 @@ def test_grade_essay_prompt_endpoint_inline_and_note_id_fallback(tmp_path, monke
         assert "Clustering groups unlabeled points." in prompt_en
         assert "Explain clustering." in prompt_en
         assert "Grouping similar points without labels." in prompt_en
-        assert "0–5 SM-2 Scale" in prompt_en
+        assert "0–5 Answer Quality" in prompt_en
     finally:
         app.dependency_overrides.clear()
 

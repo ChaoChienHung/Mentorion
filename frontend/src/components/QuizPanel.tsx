@@ -8,12 +8,13 @@ import type { MentorionLang } from "../i18n";
 import { formatQuizDuration, toLocalDateStr } from "../utils/date";
 import { getMasteryDotMeta, getQuestionTypeLabel } from "../utils/questionMeta";
 import {
-  computeSuggestedSm2Rating,
+  computeSuggestedRating,
   isFillInBlankCorrect,
   isMultiSelectCorrect,
   resolveFreeTextReference,
   splitBlankVariants,
 } from "../utils/quizSelection";
+import { reviewGradeLabel } from "../utils/reviewGrades";
 import { usePaceTargets } from "../utils/usePaceTargets";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { QuestionExplainDrawer } from "./QuestionExplainDrawer";
@@ -36,13 +37,17 @@ interface SocraticState {
   hint?: string | null;
   followup_question?: string | null;
   missing_points: string[];
-  sm2_rating?: number | null;
+  /** Four-level grade 1–4 when the Socratic round commits. */
+  rating?: number | null;
   summary: string;
   strengths: string[];
 }
 
 interface EssayGrade {
+  /** Answer quality 0–5 from the grader. */
   score: number;
+  /** Four-level schedule grade derived by the backend (0–1 → 1, 2–3 → 2, 4 → 3, 5 → 4). */
+  review_grade?: number | null;
   is_correct?: boolean | null;
   correct_points: string[];
   corrections: string[];
@@ -156,7 +161,6 @@ export function QuizPanel({
   const [savedIndices, setSavedIndices] = useState<Record<number, boolean>>({});
   const savedIdxRef = useRef<Set<number>>(new Set());
   const savingIdxRef = useRef<Set<number>>(new Set());
-  const preAttemptScoreRef = useRef<Record<number, number>>({});
   const [blankOverridesByQid, setBlankOverridesByQid] = useState<Record<string, string[]>>({});
   const [acceptingBlankIdx, setAcceptingBlankIdx] = useState<number | null>(null);
   const summaryRef = useRef<HTMLDivElement | null>(null);
@@ -311,7 +315,6 @@ export function QuizPanel({
     setSavedIndices({});
     savedIdxRef.current.clear();
     savingIdxRef.current.clear();
-    preAttemptScoreRef.current = {};
     setBlankOverridesByQid({});
     setAcceptingBlankIdx(null);
     setSessionSubmitted(false);
@@ -427,9 +430,6 @@ export function QuizPanel({
     if (savedIdxRef.current.has(idx) || savingIdxRef.current.has(idx)) return;
     savingIdxRef.current.add(idx);
     const payload = buildAttemptPayload(idx, q, resolvedCorrect, opts.mastery_rating);
-    if (preAttemptScoreRef.current[idx] === undefined) {
-      preAttemptScoreRef.current[idx] = masteryMap[payload.question_id]?.mastery_score ?? 0;
-    }
 
     try {
       const res = await fetch("/api/questions/attempt", {
@@ -474,10 +474,7 @@ export function QuizPanel({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            user_blanks: userBlanks,
-            previous_mastery_score: preAttemptScoreRef.current[idx],
-          }),
+          body: JSON.stringify({ user_blanks: userBlanks }),
         },
       );
       const data = await res.json().catch(() => ({}));
@@ -545,7 +542,7 @@ export function QuizPanel({
     const answeredQuestions = entries
       .map(([rawIdx]) => displayedQuestions[Number(rawIdx)])
       .filter((item): item is QuizQuestion => Boolean(item));
-    const sm2Suggestion = computeSuggestedSm2Rating({
+    const suggestion = computeSuggestedRating({
       correctCount,
       answeredQuestions,
       allQuestions: displayedQuestions,
@@ -553,8 +550,8 @@ export function QuizPanel({
       timeLimitSeconds,
       paceTargets,
     });
-    const accuracyPct = sm2Suggestion.accuracyPct;
-    const suggestedRating = sm2Suggestion.rating;
+    const accuracyPct = suggestion.accuracyPct;
+    const suggestedRating = suggestion.rating;
 
     try {
       // Only flush items not already saved per-question (e.g. after a transient error) to avoid double-counting.
@@ -673,7 +670,7 @@ export function QuizPanel({
       setRevealed((prev) => ({ ...prev, [idx]: true }));
       void recordAttempt(idx, q, {
         is_correct: passed,
-        mastery_rating: Math.max(1, Math.min(5, Math.round(grade.score))),
+        ...(typeof grade.review_grade === "number" ? { mastery_rating: grade.review_grade } : {}),
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -712,17 +709,17 @@ export function QuizPanel({
           hint: data.hint,
           followup_question: data.followup_question,
           missing_points: data.missing_points || [],
-          sm2_rating: data.sm2_rating,
+          rating: data.rating,
           summary: data.summary || "",
           strengths: data.strengths || [],
         },
       }));
       if (data.action === "commit") {
         setRevealed((prev) => ({ ...prev, [idx]: true }));
-        const sm2 = typeof data.sm2_rating === "number" ? data.sm2_rating : undefined;
+        const grade = typeof data.rating === "number" ? data.rating : undefined;
         void recordAttempt(idx, q, {
-          is_correct: sm2 !== undefined ? sm2 >= 3 : undefined,
-          mastery_rating: sm2 !== undefined ? Math.max(1, Math.min(5, Math.round(sm2))) : undefined,
+          is_correct: grade !== undefined ? grade >= 3 : undefined,
+          mastery_rating: grade,
         });
       }
     } catch (err) {
@@ -1078,7 +1075,7 @@ export function QuizPanel({
                           ? "2ⁿ"
                           : q.owner_note_pattern === "B"
                             ? "3ⁿ"
-                            : "SM-2"}
+                            : "FSRS"}
                       </span>
                     )}
                   </div>
@@ -1455,10 +1452,9 @@ export function QuizPanel({
                             {zh ? `引導回合 ${socraticByIdx[idx].round}` : `Round ${socraticByIdx[idx].round}`}
                           </span>
                           {socraticByIdx[idx].action === "commit" &&
-                            socraticByIdx[idx].sm2_rating !== null &&
-                            socraticByIdx[idx].sm2_rating !== undefined && (
+                            typeof socraticByIdx[idx].rating === "number" && (
                               <span className="px-2.5 py-0.5 rounded-full bg-zinc-950 text-white font-semibold">
-                                {zh ? `評分 ${socraticByIdx[idx].sm2_rating}/5` : `${socraticByIdx[idx].sm2_rating}/5`}
+                                {`${socraticByIdx[idx].rating} ${reviewGradeLabel(socraticByIdx[idx].rating as number, lang)}`}
                               </span>
                             )}
                         </div>
@@ -1497,7 +1493,7 @@ export function QuizPanel({
                               {aiPassed ? (zh ? "答對" : "Mastered") : zh ? "未熟" : "Needs Review"}
                             </span>
                             <span className="px-2.5 py-1 rounded-full border border-zinc-300 bg-zinc-50 text-zinc-800 font-semibold">
-                              {zh ? `評分 ${grade.score} / 5` : `Score: ${grade.score} / 5`}
+                              {zh ? `答題品質 ${grade.score} / 5` : `Quality: ${grade.score} / 5`}
                             </span>
                           </div>
                         </div>

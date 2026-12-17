@@ -36,6 +36,7 @@ import type {
 } from "./types";
 import { copyToClipboard } from "./utils/clipboard";
 import { toLocalDateStr } from "./utils/date";
+import { REVIEW_GRADES, reviewGradeHint, reviewGradeLabel, type ReviewGrade } from "./utils/reviewGrades";
 import { resetWorkspaceScroll, WORKSPACE_SCROLL_CONTAINER_ID } from "./utils/scroll";
 
 const OverviewView = lazy(() =>
@@ -184,7 +185,7 @@ export default function App() {
   const [activeRevisionCardTask, setActiveRevisionCardTask] = useState<Task | null>(null);
   const [revisionCardInitialMode, setRevisionCardInitialMode] = useState<"note" | "setup">("note");
   const [completingTask, setCompletingTask] = useState<Task | null>(null);
-  const [completingRating, setCompletingRating] = useState<number>(5);
+  const [completingRating, setCompletingRating] = useState<ReviewGrade>(3);
   const [anchorOption, setAnchorOption] = useState<"A" | "B">("B");
   const { notifySuccess, notifyError, notifyInfo } = useActionNotify();
   const [selectedStatsGenres, setSelectedStatsGenres] = useState<string[]>([]);
@@ -330,7 +331,7 @@ export default function App() {
       for (const tk of pendingTasks) {
         const eventBody = {
           summary: `[複習] ${tk.note_title}`,
-          description: `Mentorion 間隔記憶複習\n分類：${tk.note_category}\n學習類型：${tk.note_type}\n複習模式：${tk.note_pattern}\n難易度乘數(EF)：${tk.ease_factor || "N/A"}\n這是第 ${tk.revision_number} 次複習任務。`,
+          description: `Mentorion 間隔記憶複習\n分類：${tk.note_category}\n學習類型：${tk.note_type}\n複習模式：${tk.note_pattern}\n熟練度：${tk.mastery_level ?? 0}/6\n這是第 ${tk.revision_number} 次複習任務。`,
           start: tk.time_start
             ? { dateTime: `${tk.scheduled_date}T${tk.time_start}:00`, timeZone: "Asia/Taipei" }
             : { date: tk.scheduled_date },
@@ -374,7 +375,7 @@ export default function App() {
   const handleCompleteTask = async (task: Task) => {
     if (task.note_pattern === "C" && task.type !== "practice") {
       setCompletingTask(task);
-      setCompletingRating(5);
+      setCompletingRating(3);
     } else {
       try {
         const res = await authFetch(`/api/tasks/${task.id}/complete`, {
@@ -458,25 +459,6 @@ export default function App() {
       return null;
     } catch {
       return lang === "zh-Hant" ? "改日期失敗" : "Could not change the date";
-    }
-  };
-
-  const handleUpdateEaseFactor = async (noteId: number, nextEf: number) => {
-    const clamped = Math.max(1.3, Math.min(3.0, Math.round(nextEf * 100) / 100));
-    setActiveRevisionCardTask((prev) =>
-      prev && prev.note_id === noteId ? { ...prev, ease_factor: clamped } : prev,
-    );
-    try {
-      const res = await authFetch(`/api/notes/${noteId}/ease-factor`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ease_factor: clamped }),
-      });
-      if (res.ok) {
-        await fetchData();
-      }
-    } catch (err) {
-      console.error("Error updating ease factor:", err);
     }
   };
 
@@ -1111,14 +1093,13 @@ export default function App() {
                 setRevisionCardInitialMode("note");
               }}
               onRefresh={fetchData}
-              onUpdateEaseFactor={handleUpdateEaseFactor}
               onRescheduleTask={handleRescheduleTask}
             />
           </Suspense>
         );
       })()}
 
-      {/* --- MODAL: COMPLETE WITH SM-2 RATING POPUP (Pattern C Only) --- */}
+      {/* --- MODAL: COMPLETE WITH FOUR-LEVEL GRADE POPUP (Pattern C Only) --- */}
       <ModalShell
         open={Boolean(completingTask)}
         tier="base"
@@ -1132,7 +1113,9 @@ export default function App() {
             <div className="flex justify-between items-center p-5 border-b border-zinc-200/75 bg-zinc-50/75">
               <div className="flex items-center space-x-2">
                 <Sparkles size={16} className="text-zinc-900" />
-                <h3 className="font-bold text-zinc-900 text-xs uppercase tracking-widest font-display">自我記憶熟練度打分</h3>
+                <h3 className="font-bold text-zinc-900 text-xs uppercase tracking-widest font-display">
+                  {lang === "zh-Hant" ? "這次記得多少？" : "How well did you recall it?"}
+                </h3>
               </div>
               <button
                 type="button"
@@ -1154,14 +1137,20 @@ export default function App() {
               </div>
 
               <div className="bg-zinc-50 border border-zinc-200/75 p-4 rounded-2xl text-[11px] text-zinc-600 leading-relaxed space-y-1">
-                <p className="font-bold text-zinc-800">如何選擇適合的分數？</p>
-                <p><strong>1 - 2分</strong>：完全忘記或答錯（系統將在明天重新排定複習）</p>
-                <p><strong>3分</strong>：想很久才勉強答對（臨界熟悉，需經常複習）</p>
-                <p><strong>4 - 5分</strong>：毫無難度且能立刻完美作答（間隔將倍數放大）</p>
+                {REVIEW_GRADES.map((g) => (
+                  <p key={g}>
+                    <strong>{g} {reviewGradeLabel(g, lang)}</strong>：{reviewGradeHint(g, lang)}
+                  </p>
+                ))}
+                <p className="text-zinc-400">
+                  {lang === "zh-Hant"
+                    ? "FSRS 依評分排下次複習，最長 180 天，之後繼續輪替。"
+                    : "FSRS schedules the next review from your grade (max 180 days, then keeps rotating)."}
+                </p>
               </div>
 
-              <div className="grid grid-cols-5 gap-2.5 pt-2">
-                {[1, 2, 3, 4, 5].map((ratingVal) => (
+              <div className="grid grid-cols-4 gap-2.5 pt-2">
+                {REVIEW_GRADES.map((ratingVal) => (
                   <button
                     key={ratingVal}
                     type="button"
@@ -1178,7 +1167,7 @@ export default function App() {
                         completingRating === ratingVal ? "text-zinc-300" : "text-zinc-400"
                       }`}
                     >
-                      {ratingVal === 1 ? "完全忘" : ratingVal === 3 ? "勉強對" : ratingVal === 5 ? "超流暢" : "分數"}
+                      {reviewGradeLabel(ratingVal, lang)}
                     </span>
                   </button>
                 ))}

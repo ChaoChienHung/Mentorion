@@ -35,7 +35,7 @@
     - **Scope:** SQLite FTS5 全文搜尋取代 Python 端全文掃描；獨立題去重加入 `prompt_hash` 精確比對並縮小 Jaccard 候選範圍；前端長列表改虛擬捲動或分頁器避免累積大量 DOM/KaTeX 節點。
     - **Acceptance:** 搜尋與去重不再全表載入 Python 記憶體；補上對應測試與效能基準驗證（目標 10 萬題維持流暢）。
 - [ ] **P3** 進階複習統計可視化
-  - **Scope:** 遺忘曲線、SM-2 間隔分布、弱項分類熱圖。
+  - **Scope:** 遺忘曲線、FSRS 間隔與熟練度分布、弱項分類熱圖。
   - **Acceptance:** 統計資料由後端聚合，前端只負責呈現。
 - [ ] **P3** 匯出 Anki `.apkg`
   - **Context:** CSV 與 Markdown 考卷已完成（見 `REVIEW.md` 2026-12-14）；`.apkg` 需要新依賴（如 genanki），開工前確認。
@@ -45,7 +45,7 @@
 ## Author-driven
 
 - [ ] **P1** Library 外接筆記排程策略微調
-  - **Decision needed:** 外接筆記如何（手動或條件式）進入 SM-2 Pattern A/B/C。
+  - **Decision needed:** 外接筆記如何（手動或條件式）進入 Pattern A/B/C 排程。
   - **Acceptance:** 策略確定且外部庫保持只讀。
 - [ ] **P2** Google Calendar 雙向同步完善
   - **Decision needed:** 目前已有基礎匯出／連接主控台；後續自動 sync 的範圍與衝突處理策略。

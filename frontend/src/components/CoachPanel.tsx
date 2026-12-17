@@ -79,7 +79,8 @@ interface RescheduleMove {
 interface LeechNoteItem {
   note_id: number;
   title: string;
-  ease_factor: number;
+  difficulty?: number | null;
+  mastery_level?: number;
   repetitions: number;
   reason: string;
 }
@@ -1068,7 +1069,8 @@ export function CoachPanel({ notes, lang, onRefreshData }: CoachPanelProps) {
                         <span className="text-zinc-500 ml-2">{n.reason}</span>
                       </div>
                       <span className="font-mono text-zinc-500 shrink-0">
-                        Ease {n.ease_factor.toFixed(2)}
+                        {typeof n.difficulty === "number" ? `D ${n.difficulty.toFixed(1)} · ` : ""}
+                        {zh ? "熟練度" : "Mastery"} {n.mastery_level ?? 0}/6
                       </span>
                     </div>
                   ))}

@@ -1,5 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Archive,
+  ArchiveRestore,
   ArrowLeft,
   ChevronDown,
   Download,
@@ -24,8 +26,10 @@ import type {
   QuestionBankListResponse,
   QuestionBankMasteryFilter,
   QuestionBankSort,
+  QuestionBankStatusFilter,
   QuestionMasteryItem,
   QuizQuestion,
+  ReviewStatus,
 } from "../types";
 import { useActionNotify } from "../hooks/useActionNotify";
 import { useDelayedLoading } from "../hooks/useDelayedLoading";
@@ -57,6 +61,7 @@ interface Filters {
   link: QuestionBankLinkFilter;
   type: string;
   mastery: QuestionBankMasteryFilter;
+  status: QuestionBankStatusFilter;
   sort: QuestionBankSort;
 }
 
@@ -66,6 +71,7 @@ const DEFAULT_FILTERS: Filters = {
   link: "all",
   type: "",
   mastery: "all",
+  status: "active",
   sort: "newest",
 };
 
@@ -85,6 +91,7 @@ function buildQuery(filters: Filters, search: string): string {
   if (filters.link !== "all") params.set("link", filters.link);
   if (filters.type) params.append("type", filters.type);
   if (filters.mastery !== "all") params.set("mastery", filters.mastery);
+  if (filters.status !== "all") params.set("status", filters.status);
   if (filters.sort !== "newest") params.set("sort", filters.sort);
   if (search.trim()) params.set("q", search.trim());
   const qs = params.toString();
@@ -247,6 +254,12 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
     { value: "mastered", label: zh ? "精熟 (4–5)" : "Mastered (4–5)" },
     { value: "learned", label: zh ? "已熟練 (6)" : "Learned (6)" },
   ];
+  const archivedCount = data?.facets.archived_count ?? 0;
+  const statusOptions = [
+    { value: "active", label: zh ? "複習中" : "In review" },
+    { value: "archived", label: zh ? `封存 (${archivedCount})` : `Archived (${archivedCount})` },
+    { value: "all", label: zh ? "全部狀態" : "Any status" },
+  ];
   const sortOptions = [
     { value: "newest", label: zh ? "最新建立" : "Newest" },
     { value: "oldest", label: zh ? "最早建立" : "Oldest" },
@@ -339,6 +352,27 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
       return zh ? `已將 ${res.updated_count} 題移到「${category}」` : `Moved ${res.updated_count} to "${category}"`;
     });
 
+  const submitStatus = (ids: string[], status: ReviewStatus) =>
+    runAction(async () => {
+      const res = await postJson("/api/questions/batch/status", { question_ids: ids, status });
+      return status === "archived"
+        ? zh
+          ? `已封存 ${res.updated_count} 題（不進題目池，熟練度保留）`
+          : `Archived ${res.updated_count} question(s); mastery kept`
+        : zh
+          ? `已將 ${res.updated_count} 題改回複習中`
+          : `Moved ${res.updated_count} question(s) back to review`;
+    });
+
+  // Rows are memoized: keep the callback stable and call the latest submitStatus through a ref.
+  const submitStatusRef = useRef(submitStatus);
+  useEffect(() => {
+    submitStatusRef.current = submitStatus;
+  });
+  const toggleArchive = useCallback((entry: QuestionBankEntry) => {
+    if (!entry.question.id) return;
+    void submitStatusRef.current([entry.question.id], entry.question.status === "archived" ? "active" : "archived");
+  }, []);
   const submitDelete = (ids: string[]) =>
     runAction(async () => {
       const res = await postJson("/api/questions/batch/delete", { question_ids: ids });
@@ -531,6 +565,15 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
           </div>
           <div className="grow basis-[8rem] min-w-0">
             <CustomSelect
+              value={filters.status}
+              options={statusOptions}
+              onChange={(v) => patchFilters({ status: v as QuestionBankStatusFilter })}
+              ariaLabel={zh ? "複習狀態" : "Review status"}
+              size="sm"
+            />
+          </div>
+          <div className="grow basis-[8rem] min-w-0">
+            <CustomSelect
               value={filters.sort}
               options={sortOptions}
               onChange={(v) => patchFilters({ sort: v as QuestionBankSort })}
@@ -611,6 +654,7 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
                 onEdit={editQuestion}
                 onLinks={editLinks}
                 onDelete={deleteQuestion}
+                onToggleArchive={toggleArchive}
                 onFilterNote={filterByNote}
               />
             ))}
@@ -657,6 +701,16 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
               icon={<Link2 size={13} />}
               label={zh ? "筆記連結" : "Links"}
               onClick={() => setPending({ kind: "links", ids: selectedIds, initial: [], batch: true })}
+            />
+            <BatchButton
+              icon={<Archive size={13} />}
+              label={zh ? "封存" : "Archive"}
+              onClick={() => void submitStatus(selectedIds, "archived")}
+            />
+            <BatchButton
+              icon={<ArchiveRestore size={13} />}
+              label={zh ? "取消封存" : "Unarchive"}
+              onClick={() => void submitStatus(selectedIds, "active")}
             />
             <BatchButton
               icon={<Trash2 size={13} />}
@@ -855,6 +909,7 @@ const QuestionRow = memo(function QuestionRow({
   onEdit,
   onLinks,
   onDelete,
+  onToggleArchive,
   onFilterNote,
 }: {
   entry: QuestionBankEntry;
@@ -866,6 +921,7 @@ const QuestionRow = memo(function QuestionRow({
   onEdit: (entry: QuestionBankEntry) => void;
   onLinks: (entry: QuestionBankEntry) => void;
   onDelete: (entry: QuestionBankEntry) => void;
+  onToggleArchive: (entry: QuestionBankEntry) => void;
   onFilterNote: (noteId: number) => void;
 }) {
   const zh = lang === "zh-Hant";
@@ -873,10 +929,16 @@ const QuestionRow = memo(function QuestionRow({
   const id = q.id || "";
   const mastery = getMasteryDotMeta(entry.mastery_score ?? undefined, lang);
   const difficulty = typeof q.difficulty === "number" && q.difficulty >= 1 ? q.difficulty : null;
+  const archived = q.status === "archived";
   const actions = (
     <>
       <IconButton label={zh ? "編輯" : "Edit"} onClick={() => onEdit(entry)} icon={<Pencil size={14} />} />
       <IconButton label={zh ? "筆記連結" : "Links"} onClick={() => onLinks(entry)} icon={<Link2 size={14} />} />
+      <IconButton
+        label={archived ? (zh ? "取消封存" : "Unarchive") : zh ? "封存" : "Archive"}
+        onClick={() => onToggleArchive(entry)}
+        icon={archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+      />
       <IconButton label={zh ? "刪除" : "Delete"} onClick={() => onDelete(entry)} icon={<Trash2 size={14} />} danger />
     </>
   );
@@ -929,6 +991,12 @@ const QuestionRow = memo(function QuestionRow({
               <span className={`w-1.5 h-1.5 rounded-full ${mastery.dotClass}`} />
               {mastery.label}
             </span>
+            {archived && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-200 text-zinc-700 font-medium">
+                <Archive size={10} />
+                {zh ? "封存" : "Archived"}
+              </span>
+            )}
             {entry.linked_notes.length > 0 ? (
               entry.linked_notes.map((n) => (
                 <button
@@ -970,6 +1038,11 @@ const QuestionRow = memo(function QuestionRow({
               {zh
                 ? `作答 ${entry.attempts} 次 · 答對 ${entry.correct_count} 次`
                 : `${entry.attempts} attempts · ${entry.correct_count} correct`}
+              {entry.next_review_date
+                ? zh
+                  ? ` · 下次複習 ${entry.next_review_date}`
+                  : ` · next review ${entry.next_review_date}`
+                : ""}
             </p>
           )}
         </div>

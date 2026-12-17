@@ -21,6 +21,7 @@ from backend.app.domain.question_bank import (
     import_legacy_question_bank,
     verify_question_links,
 )
+from backend.app.domain import fsrs
 from backend.app.main import app
 from backend.app.domain.quiz_engine import grade_essay_via_function_calling
 from backend.app.schemas.quiz import MCQQuestion, ShortEssayQuestion
@@ -332,36 +333,35 @@ def test_fill_in_blank_accept_adds_alias_and_corrects_mastery(tmp_path, monkeypa
         assert create_res.status_code == 201
         qid = create_res.json()["question"]["id"]
 
-        # Seed prior mastery=2 via 2 correct attempts
-        for _ in range(2):
-            r = client.post(
-                "/api/questions/attempt",
-                json={"note_id": note_id, "question_id": qid, "difficulty_stars": 3, "is_correct": True},
-            )
-            assert r.status_code == 200
-        assert r.json()["mastery_score"] == 2
-
-        # Wrong attempt drops mastery from 2 -> 1
+        # One right answer (grade 3), then a wrong one (grade 1) on the same day.
+        right = client.post(
+            "/api/questions/attempt",
+            json={"note_id": note_id, "question_id": qid, "difficulty_stars": 3, "is_correct": True},
+        )
+        assert right.json()["mastery_score"] == 2
         wrong = client.post(
             "/api/questions/attempt",
             json={"note_id": note_id, "question_id": qid, "difficulty_stars": 3, "is_correct": False},
         )
         assert wrong.status_code == 200
-        assert wrong.json()["mastery_score"] == 1
-        assert wrong.json()["attempts"] == 3
+        assert wrong.json()["attempts"] == 2
 
-        # Accept user's blanks: "A" already normalizes to "$A$" (not duplicated), "log Q" is appended as "|log Q"
-        acc = client.post(
-            f"/api/questions/{qid}/blanks/accept",
-            json={"user_blanks": ["A", "log Q"], "previous_mastery_score": 2},
-        )
+        # 「算我答對」: "A" already normalizes to "$A$" (not duplicated), "log Q" is appended as "|log Q";
+        # the wrong attempt is re-graded as 記得 (3) from the state it started from.
+        acc = client.post(f"/api/questions/{qid}/blanks/accept", json={"user_blanks": ["A", "log Q"]})
         assert acc.status_code == 200
         body = acc.json()
         assert body["added_aliases"] == ["log Q"]
         assert body["question"]["blanks"] == ["$A$", "log-Q|log Q"]
-        assert body["mastery"]["mastery_score"] == 3
-        assert body["mastery"]["attempts"] == 3
-        assert body["mastery"]["correct_count"] == 3
+        expected = fsrs.next_memory(fsrs.init_memory(3), 0, 3)
+        assert body["mastery"]["stability"] == expected.stability
+        assert body["mastery"]["mastery_score"] == fsrs.mastery_level(expected)
+        assert body["mastery"]["attempts"] == 2
+        assert body["mastery"]["correct_count"] == 2
+
+        # Accepting again changes nothing: the latest attempt already counts as right.
+        again = client.post(f"/api/questions/{qid}/blanks/accept", json={"user_blanks": ["A", "log Q"]}).json()
+        assert again["mastery"]["stability"] == expected.stability
 
         db = TestingSessionLocal()
         try:
@@ -373,7 +373,7 @@ def test_fill_in_blank_accept_adds_alias_and_corrects_mastery(tmp_path, monkeypa
             )
             assert latest is not None and latest.is_correct is True
             m = db.query(DBQuestionMastery).filter(DBQuestionMastery.question_id == qid).first()
-            assert m is not None and m.mastery_score == 3
+            assert m is not None and m.stability == expected.stability
         finally:
             db.close()
     finally:

@@ -162,13 +162,13 @@ export function StatsView({
 
         <div className="bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
           <span className="text-xs text-zinc-500 font-semibold block">
-            {lang === "zh-Hant" ? "已完成系列" : "Completed Series"}
+            {lang === "zh-Hant" ? "已熟練筆記" : "Learned Notes"}
           </span>
           <p className="text-4xl font-semibold font-mono text-zinc-950">
             {displayStats?.completedSeries || 0}
           </p>
           <span className="text-xs text-zinc-400 block">
-            {lang === "zh-Hant" ? "已達 365 天門檻" : "Graduated ≥ 365d"}
+            {lang === "zh-Hant" ? "熟練度 6／6（含舊制畢業）" : "Mastery 6/6 (incl. legacy graduated)"}
           </span>
         </div>
 

@@ -300,7 +300,7 @@ export function NewTaskView({
                 options={[
                   { value: "A", label: "Pattern A · 2ⁿ days (1, 2, 4, 8…)" },
                   { value: "B", label: "Pattern B · 3ⁿ days (1, 3, 9, 27…)" },
-                  { value: "C", label: "Pattern C · SM-2 Adaptive" },
+                  { value: "C", label: "Pattern C · FSRS Adaptive" },
                 ]}
               />
             </div>

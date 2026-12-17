@@ -4,7 +4,8 @@ import type { MentorionLang } from "../i18n";
 import type { QuestionMasteryItem, QuizQuestion } from "../types";
 import { formatQuizDuration } from "../utils/date";
 import { getMasteryDotMeta } from "../utils/questionMeta";
-import { computeSuggestedSm2Rating } from "../utils/quizSelection";
+import { computeSuggestedRating } from "../utils/quizSelection";
+import { reviewGradeLabel } from "../utils/reviewGrades";
 import { QuizProgressNav, type QuizProgressItem } from "./QuizProgressNav";
 
 interface QuizSessionSummaryBarProps {
@@ -71,7 +72,7 @@ export function QuizSessionSummaryBar({
   const answeredQuestions = entries
     .map(([rawIdx]) => displayedQuestions[Number(rawIdx)])
     .filter((item): item is QuizQuestion => Boolean(item));
-  const sm2Suggestion = computeSuggestedSm2Rating({
+  const suggestion = computeSuggestedRating({
     correctCount,
     answeredQuestions,
     allQuestions: displayedQuestions,
@@ -79,28 +80,29 @@ export function QuizSessionSummaryBar({
     timeLimitSeconds,
     paceTargets,
   });
-  const accuracyPct = sm2Suggestion.accuracyPct;
-  const accuracyDenominator = sm2Suggestion.accuracyDenominator;
-  const suggestedRating = sm2Suggestion.rating;
-  const timingNote = sm2Suggestion.countsUnansweredAsWrong
+  const accuracyPct = suggestion.accuracyPct;
+  const accuracyDenominator = suggestion.accuracyDenominator;
+  const suggestedRating = suggestion.rating;
+  const suggestedLabel = `${suggestedRating} ${reviewGradeLabel(suggestedRating, lang)}`;
+  const timingNote = suggestion.countsUnansweredAsWrong
     ? zh
       ? "限時未答計分"
       : "Timed: skipped counted"
-    : sm2Suggestion.isTightLimit
+    : suggestion.isTightLimit
       ? zh
         ? "限時較緊 · 依已作答計分"
         : "Tight limit · answered only"
       : null;
   const paceTag =
-    sm2Suggestion.pacePenalty > 0
-      ? sm2Suggestion.paceTier === "overtime"
+    suggestion.pacePenalty > 0
+      ? suggestion.paceTier === "overtime"
         ? zh
-          ? `超時 -${sm2Suggestion.pacePenalty}`
-          : `Overtime -${sm2Suggestion.pacePenalty}`
+          ? `超時 -${suggestion.pacePenalty}`
+          : `Overtime -${suggestion.pacePenalty}`
         : zh
-          ? `節奏偏慢 -${sm2Suggestion.pacePenalty}`
-          : `Slow -${sm2Suggestion.pacePenalty}`
-      : sm2Suggestion.paceTier === "fast" && sm2Suggestion.avgSecondsPerQuestion > 0
+          ? `節奏偏慢 -${suggestion.pacePenalty}`
+          : `Slow -${suggestion.pacePenalty}`
+      : suggestion.paceTier === "fast" && suggestion.avgSecondsPerQuestion > 0
         ? zh
           ? "流暢"
           : "Fluent"
@@ -124,18 +126,18 @@ export function QuizSessionSummaryBar({
           <span
             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-zinc-200 bg-white text-zinc-700"
             title={
-              sm2Suggestion.avgSecondsPerQuestion > 0
+              suggestion.avgSecondsPerQuestion > 0
                 ? zh
-                  ? `總計 ${formatQuizDuration(elapsedSeconds)} · 平均每題 ${sm2Suggestion.avgSecondsPerQuestion} 秒`
-                  : `Total ${formatQuizDuration(elapsedSeconds)} · Avg ${sm2Suggestion.avgSecondsPerQuestion}s/q`
+                  ? `總計 ${formatQuizDuration(elapsedSeconds)} · 平均每題 ${suggestion.avgSecondsPerQuestion} 秒`
+                  : `Total ${formatQuizDuration(elapsedSeconds)} · Avg ${suggestion.avgSecondsPerQuestion}s/q`
                 : undefined
             }
           >
             <Clock size={11} />
             <span>
               {formatQuizDuration(elapsedSeconds)}
-              {sm2Suggestion.avgSecondsPerQuestion > 0
-                ? ` · ${sm2Suggestion.avgSecondsPerQuestion}s/${zh ? "題" : "q"}`
+              {suggestion.avgSecondsPerQuestion > 0
+                ? ` · ${suggestion.avgSecondsPerQuestion}s/${zh ? "題" : "q"}`
                 : ""}
             </span>
           </span>
@@ -143,15 +145,15 @@ export function QuizSessionSummaryBar({
             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-zinc-200 bg-white text-zinc-800"
             title={
               zh
-                ? `依正確率 ${accuracyPct}%（基準 ${sm2Suggestion.baseRating}/5）與平均每題 ${sm2Suggestion.avgSecondsPerQuestion} 秒綜合評估`
-                : `Based on ${accuracyPct}% accuracy (base ${sm2Suggestion.baseRating}/5) and ${sm2Suggestion.avgSecondsPerQuestion}s/q pace`
+                ? `依正確率 ${accuracyPct}%（基準 ${suggestion.baseRating}/4）與平均每題 ${suggestion.avgSecondsPerQuestion} 秒綜合評估`
+                : `Based on ${accuracyPct}% accuracy (base ${suggestion.baseRating}/4) and ${suggestion.avgSecondsPerQuestion}s/q pace`
             }
           >
-            <span>{`SM-2: ${suggestedRating}/5`}</span>
+            <span>{zh ? `建議 ${suggestedLabel}` : `Suggested ${suggestedLabel}`}</span>
             {paceTag && (
               <span
                 className={`px-1 py-0.5 rounded text-[10px] font-sans font-medium leading-none ${
-                  sm2Suggestion.pacePenalty > 0
+                  suggestion.pacePenalty > 0
                     ? "bg-amber-100 text-amber-800"
                     : "bg-emerald-100 text-emerald-800"
                 }`}
@@ -237,18 +239,18 @@ export function QuizSessionSummaryBar({
           <span
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-300 bg-white text-zinc-700"
             title={
-              sm2Suggestion.avgSecondsPerQuestion > 0
+              suggestion.avgSecondsPerQuestion > 0
                 ? zh
-                  ? `總計 ${formatQuizDuration(elapsedSeconds)} · 平均每題 ${sm2Suggestion.avgSecondsPerQuestion} 秒`
-                  : `Total ${formatQuizDuration(elapsedSeconds)} · Avg ${sm2Suggestion.avgSecondsPerQuestion}s/q`
+                  ? `總計 ${formatQuizDuration(elapsedSeconds)} · 平均每題 ${suggestion.avgSecondsPerQuestion} 秒`
+                  : `Total ${formatQuizDuration(elapsedSeconds)} · Avg ${suggestion.avgSecondsPerQuestion}s/q`
                 : undefined
             }
           >
             <Clock size={11} />
             <span>
               {formatQuizDuration(elapsedSeconds)}
-              {sm2Suggestion.avgSecondsPerQuestion > 0
-                ? ` · ${sm2Suggestion.avgSecondsPerQuestion}s/${zh ? "題" : "q"}`
+              {suggestion.avgSecondsPerQuestion > 0
+                ? ` · ${suggestion.avgSecondsPerQuestion}s/${zh ? "題" : "q"}`
                 : ""}
             </span>
           </span>
@@ -256,17 +258,17 @@ export function QuizSessionSummaryBar({
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-zinc-300 bg-white text-zinc-800"
             title={
               zh
-                ? `依正確率 ${accuracyPct}%（基準 ${sm2Suggestion.baseRating}/5）與平均每題 ${sm2Suggestion.avgSecondsPerQuestion} 秒綜合評估`
-                : `Based on ${accuracyPct}% accuracy (base ${sm2Suggestion.baseRating}/5) and ${sm2Suggestion.avgSecondsPerQuestion}s/q pace`
+                ? `依正確率 ${accuracyPct}%（基準 ${suggestion.baseRating}/4）與平均每題 ${suggestion.avgSecondsPerQuestion} 秒綜合評估`
+                : `Based on ${accuracyPct}% accuracy (base ${suggestion.baseRating}/4) and ${suggestion.avgSecondsPerQuestion}s/q pace`
             }
           >
             <span>
-              {zh ? `建議 SM-2: ${suggestedRating}/5` : `Suggested: ${suggestedRating}/5`}
+              {zh ? `建議評分 ${suggestedLabel}` : `Suggested ${suggestedLabel}`}
             </span>
             {paceTag && (
               <span
                 className={`px-1.5 py-0.5 rounded text-[10px] font-sans font-medium ${
-                  sm2Suggestion.pacePenalty > 0
+                  suggestion.pacePenalty > 0
                     ? "bg-amber-100 text-amber-800"
                     : "bg-emerald-100 text-emerald-800"
                 }`}
@@ -377,8 +379,8 @@ export function QuizSessionSummaryBar({
       ) : (
         <p className="text-xs text-zinc-600 pt-1 border-t border-zinc-200">
           {zh
-            ? `已依本次作答正確率（${accuracyPct}%${timingNote ? `，${timingNote}` : ""}）與平均作答節奏（${sm2Suggestion.avgSecondsPerQuestion} 秒/題）自動帶入下方 SM-2 建議評分（${suggestedRating} / 5），可直接微調並完成本次複習。`
-            : `Suggested SM-2 rating (${suggestedRating} / 5) from ${accuracyPct}% accuracy${timingNote ? ` (${timingNote})` : ""} and ${sm2Suggestion.avgSecondsPerQuestion}s/q pace has been pre-filled below.`}
+            ? `已依本次作答正確率（${accuracyPct}%${timingNote ? `，${timingNote}` : ""}）與平均作答節奏（${suggestion.avgSecondsPerQuestion} 秒/題）自動帶入下方建議評分（${suggestedLabel}），可直接改選並完成本次複習。`
+            : `Suggested grade (${suggestedLabel}) from ${accuracyPct}% accuracy${timingNote ? ` (${timingNote})` : ""} and ${suggestion.avgSecondsPerQuestion}s/q pace has been pre-filled below.`}
         </p>
       )}
     </div>

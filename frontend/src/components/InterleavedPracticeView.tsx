@@ -31,7 +31,7 @@ export function InterleavedPracticeView({
   const todayStr = toLocalDateStr();
 
   const notesWithQuestions = useMemo(
-    () => notes.filter((n) => (n.question_ids?.length ?? 0) > 0),
+    () => notes.filter((n) => n.status !== "archived" && (n.question_ids?.length ?? 0) > 0),
     [notes],
   );
 
@@ -380,7 +380,7 @@ export function InterleavedPracticeView({
                             includeUnlinked ? "bg-white/15 text-white" : "bg-zinc-100 text-zinc-700"
                           }`}
                         >
-                          SM-2
+                          FSRS
                         </span>
                       </div>
                     </div>
@@ -423,7 +423,7 @@ export function InterleavedPracticeView({
                     ? "2ⁿ"
                     : effPattern === "B"
                       ? "3ⁿ"
-                      : "SM-2";
+                      : "FSRS";
                 const qCount = note.question_ids?.length ?? 0;
 
                 return (

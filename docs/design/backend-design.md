@@ -67,7 +67,7 @@ Currently, it returns the full `Note` object, mainly because the `success` flag 
   - **背景與問題**：使用者希望以專業且免設定 API Key 也能運作的方式整理學習筆記（含 `->` 因果推導鏈與可選題目），且過去以三反引號包裹 Markdown 時，一旦內文包含程式碼區塊便會提前閉合外框，迫使舊版 Prompt 禁止使用標題、粗體與標準程式碼區塊。
   - **決策與取捨**：實作雙軌流程（`backend/app/schemas/note_ai.py`、`backend/app/domain/note_synthesizer.py`）——有 API Key 時透過 `BaseLLMProvider` 呼叫 `submit_structured_note` tool；無 Key 或慣用瀏覽器端 LLM 時走不呼叫模型的 Prompt Bridge（`POST /api/library/notes/ai-prompt` + `/ai-parse`）。Prompt Bridge 統一改用四反引號（````` ````markdown `````）外框與可選 `<!-- mentorion-questions -->` JSON 區塊，得以完整保留真實 Markdown／LaTeX 語法並向下相容三反引號；題目生成支援獨立 `question_language`，且與出題引擎共用 `quiz_engine._question_rules` 避免規則分叉。
 - **AI 筆記整理的事實查核（Fact-Check）**：
-  - **背景與問題**：原始素材（課堂筆記、對話紀錄）可能含錯誤或過時資訊 -> 若 LLM 只做「零遺漏重組」會把錯誤原封不動寫進筆記與題目 -> SM-2 反而強化錯誤記憶。
+  - **背景與問題**：原始素材（課堂筆記、對話紀錄）可能含錯誤或過時資訊 -> 若 LLM 只做「零遺漏重組」會把錯誤原封不動寫進筆記與題目 -> 間隔重複反而強化錯誤記憶。
   - **決策與取捨**：兩條路徑共用「先查核、再整理」原則（`note_synthesizer._FACT_CHECK_RULES_ZH/EN`），請求欄位 `fact_check` 預設 `true`。Prompt Bridge 只能以指示要求外部 LLM「先依既有知識、不確定再上網查」（瀏覽器端 ChatGPT／Gemini／Claude 多具搜尋能力）。LLM API 路徑因 Gemini 無法在同一請求同時使用 Google Search grounding 與強制 function calling -> 採兩階段：`_run_grounded_fact_check()`（grounded，回 `NO_ISSUES` 或 `原敘述 -> 修正 -> 依據`）-> 報告與來源注入 `submit_structured_note` 呼叫。代價是多一次 LLM 呼叫的延遲／費用；查核失敗只寫入 `warnings` 不阻擋生成；OpenAI／Anthropic 目前無 web search 能力，僅依內建知識校對並提示人工複核。修正項目以筆記末 `## 查核與勘誤` 小節透明呈現，內文只寫正確版本。
 - **Python 3.12 / Pydantic v2 / FastAPI 棄用 API 清理**：
   - **決策**：`user.py` 改用 `ConfigDict(from_attributes=True)`、`main.py` 以 `lifespan` 取代 `@app.on_event("startup")`、`security.py` 與 `dependencies.py` 改用 `datetime.now(timezone.utc)`、`setup.cfg` 明確鎖定 `asyncio_default_fixture_loop_scope = function`，消除版本升級警告。

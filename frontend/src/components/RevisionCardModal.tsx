@@ -15,6 +15,8 @@ import type { Note, QuestionMasteryItem, Task } from "../types";
 import type { MentorionLang } from "../i18n";
 import { formatQuizDuration, toLocalDateStr } from "../utils/date";
 import { renderMentorionMarkdown } from "../utils/markdown";
+import { REVIEW_GRADES, reviewGradeHint, reviewGradeLabel, type ReviewGrade } from "../utils/reviewGrades";
+import { getMasteryDotMeta } from "../utils/questionMeta";
 import {
   QuizPanel,
   type QuizHudState,
@@ -38,7 +40,6 @@ interface RevisionCardModalProps {
   onAnchorOptionChange: (opt: "A" | "B") => void;
   onClose: () => void;
   onRefresh: () => Promise<void>;
-  onUpdateEaseFactor?: (noteId: number, nextEf: number) => Promise<void>;
   /** Move this pending task to another day (past dates allowed). Returns an error message or null. */
   onRescheduleTask?: (taskId: number, isoDate: string) => Promise<string | null>;
 }
@@ -58,10 +59,10 @@ export function RevisionCardModal({
   const zh = lang === "zh-Hant";
   const { notifySuccess, notifyError } = useActionNotify();
   const [mode, setMode] = useState<"note" | "setup" | "quiz">(initialMode);
-  const [scheduleMode, setScheduleMode] = useState<"sm2" | "custom">("sm2");
+  const [scheduleMode, setScheduleMode] = useState<"grade" | "custom">("grade");
   const [customDays, setCustomDays] = useState<number>(7);
-  const ef = task.ease_factor || note.ease_factor || 2.5;
-  const [rating, setRating] = useState<number>(4);
+  const [rating, setRating] = useState<ReviewGrade>(3);
+  const masteryMeta = getMasteryDotMeta(task.mastery_level ?? note.mastery_level ?? 0, lang);
   const [submitting, setSubmitting] = useState(false);
 
   // Owned questions & mastery loaded for this note
@@ -179,8 +180,8 @@ export function RevisionCardModal({
     }
   };
 
-  // Mark THIS task completed with SM-2 rating (0-5) and auto-schedule next review
-  const handleCompleteWithSm2 = async () => {
+  // Mark THIS task completed with a four-level grade; the backend schedules the next review
+  const handleCompleteWithGrade = async () => {
     if (submitting) return;
     setSubmitting(true);
     setErrorMsg(null);
@@ -268,33 +269,22 @@ export function RevisionCardModal({
     return (prev.completed_at || "").slice(0, 10) || "-";
   }, [seriesTasks, task.id, task.type, task.revision_number, task.prev_completed_at]);
 
-  const isGraduated =
-    Boolean(task.is_completed) &&
-    !seriesTasks.some((t) => t.id !== task.id && !t.is_completed) &&
-    !note.next_review_date &&
-    (task.interval_days || note.interval_days || 0) >= 365;
-
   // 3. Next scheduled date (shown when this task is already completed)
   const nextScheduledDisplay = useMemo(() => {
     const upcoming = seriesTasks
       .filter((t) => t.id !== task.id && !t.is_completed)
       .sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date));
     if (upcoming.length > 0) return upcoming[0].scheduled_date;
-    if (isGraduated) return zh ? "已完成排程" : "Graduated";
     return note.next_review_date || "-";
-  }, [seriesTasks, task.id, note.next_review_date, isGraduated, zh]);
-
-  const SM2_HINTS = zh
-    ? ["完全遺忘", "幾乎忘記", "模糊有印象", "吃力想起", "稍作思考想起", "輕鬆精熟"]
-    : ["Blackout", "Barely recalled", "Familiar gap", "Hard recall", "Good recall", "Mastered"];
+  }, [seriesTasks, task.id, note.next_review_date]);
 
   const CUSTOM_INTERVALS = [
     { days: 1, label: "+1d" },
     { days: 3, label: "+3d" },
     { days: 7, label: "+7d" },
     { days: 21, label: "+21d" },
-    { days: 80, label: "+80d" },
-    { days: 240, label: "+240d" },
+    { days: 90, label: "+90d" },
+    { days: 180, label: "+180d" },
   ];
 
   const patternLabel =
@@ -306,8 +296,8 @@ export function RevisionCardModal({
         ? zh
           ? "3ⁿ 階級"
           : "3ⁿ"
-        : "SM-2";
-  const effectiveScheduleMode = note.pattern === "C" ? scheduleMode : "sm2";
+        : "FSRS";
+  const effectiveScheduleMode = note.pattern === "C" ? scheduleMode : "grade";
   const isStagePattern = note.pattern === "A" || note.pattern === "B";
 
   const renderCompletionFooter = () => (
@@ -330,7 +320,7 @@ export function RevisionCardModal({
             <button
               type="button"
               disabled={submitting}
-              onClick={() => void handleCompleteWithSm2()}
+              onClick={() => void handleCompleteWithGrade()}
               className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
             >
               {submitting ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
@@ -340,46 +330,43 @@ export function RevisionCardModal({
         </div>
       ) : (
         <>
-          {effectiveScheduleMode === "sm2" ? (
+          {effectiveScheduleMode === "grade" ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-zinc-900">
-                  {zh ? "本次掌握度" : "Session Recall"}
+                  {zh ? "本次評分" : "Session Grade"}
                 </span>
-                <span className="text-xs font-mono text-zinc-500">
-                  {rating} / 5 · {SM2_HINTS[rating]}
+                <span className="text-xs text-zinc-500">
+                  {reviewGradeLabel(rating, lang)} · {reviewGradeHint(rating, lang)}
                 </span>
               </div>
-              {isStagePattern && (
-                <p className="text-[11px] font-mono text-zinc-400">
-                  {zh
-                    ? "0 重設 · 1 降階 · 2–3 維持 · 4–5 升階"
-                    : "0 reset · 1 back · 2–3 stay · 4–5 up"}
-                </p>
-              )}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] font-medium text-zinc-400 px-0.5">
-              <span>{zh ? "← 完全遺忘" : "← Blackout"}</span>
-              <span>{zh ? "完全精熟 →" : "Mastered →"}</span>
-            </div>
-            <div className="grid grid-cols-6 gap-2">
-              {[0, 1, 2, 3, 4, 5].map((score) => (
-                <button
-                  key={score}
-                  type="button"
-                  onClick={() => setRating(score)}
-                  title={SM2_HINTS[score]}
-                  className={`py-2 rounded-xl border text-xs font-mono font-semibold transition-colors cursor-pointer ${
-                    rating === score
-                      ? "bg-zinc-950 text-white border-zinc-950"
-                      : "bg-white text-zinc-700 border-zinc-200 hover:border-zinc-500"
-                  }`}
-                >
-                  {score}
-                </button>
-              ))}
-            </div>
-          </div>
+              <p className="text-[11px] font-mono text-zinc-400">
+                {isStagePattern
+                  ? zh
+                    ? "忘了 降一階 · 困難 維持 · 記得／簡單 升一階（最長 180 天）"
+                    : "Again: step back · Hard: stay · Good / Easy: step up (max 180 days)"
+                  : zh
+                    ? "FSRS 依評分與記憶狀態排下次複習（最長 180 天）"
+                    : "FSRS schedules the next review from this grade (max 180 days)"}
+              </p>
+              <div className="grid grid-cols-4 gap-2">
+                {REVIEW_GRADES.map((grade) => (
+                  <button
+                    key={grade}
+                    type="button"
+                    onClick={() => setRating(grade)}
+                    title={reviewGradeHint(grade, lang)}
+                    className={`py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                      rating === grade
+                        ? "bg-zinc-950 text-white border-zinc-950"
+                        : "bg-white text-zinc-700 border-zinc-200 hover:border-zinc-500"
+                    }`}
+                  >
+                    <span className="font-mono mr-1">{grade}</span>
+                    {reviewGradeLabel(grade, lang)}
+                  </button>
+                ))}
+              </div>
         </>
       ) : (
         <>
@@ -401,14 +388,14 @@ export function RevisionCardModal({
                 <input
                   type="number"
                   min={1}
-                  max={730}
+                  max={180}
                   value={customDays}
-                  onChange={(e) => setCustomDays(Math.max(1, Number(e.target.value) || 1))}
+                  onChange={(e) => setCustomDays(Math.min(180, Math.max(1, Number(e.target.value) || 1)))}
                   className="w-12 py-1 bg-transparent text-center font-mono text-xs font-semibold text-zinc-950 focus:outline-none border-x border-zinc-100"
                 />
                 <button
                   type="button"
-                  onClick={() => setCustomDays((d) => Math.min(730, d + 1))}
+                  onClick={() => setCustomDays((d) => Math.min(180, d + 1))}
                   className="px-2 py-1 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-950 transition-colors cursor-pointer"
                   aria-label="Increase days"
                 >
@@ -485,8 +472,8 @@ export function RevisionCardModal({
               type="button"
               disabled={submitting}
               onClick={() =>
-                void (effectiveScheduleMode === "sm2"
-                  ? handleCompleteWithSm2()
+                void (effectiveScheduleMode === "grade"
+                  ? handleCompleteWithGrade()
                   : handleQuickCompleteDays(customDays))
               }
               className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
@@ -497,7 +484,7 @@ export function RevisionCardModal({
                 <CheckCircle2 size={14} />
               )}
               <span>
-                {effectiveScheduleMode === "sm2"
+                {effectiveScheduleMode === "grade"
                   ? zh
                     ? "完成複習"
                     : "Complete"
@@ -545,11 +532,10 @@ export function RevisionCardModal({
                   {zh ? "已完成" : "Completed"}
                 </span>
               ) : null}
-              {isGraduated ? (
-                <span className="px-2 py-0.5 rounded-md bg-zinc-900 text-white text-[11px] font-medium">
-                  {zh ? "已畢業（完成長期排程）" : "Graduated"}
-                </span>
-              ) : null}
+              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-zinc-200 bg-white text-[11px] font-medium ${masteryMeta.textClass}`}>
+                <span className={`w-1.5 h-1.5 rounded-full ${masteryMeta.dotClass}`} />
+                {masteryMeta.label}
+              </span>
             </div>
             <h3 className="text-xl font-bold font-display text-zinc-950 leading-snug">
               {task.note_title}
@@ -605,10 +591,7 @@ export function RevisionCardModal({
                 {zh ? "間隔" : "Interval"}:{" "}
                 <strong className="text-zinc-800">{task.interval_days || note.interval_days || 0}d</strong>
               </span>
-              <span>·</span>
-              <span>
-                EF <strong className="text-zinc-800">{ef.toFixed(2)}</strong>
-              </span>
+
             </div>
           </div>
           <button
@@ -746,9 +729,9 @@ export function RevisionCardModal({
               <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-200/75 border border-zinc-200">
                 <button
                   type="button"
-                  onClick={() => setScheduleMode("sm2")}
+                  onClick={() => setScheduleMode("grade")}
                   className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                    scheduleMode === "sm2"
+                    scheduleMode === "grade"
                       ? "bg-zinc-950 text-white"
                       : "text-zinc-600 hover:text-zinc-950"
                   }`}
@@ -824,7 +807,7 @@ export function RevisionCardModal({
               />
             </div>
 
-            {/* Direct Completion Bar (SM-2 Rating OR Custom Interval) */}
+            {/* Direct Completion Bar (Four-level Grade OR Custom Interval) */}
             {renderCompletionFooter()}
           </div>
         )}
@@ -857,7 +840,7 @@ export function RevisionCardModal({
           </div>
         )}
 
-        {/* STAGE 3: ACTIVE RECALL QUIZ + SM-2 COMPLETION (kept mounted across Note switches) */}
+        {/* STAGE 3: ACTIVE RECALL QUIZ + GRADED COMPLETION (kept mounted across Note switches) */}
         {activeQuizSlice.length > 0 && (
           <div className={mode === "quiz" ? "px-6 pb-6 space-y-5" : "hidden"}>
             <div className="pt-4 flex items-center justify-between">
@@ -898,7 +881,7 @@ export function RevisionCardModal({
                 collapseQuestionsOnSubmit
                 onStatsChanged={onRefresh}
                 onSessionSubmitted={(summary) => {
-                  setRating(summary.suggestedRating);
+                  setRating(summary.suggestedRating as ReviewGrade);
                   setQuizSubmitted(true);
                 }}
                 onClose={() => setMode("note")}

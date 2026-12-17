@@ -116,7 +116,7 @@ def test_socratic_probe_hint_and_commit():
     commit_client = _mock_client(
         "commit_review_rating",
         {
-            "sm2_rating": 4,
+            "rating": 4,
             "summary": "Solid grasp after follow-up.",
             "strengths": ["explained variance scaling"],
             "missing_points": [],
@@ -131,7 +131,7 @@ def test_socratic_probe_hint_and_commit():
         client=commit_client,
     )
     assert r2.action == "commit"
-    assert r2.sm2_rating == 4
+    assert r2.rating == 4
 
 
 def test_diagnose_study_health_via_fc():
@@ -139,8 +139,8 @@ def test_diagnose_study_health_via_fc():
         "submit_weekly_diagnosis",
         {
             "headline": "2 notes need attention",
-            "diagnosis": "Clustering Foundations has a dropping ease factor.",
-            "leech_notes": [{"note_id": 1, "reason": "Ease factor dropped to 1.6"}],
+            "diagnosis": "Clustering Foundations has a high FSRS difficulty.",
+            "leech_notes": [{"note_id": 1, "reason": "Difficulty climbed to 8.9"}],
             "proposed_tasks": [
                 {"note_id": 1, "scheduled_date": "2026-11-27", "reason": "Reinforce weak points"}
             ],
@@ -148,7 +148,7 @@ def test_diagnose_study_health_via_fc():
     )
     res = diagnose_study_health_via_fc(
         notes_summary=[
-            {"id": 1, "title": "Clustering Foundations", "category": "AI", "ease_factor": 1.6, "repetitions": 1, "interval_days": 1}
+            {"id": 1, "title": "Clustering Foundations", "category": "AI", "pattern": "C", "difficulty": 8.9, "mastery_level": 1, "repetitions": 1, "interval_days": 1}
         ],
         overdue_count=2,
         deficit_points=2.0,
@@ -157,5 +157,6 @@ def test_diagnose_study_health_via_fc():
     )
     assert len(res.leech_notes) == 1
     assert res.leech_notes[0].title == "Clustering Foundations"
+    assert (res.leech_notes[0].difficulty, res.leech_notes[0].mastery_level) == (8.9, 1)
     assert len(res.proposed_tasks) == 1
     assert res.proposed_tasks[0].scheduled_date == "2026-11-27"

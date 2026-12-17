@@ -14,7 +14,7 @@ Run the smallest relevant check first; before committing/handoff run the backend
 
 ```bash
 pip install -e '.[dev]'                              # Editable install (must stay self-contained)
-./venv/bin/python -m pytest backend/app/tests        # Mocked backend API, schema & SM-2 tests (no network/keys)
+./venv/bin/python -m pytest backend/app/tests        # Mocked backend API, schema & FSRS tests (no network/keys)
 cd frontend && npm run lint && npm run build         # Frontend lint & production bundle (when frontend changes)
 cd frontend && npx tsc --noEmit                      # Frontend type-check (also run in CI)
 ```
@@ -54,7 +54,7 @@ Repo-specific procedures go in `docs/workflows/`; portable, self-contained ones 
 
 ## Repo-wide non-regression invariants
 
-- **Read-Only External Vault & Local-First Privacy**: Imported `library/` files and external Markdown vaults (e.g., `Nexus-Vault` read via `schemas/*.json`) stay strictly **read-only**; all SM-2 schedules, attempt logs, `note_resources` summaries, and centralized question banks live in Mentorion's SQLite DB (`AI Mentor` UI handles Mentorion study tasks; graph/vault expansion stays in Nexus). Default to immediate local single-user workspace entry with no blocking login wall.
+- **Read-Only External Vault & Local-First Privacy**: Imported `library/` files and external Markdown vaults (e.g., `Nexus-Vault` read via `schemas/*.json`) stay strictly **read-only**; all FSRS schedules, attempt logs, `note_resources` summaries, and centralized question banks live in Mentorion's SQLite DB (`AI Mentor` UI handles Mentorion study tasks; graph/vault expansion stays in Nexus). Default to immediate local single-user workspace entry with no blocking login wall.
 - **Unified Multi-LLM (Strategy Pattern) & Capability Gating**: Route all LLM calls through `backend/app/core/llm/` `BaseLLMProvider` (`GeminiProvider`, `OpenAIProvider`, `AnthropicProvider`, plus Local LLM providers such as Ollama / LM Studio / vLLM via OpenAI-compatible `base_url` without requiring a cloud API key, falling back to strict JSON parsing when native tool calling is unavailable), used by `ai_client.py`, `quiz_engine.py`, and `domain/agent.py`. `GET /api/llm/status` gates frontend LLM features when neither cloud keys nor a configured local provider exist (and gates external resource search when the active engine lacks Google Search Grounding); `/api/llm/model` updates model IDs per provider without mutating API keys.
 - **Tri-Track AI & Strategy Pattern (Prompt Bridge + Cloud LLM API + Local LLM across Mentorion / Nexus / Noema)**: Every LLM-powered workflow (note synthesis, note-linked and standalone quiz generation, free-text AI grading, per-question explanation, weak-spot remediation, and future agent/coach tasks across the suite) must share one Prompt/Rule + Pydantic Schema SSOT and expose the same three execution strategies: (1) Zero-key **Prompt Bridge** (`*-prompt` copyable prompt generator + strict parser/save endpoint), (2) **Cloud LLM API** (`BaseLLMProvider` strategy), and (3) **Local LLM** (`BaseLLMProvider` strategy against local endpoints). Prompt wording may tune minimally per track (e.g., native tool calling vs. fenced JSON output), while rules, schemas, and domain persistence stay single-source.
 - **Dynamic Composable Discovery**: On startup, backend and frontend record live ports in `~/.mentorion/runtime.json` so sibling tools (Nexus) discover and compose seamlessly.

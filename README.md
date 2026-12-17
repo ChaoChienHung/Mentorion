@@ -1,6 +1,6 @@
 # Mentorion
 
-Mentorion 是一個個人學習輔助與間隔重複（Spaced Repetition）複習系統。本專案將主動回憶測驗、SM-2 排程與筆記庫閱讀整合至 FastAPI（Python）後端與 React (Vite) 前端，以 SQLite（含集中式題庫 `questions` / `note_questions` 資料表）作為調度核心，並對外部 Markdown 知識庫保持只讀。
+Mentorion 是一個個人學習輔助與間隔重複（Spaced Repetition）複習系統。本專案將主動回憶測驗、FSRS-5 排程與筆記庫閱讀整合至 FastAPI（Python）後端與 React (Vite) 前端，以 SQLite（含集中式題庫 `questions` / `note_questions` 資料表）作為調度核心，並對外部 Markdown 知識庫保持只讀。
 
 ---
 
@@ -80,7 +80,7 @@ export ANTHROPIC_MODEL="claude-3-5-sonnet-latest"
 - **Backend (FastAPI)**:
   - 串接 **Gemini API（含 Function Calling）** 生成結構化題目（`mcq` / `short_answer` / `true_false` / `open` / `essay`）與自動批改。
   - 檔案驅動的 **Schema 讀取引擎**（`schemas/*.json`：`nexus.json`、`obsidian.json`、`plain-markdown.json`），對外部知識庫保持只讀。
-  - 計算 **SM-2 間隔重複算法**，動態排程複習任務，並提供 `/health` 與彈性 port（`MENTORION_PORT` / `PORT`）及 `~/.mentorion/runtime.json` 自動註冊。
+  - 計算 **FSRS-5 間隔重複排程**（Pattern A／B 固定節奏、Pattern C 與單題 FSRS，最長 180 天、不畢業），動態排程複習任務，並提供 `/health` 與彈性 port（`MENTORION_PORT` / `PORT`）及 `~/.mentorion/runtime.json` 自動註冊。
   - 提供統計接口 (`/api/stats`)，計算每日點數赤字（Deficit Points，目標為每日 5.0 分）、分類時間花費與逾期任務數。
 - **Frontend (React + Vite + TypeScript + Tailwind v4)**:
   - **黑白灰 Studio Minimal 設計**，免登入牆直接進入個人工作區，內建 **繁體中文 / English** 設定切換。
@@ -100,7 +100,7 @@ export ANTHROPIC_MODEL="claude-3-5-sonnet-latest"
 ```text
 Mentorion-Vault/
 ├── .gitignore            # 忽略 *.db-shm / *.db-wal / *.db-journal / .DS_Store（保留 app.db 可 commit）
-├── app.db                # SQLite 資料庫（筆記中繼資料、SM-2 排程、任務、複習紀錄、題庫 questions / note_questions、note_resources、schema_sources）
+├── app.db                # SQLite 資料庫（筆記中繼資料、FSRS 排程、任務、複習紀錄、題庫 questions / note_questions、note_resources、schema_sources）
 ├── questions.json.migrated  # （選填）舊版 JSON 題庫於首次啟動匯入 SQLite 後留下的備份
 └── library/              # Mentorion 原生 Markdown 筆記（<slug>.md）
 ```

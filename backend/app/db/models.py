@@ -57,6 +57,11 @@ class Note(Base):
     ease_factor = Column(Float, nullable=False, default=2.5)
     interval_days = Column(Integer, nullable=False, default=0)
     repetitions = Column(Integer, nullable=False, default=0)
+    # FSRS memory state (Pattern C); NULL until the first grade or the startup SM-2 conversion.
+    stability = Column(Float, nullable=True)
+    difficulty = Column(Float, nullable=True)
+    # Review status: "active" (複習中) or "archived" (封存: no tasks, no quiz pool; schedule kept).
+    status = Column(String, nullable=False, default="active", server_default="active")
 
     @property
     def question_ids(self) -> list[str]:
@@ -88,6 +93,8 @@ class Question(Base):
     difficulty = Column(Integer, nullable=True)
     source = Column(String, nullable=False, default="llm")
     payload = Column(JSON, nullable=False, default=dict)
+    # Review status: "active" (複習中) or "archived" (封存: out of every quiz pool; mastery kept).
+    status = Column(String, nullable=False, default="active", server_default="active", index=True)
     created_at = Column(String, nullable=False)
     updated_at = Column(String, nullable=False)
 
@@ -165,6 +172,10 @@ class QuestionAttempt(Base):
     mastery_rating = Column(Integer, nullable=True)
     mode = Column(String, nullable=False, default="quiz")
     created_at = Column(String, nullable=False)
+    # Question FSRS state before this attempt, so 「算我答對」 can re-grade it (NULL = no state yet).
+    prev_stability = Column(Float, nullable=True)
+    prev_difficulty = Column(Float, nullable=True)
+    prev_practiced_at = Column(String, nullable=True)
 
 
 class QuestionMastery(Base):
@@ -180,6 +191,9 @@ class QuestionMastery(Base):
     correct_count = Column(Integer, nullable=False, default=0)
     last_practiced_at = Column(String, nullable=True)
     next_review_date = Column(String, nullable=True)
+    # FSRS memory state; mastery_score is the 0-6 level derived from stability.
+    stability = Column(Float, nullable=True)
+    difficulty = Column(Float, nullable=True)
 
 
 
@@ -215,3 +229,12 @@ class StudyCompletion(Base):
     user_rating = Column(Integer, nullable=True)
     revision_number = Column(Integer, nullable=False, default=0)
     questions_answered = Column(Integer, nullable=False, default=0, server_default="0")
+
+
+class AppMigration(Base):
+    """One-time data conversions already applied (e.g. SM-2 0-5 ratings -> four-level grades)."""
+
+    __tablename__ = "app_migrations"
+
+    name = Column(String, primary_key=True)
+    applied_at = Column(String, nullable=False)

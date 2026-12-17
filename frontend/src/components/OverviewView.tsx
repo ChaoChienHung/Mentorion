@@ -169,7 +169,7 @@ export function OverviewView({
             <div className="space-y-1">
               <div className="text-base font-semibold text-zinc-950">{t.navCalendar}</div>
               <div className="text-xs text-zinc-500">
-                {lang === "zh-Hant" ? "檢視每日排程與 SM-2 複習節奏" : "Daily schedule & SM-2 cadence"}
+                {lang === "zh-Hant" ? "檢視每日排程與 FSRS 複習節奏" : "Daily schedule & FSRS cadence"}
               </div>
             </div>
           </button>

@@ -13,6 +13,6 @@
 
 全 repo 不可退化契約見根目錄 [AGENTS.md](../../AGENTS.md)（Repo-wide non-regression invariants）；以下是 Agent 協作與自動化時特別要守住的邊界。
 
-- **外部知識庫只讀（Read-Only）**：透過 `schemas/*.json` 讀取的外部知識庫（如 `Nexus-Vault`）維持只讀，絕不建立新筆記或寫入題庫檔；SM-2 排程、題庫（`questions` / `note_questions`）與 `note_resources` 統一由 Mentorion SQLite 與 `MENTORION_VAULT_DIR` 擁有。
+- **外部知識庫只讀（Read-Only）**：透過 `schemas/*.json` 讀取的外部知識庫（如 `Nexus-Vault`）維持只讀，絕不建立新筆記或寫入題庫檔；FSRS 排程、題庫（`questions` / `note_questions`）與 `note_resources` 統一由 Mentorion SQLite 與 `MENTORION_VAULT_DIR` 擁有。
 - **跨層依賴方向**：後端維持 `API → Service → Domain/DB`，禁止反向依賴；前端僅透過 HTTP API 與後端互動。
 - **能力自動鎖定**：無 API Key 或非 Gemini 引擎時，由 `GET /api/llm/status` 自動鎖定對應 AI／外部探索功能，不影響本地閱讀與排程複習。

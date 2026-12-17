@@ -19,7 +19,16 @@ export interface Note {
   question_ids?: string[];
   last_reviewed_at?: string | null;
   next_review_date?: string | null;
+  /** FSRS memory state (Pattern C); null until the first grade. */
+  stability?: number | null;
+  difficulty?: number | null;
+  /** 0–6 from the backend; 6 = 已熟練 (label only, the note keeps rotating every 180 days). */
+  mastery_level?: number;
+  /** 複習中 / 封存. Archived notes have no active tasks and stay out of the quiz pool. */
+  status?: ReviewStatus;
 }
+
+export type ReviewStatus = "active" | "archived";
 
 export interface Task {
   id: number;
@@ -43,6 +52,10 @@ export interface Task {
   ease_factor?: number;
   repetitions?: number;
   interval_days?: number;
+  stability?: number | null;
+  difficulty?: number | null;
+  mastery_level?: number;
+  note_status?: ReviewStatus;
   series_completed_count?: number;
   prev_completed_at?: string | null;
 }
@@ -118,6 +131,8 @@ export interface QuizQuestion {
   owner_note_pattern?: "A" | "B" | "C";
   owner_has_revision?: boolean;
   former_note_title?: string | null;
+  /** 複習中 / 封存 (archived questions never enter a quiz pool). */
+  status?: ReviewStatus;
   former_source_doc_id?: string | null;
   mastery_score?: number;
 }
@@ -137,6 +152,7 @@ export interface QuestionBankEntry {
   attempts: number;
   correct_count: number;
   last_practiced_at: string | null;
+  next_review_date?: string | null;
   created_at: string | null;
   updated_at: string | null;
 }
@@ -155,12 +171,14 @@ export interface QuestionBankListResponse {
     notes: { id: number; title: string; count: number }[];
     types: QuestionBankFacetCount[];
     unlinked_count: number;
+    archived_count?: number;
   };
 }
 
 export type QuestionBankLinkFilter = "all" | "linked" | "unlinked";
 export type QuestionBankMasteryFilter = "all" | "unseen" | "weak" | "fair" | "mastered" | "learned";
 export type QuestionBankSort = "newest" | "oldest" | "mastery_asc" | "mastery_desc";
+export type QuestionBankStatusFilter = "all" | "active" | "archived";
 
 /** Pre-applied filter when another view opens the Question Bank tab. */
 export interface QuestionBankInitialFilter {
@@ -174,6 +192,8 @@ export interface QuestionMasteryItem {
   correct_count: number;
   last_practiced_at: string | null;
   next_review_date: string | null;
+  stability?: number | null;
+  difficulty?: number | null;
 }
 
 export interface ActivityHeatmapDay {

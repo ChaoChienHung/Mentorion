@@ -34,7 +34,7 @@ from ....schemas.coach import (
     SocraticResponse,
     WeeklyDiagnosisResponse,
 )
-from .helpers import _utc_now_iso
+from .helpers import _utc_now_iso, note_mastery
 
 router = APIRouter()
 
@@ -57,7 +57,7 @@ def coach_plan_reschedule(
             "id": t.id,
             "scheduled_date": t.scheduled_date,
             "note_title": n.title,
-            "ease_factor": n.ease_factor,
+            "mastery_level": note_mastery(n),
             "type": t.type,
         }
         for t, n in pending
@@ -182,7 +182,7 @@ def coach_socratic_probe(
     payload: SocraticRequest,
     db: Session = Depends(get_db),
 ):
-    """Runs one Socratic oral-exam round: either returns a hint + follow-up or commits an SM-2 score."""
+    """Runs one Socratic oral-exam round: either returns a hint + follow-up or commits a four-level grade."""
     try:
         res = socratic_probe_via_fc(
             title=payload.title,
@@ -195,7 +195,7 @@ def coach_socratic_probe(
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
 
-    if res.action == "commit" and payload.note_id is not None and res.sm2_rating is not None:
+    if res.action == "commit" and payload.note_id is not None and res.rating is not None:
         note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
         if note:
             now_iso = _utc_now_iso()
@@ -204,7 +204,7 @@ def coach_socratic_probe(
                 DBReviewLog(
                     note_id=note.id,
                     time=now_iso,
-                    grade=res.sm2_rating,
+                    grade=res.rating,
                     feedback=res.summary,
                 )
             )
@@ -234,7 +234,9 @@ def coach_weekly_diagnosis(db: Session = Depends(get_db)):
             "id": n.id,
             "title": n.title,
             "category": n.category,
-            "ease_factor": float(n.ease_factor or 2.5),
+            "pattern": n.pattern,
+            "difficulty": n.difficulty,
+            "mastery_level": note_mastery(n),
             "repetitions": int(n.repetitions or 0),
             "interval_days": int(n.interval_days or 0),
         }

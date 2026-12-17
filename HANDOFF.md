@@ -3,9 +3,10 @@
 ## 快照（Snapshot）
 
 - Updated: 2026-12-17. Branch: `main`.
-- Stopping point: 題目冷卻排程搬到後端（`domain/question_schedule.py`，存 `question_mastery.next_review_date`，啟動回填），熟練度改 0–6（6＝已熟練，固定 180 天冷卻、仍輪替）。細節與驗證見 `REVIEW.md` 最上面一筆。
-- 驗證狀態：`pytest` 193 passed、`npx tsc --noEmit`、`npm run lint`、`npm run build`、`python3 tools/check_docs.py` 通過；新標籤尚未在瀏覽器目視。
-- Working tree: 本次變更尚未 commit。
+- Stopping point: 複習排程統一到 FSRS-5（`domain/fsrs.py`、`note_schedule.py`、`question_schedule.py`、啟動換算 `fsrs_migration.py`），四級評分，最長 180 天不畢業，題目與筆記可封存。契約：`docs/specs/review-mode-spec.md`；細節、舊資料影響與驗證見 `REVIEW.md` 最上面一筆。
+- 驗證狀態：`pytest` 229 passed、`tsc`、`lint`、`build`、`check_docs` 通過；瀏覽器用 Vault 副本看過評分、封存、熟練度標籤（桌面＋375px）。
+- Working tree: 本次變更尚未 commit；真實 `app.db` 尚未換算（下次啟動後端時自動執行，預估新增任務 0 筆）。
+- 後續：Nexus 改送四級 `grade`（目前送 `mode: "sm2"` 0–5，後端相容）。
 
 ## 進行中工作（In-progress work）
 

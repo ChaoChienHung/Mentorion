@@ -79,7 +79,8 @@ class SocraticResponse(BaseModel):
     hint: Optional[str] = None
     followup_question: Optional[str] = None
     missing_points: List[str] = Field(default_factory=list)
-    sm2_rating: Optional[int] = Field(default=None, ge=0, le=5)
+    # Four-level review grade: 1 忘了, 2 困難, 3 記得, 4 簡單.
+    rating: Optional[int] = Field(default=None, ge=1, le=4)
     summary: str
     strengths: List[str] = Field(default_factory=list)
 
@@ -88,7 +89,8 @@ class SocraticResponse(BaseModel):
 class LeechNoteItem(BaseModel):
     note_id: int
     title: str
-    ease_factor: float
+    difficulty: Optional[float] = None  # FSRS difficulty 1-10 (Pattern C); None for Pattern A/B
+    mastery_level: int = 0  # 0-6, 6 = 已熟練
     repetitions: int
     reason: str
 

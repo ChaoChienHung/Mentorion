@@ -526,8 +526,8 @@ export function SettingsModal({
                   </div>
                   <div className="text-xs text-zinc-500">
                     {zh
-                      ? "用於估算測驗建議時長與 SM-2 作答節奏評比，可依領域與個人習慣自訂。"
-                      : "Used for quiz time estimates and SM-2 pace grading; customize to fit your pace."}
+                      ? "用於估算測驗建議時長與建議評分的作答節奏，可依領域與個人習慣自訂。"
+                      : "Used for quiz time estimates and the pace part of the suggested grade; customize to fit your pace."}
                   </div>
                 </div>
               </div>

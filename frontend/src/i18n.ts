@@ -89,7 +89,7 @@ export const MENTORION_COPY = {
     btnOpenCalendar: "Review Calendar",
     btnOpenSchema: "Import Notes",
     metricNew: "Completed New",
-    metricNewSub: "Notes tracked in SM-2",
+    metricNewSub: "Notes tracked by the review schedule",
     metricRev: "Revisions",
     metricRevSub: "Recall sessions completed",
     metricDeficit: "New-Task Debt",

@@ -44,7 +44,6 @@ from ....domain.schema_source import (
     scan_markdown_source_with_report,
 )
 from ....schemas.library import (
-    EaseFactorUpdateRequest,
     LibraryNoteUpdate,
     MarkReviewedRequest,
     PickPathRequest,
@@ -62,9 +61,11 @@ from ....schemas.note_ai import (
 )
 from ....schemas.resources import ExternalReviewRecordRequest, ExternalReviewRecordResponse, TrackedSourceItem
 from ..dependencies import get_current_user_optional
+from ....domain.fsrs import MAX_INTERVAL_DAYS, grade_from_sm2
 from .helpers import (
-    SM2_GRADUATION_INTERVAL_DAYS,
     _detach_completions_for_note,
+    _review_note,
+    note_mastery,
     _record_study_completion,
     _sync_study_completions_for_user,
     _utc_now_iso,
@@ -485,30 +486,42 @@ def mark_source_doc_reviewed(
     now_iso = _utc_now_iso()
     today_str = datetime.now().strftime("%Y-%m-%d")
 
+    grade = payload.rating if payload.rating is not None else grade_from_sm2(payload.grade)
     pending_task = (
         db.query(DBTask)
-        .filter(DBTask.note_id == note.id, DBTask.is_completed == 0)
+        .filter(
+            DBTask.note_id == note.id,
+            DBTask.is_completed == 0,
+            DBTask.is_archived == 0,
+            DBTask.type != "practice",
+        )
         .order_by(DBTask.scheduled_date.asc())
         .first()
     )
+    interval = _review_note(note, grade, today_str)
+    note.last_reviewed_at = now_iso
     if pending_task:
         pending_task.is_completed = 1
         pending_task.completed_at = now_iso
-        pending_task.user_rating = payload.grade
+        pending_task.user_rating = grade
         _record_study_completion(db, user_id, pending_task, note)
-
-    note.repetitions = (note.repetitions or 0) + 1
-    if note.repetitions == 1:
-        note.interval_days = 1
-    elif note.repetitions == 2:
-        note.interval_days = 6
-    else:
-        note.interval_days = max(1, round((note.interval_days or 6) * (note.ease_factor or 2.5)))
+        # Nothing graduates: the next revision follows the new interval.
+        note.next_review_date = add_days(today_str, interval)
+        db.add(
+            DBTask(
+                note_id=note.id,
+                type="revision",
+                scheduled_date=note.next_review_date,
+                revision_number=int(pending_task.revision_number or 0) + 1,
+                is_completed=0,
+                is_archived=0,
+            )
+        )
 
     log = DBReviewLog(
         note_id=note.id,
         time=now_iso,
-        grade=payload.grade,
+        grade=grade,
         feedback=payload.feedback,
     )
     db.add(log)
@@ -745,21 +758,6 @@ def delete_library_note(note_id: int, db: Session = Depends(get_db)):
     return {"ok": True, "unlinked_questions": unlinked_questions}
 
 
-@router.patch("/notes/{note_id}/ease-factor")
-def update_note_ease_factor(
-    note_id: int,
-    payload: EaseFactorUpdateRequest,
-    db: Session = Depends(get_db),
-):
-    """Allows the learner to manually tune a note's SM-2 Ease Factor (1.30 - 3.00)."""
-    note = db.query(DBNote).filter(DBNote.id == note_id).first()
-    if not note:
-        raise HTTPException(status_code=404, detail="Note not found")
-    note.ease_factor = round(float(payload.ease_factor), 2)
-    db.commit()
-    return {"ok": True, "note_id": note.id, "ease_factor": note.ease_factor}
-
-
 @router.post("/fs/pick")
 def pick_local_global_path(payload: PickPathRequest):
     """Opens a native macOS Finder picker to return an exact global file or folder path."""
@@ -867,18 +865,14 @@ def record_review_by_source(
             last_reviewed_at=now_iso,
         )
 
+    grade = payload.grade if payload.grade is not None else grade_from_sm2(payload.rating)
     pending_task.is_completed = 1
     pending_task.completed_at = now_iso
-    pending_task.user_rating = payload.rating
+    pending_task.user_rating = grade
     _record_study_completion(db, current_user.id, pending_task, note)
-
-    ef = float(note.ease_factor or 2.5)
-    reps = int(note.repetitions or 0)
-    prev_interval = int(note.interval_days or 0)
 
     actual_date_str = (payload.actual_date or "").strip() or today_str
     anchor_date = actual_date_str if payload.anchor_option == "A" else pending_task.scheduled_date
-    graduated = False
 
     if payload.mode == "custom_date":
         if not payload.next_review_date:
@@ -891,60 +885,44 @@ def record_review_by_source(
             anchor_dt = datetime.strptime(anchor_date, "%Y-%m-%d")
         except ValueError:
             anchor_dt = datetime.strptime(today_str, "%Y-%m-%d")
-        interval_days = max(1, (target_dt - anchor_dt).days)
-        reps += 1
-        next_review_date: Optional[str] = payload.next_review_date.strip()
+        _review_note(note, grade, actual_date_str)
+        interval_days = max(1, min(MAX_INTERVAL_DAYS, (target_dt - anchor_dt).days))
+        note.interval_days = interval_days
+        next_review_date = add_days(anchor_date, interval_days)
     else:
-        q = payload.rating
-        if q < 3:
-            reps = 0
-            interval_days = 1
-            graduated = False
-        else:
-            if reps == 0:
-                interval_days = 1
-            elif reps == 1:
-                interval_days = 6
-            else:
-                interval_days = max(1, int(round(max(1, prev_interval) * ef)))
-            reps += 1
-            graduated = interval_days >= SM2_GRADUATION_INTERVAL_DAYS
-        ef = max(1.3, ef + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02)))
-        next_review_date = None if graduated else add_days(anchor_date, interval_days)
+        interval_days = _review_note(note, grade, actual_date_str)
+        next_review_date = add_days(anchor_date, interval_days)
 
-    note.ease_factor = round(ef, 4)
-    note.repetitions = reps
-    note.interval_days = interval_days
     note.last_reviewed_at = now_iso
     note.next_review_date = next_review_date
 
-    if not graduated and next_review_date is not None:
-        existing_next = (
-            db.query(DBTask)
-            .filter(
-                DBTask.note_id == note.id,
-                DBTask.is_completed == 0,
-                DBTask.is_archived == 0,
-                DBTask.scheduled_date == next_review_date,
-            )
-            .first()
+    existing_next = (
+        db.query(DBTask)
+        .filter(
+            DBTask.note_id == note.id,
+            DBTask.id != pending_task.id,
+            DBTask.is_completed == 0,
+            DBTask.is_archived == 0,
+            DBTask.type != "practice",
         )
-        if not existing_next:
-            db.add(
-                DBTask(
-                    note_id=note.id,
-                    type="revision",
-                    scheduled_date=next_review_date,
-                    revision_number=reps + 1,
-                    is_completed=0,
-                )
+        .first()
+    )
+    if not existing_next:
+        db.add(
+            DBTask(
+                note_id=note.id,
+                type="revision",
+                scheduled_date=next_review_date,
+                revision_number=int(pending_task.revision_number or 0) + 1,
+                is_completed=0,
             )
+        )
 
     db.add(
         DBReviewLog(
             note_id=note.id,
             time=now_iso,
-            grade=payload.rating,
+            grade=grade,
             feedback=f"Recorded via external source ({payload.mode})",
         )
     )
@@ -953,7 +931,7 @@ def record_review_by_source(
             user_id=current_user.id,
             type="review_done",
             title=note.title,
-            remarks=f"{payload.mode.upper()} · grade={payload.rating} · next={'graduated' if graduated else next_review_date}",
+            remarks=f"{payload.mode.upper()} · grade={grade} · next={next_review_date}",
             event_date=actual_date_str,
             note_id=note.id,
             created_at=now_iso,
@@ -968,10 +946,13 @@ def record_review_by_source(
         source_doc_id=payload.source_doc_id,
         mode=payload.mode,
         rating=payload.rating,
+        grade=grade,
         last_reviewed_at=now_iso,
         next_review_date=next_review_date,
         interval_days=interval_days,
         ease_factor=note.ease_factor,
-        repetitions=reps,
-        graduated=graduated,
+        repetitions=note.repetitions,
+        stability=note.stability,
+        difficulty=note.difficulty,
+        mastery_level=note_mastery(note),
     )

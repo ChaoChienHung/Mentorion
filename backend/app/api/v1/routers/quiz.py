@@ -36,12 +36,14 @@ from ....domain.question_bank import (
     get_questions_for_note,
     list_unlinked_questions,
     reassign_unlinked_questions,
+    set_question_status,
     unlink_single_question_from_note,
     update_question_for_note,
     update_question_links,
 )
 from ....domain.question_export import to_csv, to_markdown
-from ....domain.question_schedule import MAX_MASTERY_SCORE, question_next_review_date
+from ....domain.fsrs import GRADE_GOOD, grade_from_sm2
+from ....domain.question_schedule import attempt_grade, schedule_question
 from ....domain.quiz_engine import (
     build_bridge_prompt,
     build_grade_essay_prompt,
@@ -68,6 +70,8 @@ from ....schemas.quiz import (
     QuestionBankListResponse,
     QuestionBankMasteryFilter,
     QuestionBankSort,
+    QuestionBankStatusFilter,
+    QuestionStatusUpdateRequest,
     QuestionBatchDeleteRequest,
     QuestionBatchResponse,
     QuestionBatchUpdateRequest,
@@ -103,12 +107,27 @@ def _mastery_dict(row: DBQuestionMastery) -> dict[str, Any]:
         "correct_count": int(row.correct_count or 0),
         "last_practiced_at": row.last_practiced_at,
         "next_review_date": row.next_review_date,
+        "stability": row.stability,
+        "difficulty": row.difficulty,
     }
 
 
-def _reschedule_question(mastery: DBQuestionMastery) -> None:
-    """Stores when the question leaves its cooldown (`domain/question_schedule.py`)."""
-    mastery.next_review_date = question_next_review_date(mastery.last_practiced_at, mastery.mastery_score)
+def _grade_question(
+    mastery: DBQuestionMastery,
+    grade: int,
+    practiced_at: str,
+    *,
+    stability: Optional[float],
+    difficulty: Optional[float],
+    last_practiced_at: Optional[str],
+) -> None:
+    """Runs FSRS from the given prior state and stores S, D, 0-6 mastery and `next_review_date`."""
+    state = schedule_question(stability, difficulty, last_practiced_at, practiced_at, grade)
+    mastery.stability = state.stability
+    mastery.difficulty = state.difficulty
+    mastery.mastery_score = state.mastery_score
+    mastery.next_review_date = state.next_review_date
+    mastery.last_practiced_at = practiced_at
 
 
 @router.post("/quiz/pool")
@@ -138,6 +157,8 @@ def load_multi_note_quiz_pool(
         selected_notes = []
     else:
         selected_notes = all_user_notes
+    # Archived notes (封存) contribute no questions; their questions still come in through an active note.
+    selected_notes = [n for n in selected_notes if (n.status or "active") != "archived"]
 
     active_rev_note_ids: set[int] = set()
     if selected_notes:
@@ -211,6 +232,9 @@ def load_multi_note_quiz_pool(
             q_dict["owner_has_revision"] = False
             items.append(q_dict)
 
+    # Archived questions (封存) never enter a quiz pool.
+    items = [it for it in items if it.get("status") != "archived"]
+
     if payload.categories:
         allowed_cats = {c.strip() for c in payload.categories if c.strip()}
         if allowed_cats:
@@ -253,7 +277,7 @@ def load_quiz_questions(
             content = content or db_note.content
             source_doc_id = source_doc_id or db_note.source_doc_id
 
-            bank_qs = get_questions_for_note(db, db_note)
+            bank_qs = [q for q in get_questions_for_note(db, db_note) if q.status != "archived"]
             if bank_qs:
                 questions.extend(bank_qs)
                 sources_used.append("bank")
@@ -494,7 +518,7 @@ def grade_essay_question(
     payload: EssayGradeRequest,
     db: Session = Depends(get_db),
 ):
-    """Grades a short_essay / essay answer via LLM Function Calling and records SM-2 review log."""
+    """Grades a free-text answer via LLM Function Calling (0-5 quality) and logs it as a four-level grade."""
     title, content = _resolve_note_context(payload.note_id, payload.title, payload.content, db)
     try:
         grade_res = grade_essay_via_function_calling(
@@ -508,6 +532,7 @@ def grade_essay_question(
         )
     except (RuntimeError, LLMNotConfiguredError) as exc:
         raise HTTPException(status_code=503, detail=str(exc))
+    grade_res.review_grade = grade_from_sm2(grade_res.score)
 
     if payload.note_id is not None:
         note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
@@ -518,7 +543,7 @@ def grade_essay_question(
                 DBReviewLog(
                     note_id=note.id,
                     time=now_iso,
-                    grade=grade_res.score,
+                    grade=grade_res.review_grade,
                     feedback=grade_res.summary_feedback,
                 )
             )
@@ -831,7 +856,7 @@ def _apply_question_attempt(
     payload: QuestionAttemptRequest,
     now_iso: str,
 ) -> DBQuestionMastery:
-    """Applies the pure +1/-1 (0..MAX_MASTERY_SCORE) mastery update and reschedules the question's cooldown."""
+    """Grades the attempt (four-level rating, else right = 3 / wrong = 1) with FSRS and reschedules the question."""
     mastery = (
         db.query(DBQuestionMastery)
         .filter(
@@ -840,27 +865,16 @@ def _apply_question_attempt(
         )
         .first()
     )
-    existing_score = int(mastery.mastery_score) if mastery else 0
-
-    if payload.is_correct is True:
-        new_score = min(MAX_MASTERY_SCORE, existing_score + 1)
-    elif payload.is_correct is False:
-        new_score = max(0, existing_score - 1)
-    elif payload.mastery_rating is not None:
-        new_score = int(payload.mastery_rating)
-    else:
-        new_score = existing_score
-
     if not mastery:
         mastery = DBQuestionMastery(
             user_id=user_id,
             note_id=payload.note_id,
             question_id=payload.question_id,
             difficulty_stars=payload.difficulty_stars,
-            mastery_score=new_score,
+            mastery_score=0,
             attempts=0,
             correct_count=0,
-            last_practiced_at=now_iso,
+            last_practiced_at=None,
             next_review_date=None,
         )
         db.add(mastery)
@@ -869,12 +883,26 @@ def _apply_question_attempt(
             mastery.note_id = payload.note_id
         if payload.difficulty_stars is not None:
             mastery.difficulty_stars = payload.difficulty_stars
-        mastery.mastery_score = new_score
-        mastery.last_practiced_at = now_iso
+
+    prev_stability, prev_difficulty, prev_practiced_at = (
+        mastery.stability,
+        mastery.difficulty,
+        mastery.last_practiced_at,
+    )
+    grade = attempt_grade(payload.is_correct, payload.mastery_rating)
+    if grade is not None:
+        _grade_question(
+            mastery,
+            grade,
+            now_iso,
+            stability=prev_stability,
+            difficulty=prev_difficulty,
+            last_practiced_at=prev_practiced_at,
+        )
 
     if not payload.update_only:
         mastery.attempts = int(mastery.attempts or 0) + 1
-        if payload.is_correct is True or (payload.mastery_rating is not None and payload.mastery_rating >= 4):
+        if grade is not None and grade >= GRADE_GOOD:
             mastery.correct_count = int(mastery.correct_count or 0) + 1
         db.add(
             DBQuestionAttempt(
@@ -886,9 +914,11 @@ def _apply_question_attempt(
                 mastery_rating=payload.mastery_rating,
                 mode=payload.mode,
                 created_at=now_iso,
+                prev_stability=prev_stability,
+                prev_difficulty=prev_difficulty,
+                prev_practiced_at=prev_practiced_at,
             )
         )
-    _reschedule_question(mastery)
     return mastery
 
 
@@ -898,7 +928,7 @@ def record_question_attempt(
     db: Session = Depends(get_db),
     current_user: DBUser = Depends(get_current_user_optional),
 ):
-    """Records a per-question attempt, updating the +1/-1 mastery score and the question's cooldown date."""
+    """Records a per-question attempt and reschedules the question with FSRS (`next_review_date`, 0-6 mastery)."""
     now_iso = datetime.now().isoformat()
     mastery = _apply_question_attempt(db, current_user.id, payload, now_iso)
     db.commit()
@@ -979,10 +1009,10 @@ def accept_fill_in_blank_aliases(
             note_id=updated_q.owner_note_id,
             question_id=question_id,
             difficulty_stars=updated_q.difficulty,
-            mastery_score=1,
+            mastery_score=0,
             attempts=1,
             correct_count=1,
-            last_practiced_at=now_iso,
+            last_practiced_at=None,
             next_review_date=None,
         )
         db.add(mastery)
@@ -998,22 +1028,24 @@ def accept_fill_in_blank_aliases(
                 created_at=now_iso,
             )
         )
+        _grade_question(mastery, GRADE_GOOD, now_iso, stability=None, difficulty=None, last_practiced_at=None)
     else:
+        # Re-grade the latest attempt as 記得 (3) from the state it started from, so the wrong grade is undone.
+        # An attempt already counted as right is left alone.
+        prev = None
         if latest_attempt is not None and latest_attempt.is_correct is False:
             latest_attempt.is_correct = True
             mastery.correct_count = int(mastery.correct_count or 0) + 1
+            prev = (latest_attempt.prev_stability, latest_attempt.prev_difficulty, latest_attempt.prev_practiced_at)
         elif latest_attempt is None:
             mastery.attempts = int(mastery.attempts or 0) + 1
             mastery.correct_count = int(mastery.correct_count or 0) + 1
+            prev = (mastery.stability, mastery.difficulty, mastery.last_practiced_at)
+        if prev is not None:
+            _grade_question(
+                mastery, GRADE_GOOD, now_iso, stability=prev[0], difficulty=prev[1], last_practiced_at=prev[2]
+            )
 
-        if payload.previous_mastery_score is not None:
-            mastery.mastery_score = min(MAX_MASTERY_SCORE, int(payload.previous_mastery_score) + 1)
-        else:
-            cur = int(mastery.mastery_score or 0)
-            mastery.mastery_score = min(MAX_MASTERY_SCORE, cur + (2 if cur > 0 else 1))
-        mastery.last_practiced_at = now_iso
-
-    _reschedule_question(mastery)
     db.commit()
     db.refresh(mastery)
     return {
@@ -1057,12 +1089,13 @@ def list_question_bank(
     type: list[str] = Query(default_factory=list),
     difficulty: list[int] = Query(default_factory=list),
     mastery: QuestionBankMasteryFilter = "all",
+    status: QuestionBankStatusFilter = "all",
     q: Optional[str] = None,
     sort: QuestionBankSort = "newest",
     db: Session = Depends(get_db),
     current_user: DBUser = Depends(get_current_user_optional),
 ):
-    """Lists the whole question bank with filters (category, note, link state, type, difficulty, mastery, text)."""
+    """Lists the whole question bank with filters (category, note, link state, type, difficulty, mastery, status, text)."""
     return query_question_bank(
         db,
         current_user.id,
@@ -1072,6 +1105,7 @@ def list_question_bank(
         types=type,
         difficulties=difficulty,
         mastery=mastery,
+        status=status,
         search=q,
         sort=sort,
     )
@@ -1138,6 +1172,15 @@ def batch_update_question_bank(
         link_mode=payload.link_mode,
     )
     return QuestionBatchResponse(updated_count=len(updated))
+
+
+@router.post("/questions/batch/status", response_model=QuestionBatchResponse)
+def batch_update_question_status(
+    payload: QuestionStatusUpdateRequest,
+    db: Session = Depends(get_db),
+):
+    """複習中 / 封存 for one or many questions. Archived questions leave every quiz pool; mastery is kept."""
+    return QuestionBatchResponse(updated_count=set_question_status(db, payload.question_ids, payload.status))
 
 
 @router.post("/questions/batch/delete", response_model=QuestionBatchResponse)

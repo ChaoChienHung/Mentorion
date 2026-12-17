@@ -34,12 +34,11 @@ from ....schemas.daily_mode import (
     DailyModeStatus,
 )
 from ....schemas.library import PracticeLogRequest, ScheduleFromLibraryRequest
-from ....schemas.task import TaskDateUpdate, TaskDateUpdateResponse
+from ....schemas.task import NoteStatusResponse, NoteStatusUpdate, TaskDateUpdate, TaskDateUpdateResponse
 from ..dependencies import get_current_user_optional
 from .helpers import (
     INTERLEAVED_SYSTEM_DOC_ID,
-    SM2_GRADUATION_INTERVAL_DAYS,
-    _advance_note_schedule,
+    _review_note,
     _detach_completions_for_note,
     _detach_completions_for_task_ids,
     _extract_genre_suffix,
@@ -47,8 +46,11 @@ from .helpers import (
     _sync_study_completions_for_user,
     _utc_now_iso,
     add_days,
+    note_mastery,
     study_load_points,
 )
+from ....domain.note_schedule import note_mastery_level
+from ....domain.fsrs import GRADE_GOOD, MAX_INTERVAL_DAYS, MAX_MASTERY_LEVEL, clamp_grade
 
 router = APIRouter()
 
@@ -59,6 +61,7 @@ def get_notes(db: Session = Depends(get_db), current_user: DBUser = Depends(get_
     sql = """
         SELECT n.id, n.title, n.content, n.category, n.type, n.pattern,
                n.created_at, n.first_date, n.ease_factor, n.interval_days, n.repetitions,
+               n.stability, n.difficulty, n.status,
                n.last_reviewed_at, n.next_review_date, n.file_path, n.source_id, n.source_doc_id, n.question_ids,
                (SELECT COUNT(*) FROM study_completions sc WHERE sc.note_id = n.id) as completed_tasks,
                (SELECT COUNT(*) FROM tasks t WHERE t.note_id = n.id AND t.is_completed = 0) as pending_tasks
@@ -86,6 +89,11 @@ def get_notes(db: Session = Depends(get_db), current_user: DBUser = Depends(get_
                 item["question_ids"] = []
         elif not isinstance(raw_qids, list):
             item["question_ids"] = []
+        item["status"] = item.get("status") or "active"
+        item["mastery_level"] = note_mastery_level(
+            item.get("pattern"), item.get("stability"), item.get("difficulty"),
+            item.get("interval_days"), item.get("ease_factor"),
+        )
         item["is_editable"] = is_note_editable(
             item.get("source_id"),
             item.get("source_doc_id"),
@@ -169,6 +177,34 @@ def create_note_endpoint(
     }
 
 
+@router.patch("/notes/{note_id}/status", response_model=NoteStatusResponse)
+def update_note_status(
+    note_id: int,
+    payload: NoteStatusUpdate,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """複習中 / 封存. Archived notes get no tasks and leave the quiz pool; their schedule is kept and resumes."""
+    note = db.query(DBNote).filter(DBNote.id == note_id, DBNote.user_id == current_user.id).first()
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found.")
+    changed = 0
+    if (note.status or "active") != payload.status:
+        archived = payload.status == "archived"
+        changed = (
+            db.query(DBTask)
+            .filter(
+                DBTask.note_id == note.id,
+                DBTask.is_completed == 0,
+                DBTask.is_archived == (0 if archived else 1),
+            )
+            .update({DBTask.is_archived: 1 if archived else 0}, synchronize_session=False)
+        )
+        note.status = payload.status
+        db.commit()
+    return NoteStatusResponse(id=note.id, status=payload.status, tasks_changed=int(changed or 0))
+
+
 @router.delete("/notes/{id}")
 def delete_note_endpoint(
     id: int,
@@ -208,7 +244,8 @@ def get_tasks(
                t.user_rating, t.gcal_event_id,
                n.title as note_title, n.content as note_content, n.category as note_category,
                n.type as note_type, n.pattern as note_pattern, n.first_date as note_first_date,
-               n.ease_factor, n.repetitions, n.interval_days,
+               n.ease_factor, n.repetitions, n.interval_days, n.stability, n.difficulty,
+               n.status as note_status,
                (SELECT COUNT(*) FROM study_completions sc WHERE sc.note_id = t.note_id) as series_completed_count,
                (SELECT MAX(sc.completed_at) FROM study_completions sc WHERE sc.note_id = t.note_id AND (sc.task_id IS NULL OR sc.task_id != t.id)) as prev_completed_at
         FROM tasks t
@@ -232,7 +269,15 @@ def get_tasks(
     query += " ORDER BY t.scheduled_date ASC, t.time_start ASC, t.id ASC"
 
     result = db.execute(text(query), params).mappings().all()
-    return [dict(r) for r in result]
+    rows = []
+    for r in result:
+        item = dict(r)
+        item["mastery_level"] = note_mastery_level(
+            item.get("note_pattern"), item.get("stability"), item.get("difficulty"),
+            item.get("interval_days"), item.get("ease_factor"),
+        )
+        rows.append(item)
+    return rows
 
 
 @router.post("/tasks/{id}/complete")
@@ -273,114 +318,59 @@ def complete_task_endpoint(
         db.commit()
         return {"ok": True, "already_completed": True}
 
-    MAX_SM2_INTERVAL_DAYS = SM2_GRADUATION_INTERVAL_DAYS
-    graduated = False
-
+    next_interval: Optional[int] = None
     if task.type != "practice":
+        grade = clamp_grade(rating) if rating is not None else GRADE_GOOD
+        anchor_date = actual_date if anchor_option == "A" else task.scheduled_date
         if next_interval_days is not None:
-            interval_days = max(1, min(MAX_SM2_INTERVAL_DAYS, int(next_interval_days)))
-            note.repetitions = int(note.repetitions or 0) + 1
-            note.interval_days = interval_days
-            note.last_reviewed_at = task.completed_at
-            anchor_date = actual_date if anchor_option == "A" else task.scheduled_date
-            next_review_date = add_days(anchor_date, interval_days)
-            note.next_review_date = next_review_date
-
-            existing_pending = (
-                db.query(DBTask)
-                .filter(
-                    DBTask.note_id == note.id,
-                    DBTask.id != task.id,
-                    DBTask.is_completed == 0,
-                    DBTask.is_archived == 0,
-                    DBTask.type != "practice",
-                )
-                .first()
-            )
-            if not existing_pending:
-                db.add(
-                    DBTask(
-                        note_id=note.id,
-                        type="revision",
-                        scheduled_date=next_review_date,
-                        revision_number=task.revision_number + 1,
-                        time_start=task.time_start,
-                        time_end=task.time_end,
-                        is_completed=0,
-                        is_archived=0,
-                    )
-                )
-            db.add(
-                DBReviewLog(
-                    note_id=note.id,
-                    time=now_str,
-                    grade=int(rating) if rating is not None else 4,
-                    feedback=f"快速完成複習，排程 +{interval_days} 天後再次複習（{next_review_date}）",
-                )
-            )
-        else:
-            grade = int(rating) if rating is not None else 4
-            ease_factor, repetitions, raw_interval_days, graduated = _advance_note_schedule(
-                note.pattern,
-                float(note.ease_factor or 2.5),
-                int(note.repetitions or 0),
-                int(note.interval_days or 0),
-                grade,
-            )
-
-            note.ease_factor = ease_factor
-            note.repetitions = repetitions
-            note.interval_days = raw_interval_days
-            note.last_reviewed_at = task.completed_at
-
-            if graduated:
-                note.next_review_date = None
-                db.add(
-                    DBReviewLog(
-                        note_id=note.id,
-                        time=now_str,
-                        grade=grade,
-                        feedback=f"第 {task.revision_number} 次複習（評分: {grade}，推算間隔 {raw_interval_days} 天 ≥ 365 天，已完成長期記憶排程）",
-                    )
-                )
+            # Custom +Xd (Pattern C): the grade still updates FSRS memory; the chosen interval sets the date.
+            custom_days = max(1, min(MAX_INTERVAL_DAYS, int(next_interval_days)))
+            if rating is not None:
+                _review_note(note, grade, actual_date)
             else:
-                anchor_date = actual_date if anchor_option == "A" else task.scheduled_date
-                next_review_date = add_days(anchor_date, raw_interval_days)
-                note.next_review_date = next_review_date
+                note.repetitions = int(note.repetitions or 0) + 1
+            note.interval_days = custom_days
+            feedback_text = f"指定間隔，排程 +{custom_days} 天後再次複習"
+        else:
+            _review_note(note, grade, actual_date)
+            feedback_text = f"第 {task.revision_number} 次複習（模式 {note.pattern} · 評分: {grade}，下一間隔: {note.interval_days}天）"
+        next_interval = int(note.interval_days)
+        note.last_reviewed_at = task.completed_at
+        next_review_date = add_days(anchor_date, next_interval)
+        note.next_review_date = next_review_date
 
-                existing_pending = (
-                    db.query(DBTask)
-                    .filter(
-                        DBTask.note_id == note.id,
-                        DBTask.id != task.id,
-                        DBTask.is_completed == 0,
-                        DBTask.is_archived == 0,
-                        DBTask.type != "practice",
-                    )
-                    .first()
+        existing_pending = (
+            db.query(DBTask)
+            .filter(
+                DBTask.note_id == note.id,
+                DBTask.id != task.id,
+                DBTask.is_completed == 0,
+                DBTask.is_archived == 0,
+                DBTask.type != "practice",
+            )
+            .first()
+        )
+        if not existing_pending:
+            db.add(
+                DBTask(
+                    note_id=note.id,
+                    type="revision",
+                    scheduled_date=next_review_date,
+                    revision_number=task.revision_number + 1,
+                    time_start=task.time_start,
+                    time_end=task.time_end,
+                    is_completed=0,
+                    is_archived=0,
                 )
-                if not existing_pending:
-                    db.add(
-                        DBTask(
-                            note_id=note.id,
-                            type="revision",
-                            scheduled_date=next_review_date,
-                            revision_number=task.revision_number + 1,
-                            time_start=task.time_start,
-                            time_end=task.time_end,
-                            is_completed=0,
-                            is_archived=0,
-                        )
-                    )
-
-                db.add(
-                    DBReviewLog(
-                        note_id=note.id,
-                        time=now_str,
-                        grade=grade,
-                        feedback=f"第 {task.revision_number} 次複習（模式 {note.pattern} · 評分: {grade}，下一間隔: {raw_interval_days}天）",
-                    )
-                )
+            )
+        db.add(
+            DBReviewLog(
+                note_id=note.id,
+                time=now_str,
+                grade=grade,
+                feedback=f"{feedback_text}（{next_review_date}）",
+            )
+        )
 
     db_event = DBJournalEvent(
         user_id=current_user.id,
@@ -396,9 +386,9 @@ def complete_task_endpoint(
 
     return {
         "success": True,
-        "nextInterval": None if (graduated or task.type == "practice") else note.interval_days,
+        "nextInterval": next_interval,
         "nextReviewDate": note.next_review_date if task.type != "practice" else None,
-        "graduated": graduated,
+        "masteryLevel": note_mastery(note),
     }
 
 
@@ -462,19 +452,16 @@ def uncomplete_task_endpoint(
                 or (ct.task_id is not None and ct.task_id < task.id)
             ]
 
-        ef = 2.5
-        reps = 0
-        iv = 0
-        last_rev_at = None
+        # Replay the cycle's earlier grades from a blank schedule (A/B steps or FSRS memory).
+        note.repetitions = 0
+        note.interval_days = 0
+        note.stability = None
+        note.difficulty = None
+        note.last_reviewed_at = None
         for ct in cycle_tasks:
-            g = int(ct.user_rating) if ct.user_rating is not None else 4
-            ef, reps, iv, _ = _advance_note_schedule(note.pattern, ef, reps, iv, g)
-            last_rev_at = ct.completed_at
-
-        note.ease_factor = ef
-        note.repetitions = reps
-        note.interval_days = iv
-        note.last_reviewed_at = last_rev_at
+            review_day = (ct.completed_at or ct.scheduled_date or "")[:10] or task.scheduled_date
+            _review_note(note, clamp_grade(ct.user_rating), review_day)
+            note.last_reviewed_at = ct.completed_at
         note.next_review_date = task.scheduled_date
 
     db.commit()
@@ -612,14 +599,8 @@ def schedule_task_from_library_note(
                 detail="此筆記已有進行中的複習排程（每篇筆記最多同時存在一筆待辦 Revision）。",
             )
 
-        was_graduated = (
-            int(note.interval_days or 0) >= SM2_GRADUATION_INTERVAL_DAYS
-            and note.next_review_date is None
-        )
-        if was_graduated:
-            note.repetitions = 0
-            note.interval_days = 0
-            note.ease_factor = 2.5
+        if (note.status or "active") == "archived":
+            raise HTTPException(status_code=409, detail="此筆記已封存；請先取消封存再排複習。")
 
         note.type = payload.type
         note.pattern = payload.pattern
@@ -636,7 +617,7 @@ def schedule_task_from_library_note(
 
         initial_task = DBTask(
             note_id=note.id,
-            type="new" if (next_rev_num == 0 or was_graduated) else ("revision" if payload.type != "new" else "new"),
+            type="new" if next_rev_num == 0 else ("revision" if payload.type != "new" else "new"),
             scheduled_date=payload.first_date,
             revision_number=next_rev_num,
             time_start=payload.time_start,
@@ -902,15 +883,12 @@ def get_stats(
             if nid is not None:
                 grad_logs_by_note[nid] = grad_logs_by_note.get(nid, 0) + 1
 
+    # A "completed series" is a note at mastery 6 (已熟練) now, or one the pre-FSRS rule graduated before.
     completed_series_by_note: dict[int, int] = {}
     for n in filtered_notes:
-        is_curr_grad = (
-            int(n.interval_days or 0) >= SM2_GRADUATION_INTERVAL_DAYS
-            and n.next_review_date is None
-        )
         completed_series_by_note[n.id] = max(
             grad_logs_by_note.get(n.id, 0),
-            1 if is_curr_grad else 0,
+            1 if note_mastery(n) >= MAX_MASTERY_LEVEL else 0,
         )
 
     completed_series = sum(completed_series_by_note.values())

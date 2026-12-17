@@ -32,7 +32,7 @@ from ..db.models import (
     QuestionMastery as DBQuestionMastery,
 )
 from ..schemas.quiz import QuizQuestionItem
-from .question_schedule import MAX_MASTERY_SCORE
+from .fsrs import MAX_MASTERY_LEVEL
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ LEGACY_QUESTION_BANK_PATH = Path(settings.DATABASE) / "questions.json"
 _ITEM_ADAPTER = TypeAdapter(QuizQuestionItem)
 _QUESTION_LIST_ADAPTER = TypeAdapter(List[QuizQuestionItem])
 # Not stored in the payload: links live in note_questions; `variable_values` only exists on served copies.
-_LINK_FIELDS = {"id", "note_ids", "owner_note_id", "variable_values"}
+_LINK_FIELDS = {"id", "note_ids", "owner_note_id", "variable_values", "status"}
 _ROWID = literal_column("questions.rowid")
 
 LinkMode = Literal["set", "add", "remove"]
@@ -130,6 +130,7 @@ def _row_to_item(row: DBQuestion, note_ids: List[int]) -> QuizQuestionItem:
             "source": row.source,
             "note_ids": list(note_ids),
             "owner_note_id": note_ids[0] if note_ids else None,
+            "status": row.status or "active",
         }
     )
     return _ITEM_ADAPTER.validate_python(data)
@@ -230,6 +231,21 @@ def get_questions_for_note(db: Session, note: DBNote) -> List[QuizQuestionItem]:
     )
     links = _links_for(db, [r.id for r in rows])
     return [_row_to_item(row, links.get(row.id, [])) for row in rows]
+
+
+def set_question_status(db: Session, question_ids: Sequence[str], status: str) -> int:
+    """複習中 / 封存. Archiving keeps mastery and schedule; un-archiving resumes them. Returns rows changed."""
+    ids = [qid for qid in dict.fromkeys(question_ids) if qid]
+    if not ids:
+        return 0
+    rows = db.query(DBQuestion).filter(DBQuestion.id.in_(ids), DBQuestion.status != status).all()
+    now = _utc_now_iso()
+    for row in rows:
+        row.status = status
+        row.updated_at = now
+    if rows:
+        db.commit()
+    return len(rows)
 
 
 def list_unlinked_questions(db: Session) -> List[QuizQuestionItem]:
@@ -883,7 +899,7 @@ def _mastery_bucket(score: Optional[int]) -> str:
         return "weak"
     if s == 3:
         return "fair"
-    if s < MAX_MASTERY_SCORE:
+    if s < MAX_MASTERY_LEVEL:
         return "mastered"
     return "learned"
 
@@ -898,6 +914,7 @@ def query_question_bank(
     types: Sequence[str] = (),
     difficulties: Sequence[int] = (),
     mastery: str = "all",
+    status: str = "all",
     search: Optional[str] = None,
     sort: str = "newest",
 ):
@@ -945,6 +962,7 @@ def query_question_bank(
                 attempts=int(m.attempts or 0) if m else 0,
                 correct_count=int(m.correct_count or 0) if m else 0,
                 last_practiced_at=m.last_practiced_at if m else None,
+                next_review_date=m.next_review_date if m else None,
                 created_at=row.created_at,
                 updated_at=row.updated_at,
             )
@@ -954,7 +972,10 @@ def query_question_bank(
     type_counts: Dict[str, int] = {}
     note_counts: Dict[int, int] = {}
     unlinked_count = 0
+    archived_count = 0
     for e in entries:
+        if e.question.status == "archived":
+            archived_count += 1
         cat_counts[e.effective_category] = cat_counts.get(e.effective_category, 0) + 1
         type_counts[e.question.type] = type_counts.get(e.question.type, 0) + 1
         if not e.linked_notes:
@@ -969,6 +990,7 @@ def query_question_bank(
             key=lambda f: f.title.lower(),
         ),
         unlinked_count=unlinked_count,
+        archived_count=archived_count,
     )
 
     cat_set = {c.strip() for c in categories if c and c.strip()}
@@ -979,6 +1001,8 @@ def query_question_bank(
 
     def keep(e: QuestionBankEntry) -> bool:
         linked = {ln.id for ln in e.linked_notes}
+        if status != "all" and e.question.status != status:
+            return False
         if link == "linked" and not linked:
             return False
         if link == "unlinked" and linked:

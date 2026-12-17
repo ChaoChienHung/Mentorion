@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
+  Archive,
+  ArchiveRestore,
   ArrowLeft,
   BookOpen,
   Check,
@@ -29,6 +31,7 @@ import { ConfirmDialog } from "./FeedbackOverlay";
 import { ModalShell } from "./ModalShell";
 import { useActionNotify } from "../hooks/useActionNotify";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
+import { getMasteryDotMeta } from "../utils/questionMeta";
 import {
   buildCategoryFilterOptions,
   getCategorySuffix,
@@ -324,6 +327,36 @@ export function EditorialReaderView({
 
   const handleDeleteNoteFromLibrary = (note: Note) => {
     setPendingDeleteNote(note);
+  };
+
+  const [togglingArchive, setTogglingArchive] = useState(false);
+  const handleToggleArchive = async (note: Note) => {
+    if (togglingArchive) return;
+    const archive = (note.status ?? "active") !== "archived";
+    setTogglingArchive(true);
+    try {
+      const res = await fetch(`/api/notes/${note.id}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: archive ? "archived" : "active" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `Failed (${res.status})`);
+      await onNoteCreated();
+      notifySuccess(
+        lang === "zh-Hant"
+          ? archive
+            ? `已封存「${note.title}」：不排任務、不進題目池，排程保留`
+            : `已取消封存「${note.title}」：接著原本的進度`
+          : archive
+            ? `Archived "${note.title}": no tasks or quiz pool; schedule kept`
+            : `Unarchived "${note.title}": schedule resumes`,
+      );
+    } catch (err) {
+      notifyError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTogglingArchive(false);
+    }
   };
 
   const confirmDeleteNoteFromLibrary = async () => {
@@ -714,7 +747,15 @@ export function EditorialReaderView({
                     <div className="text-xs font-mono text-zinc-400 flex flex-wrap items-center gap-2">
                       <span title={note.category || "General"}>{getCategorySuffix(note.category)}</span>
                       <span>·</span>
-                      <span>SM-2 · {note.interval_days}d</span>
+                      <span>{note.pattern === "A" ? "2ⁿ" : note.pattern === "B" ? "3ⁿ" : "FSRS"} · {note.interval_days}d</span>
+                      <span>·</span>
+                      <span>{getMasteryDotMeta(note.mastery_level ?? 0, lang).label}</span>
+                      {note.status === "archived" && (
+                        <>
+                          <span>·</span>
+                          <span className="text-zinc-500">{lang === "zh-Hant" ? "封存" : "Archived"}</span>
+                        </>
+                      )}
                       <span>·</span>
                       <span>Reps {note.repetitions}</span>
                     </div>
@@ -1042,6 +1083,29 @@ export function EditorialReaderView({
 
           <button
             type="button"
+            disabled={togglingArchive}
+            onClick={() => void handleToggleArchive(activeNote)}
+            title={
+              lang === "zh-Hant"
+                ? "封存：不排任務、不進題目池，排程保留；取消封存接著原本的進度"
+                : "Archive: no tasks or quiz pool, schedule kept; unarchive resumes it"
+            }
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 disabled:opacity-40 text-xs font-medium cursor-pointer transition-colors"
+          >
+            {activeNote.status === "archived" ? <ArchiveRestore size={13} /> : <Archive size={13} />}
+            <span>
+              {activeNote.status === "archived"
+                ? lang === "zh-Hant"
+                  ? "取消封存（回到複習中）"
+                  : "Unarchive"
+                : lang === "zh-Hant"
+                  ? "封存筆記"
+                  : "Archive note"}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => void handleDeleteNoteFromLibrary(activeNote)}
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 text-xs font-medium cursor-pointer transition-colors"
           >
@@ -1125,12 +1189,11 @@ export function EditorialReaderView({
             <span>
               {lang === "zh-Hant" ? "下次排程" : "Next"}:{" "}
               <strong className="text-zinc-900">
-                {nextReviewDateByNote.get(activeNote.id) ||
-                  (!activeNote.next_review_date && activeNote.interval_days >= 365
-                    ? lang === "zh-Hant"
-                      ? "已畢業"
-                      : "Graduated"
-                    : "-")}
+                {activeNote.status === "archived"
+                  ? lang === "zh-Hant"
+                    ? "封存中"
+                    : "Archived"
+                  : nextReviewDateByNote.get(activeNote.id) || activeNote.next_review_date || "-"}
               </strong>
             </span>
             <span>·</span>
@@ -1141,7 +1204,10 @@ export function EditorialReaderView({
               </strong>
             </span>
             <span>·</span>
-            <span>Ease {activeNote.ease_factor.toFixed(2)}</span>
+            <span className={getMasteryDotMeta(activeNote.mastery_level ?? 0, lang).textClass}>
+              {lang === "zh-Hant" ? "熟練度" : "Mastery"}{" "}
+              {getMasteryDotMeta(activeNote.mastery_level ?? 0, lang).label}
+            </span>
             <span>·</span>
             <span>Interval {activeNote.interval_days}d</span>
           </div>
@@ -1235,8 +1301,8 @@ export function EditorialReaderView({
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-100">
               <span className="text-[11px] font-mono text-zinc-400">
                 {lang === "zh-Hant"
-                  ? "儲存將同步更新本地 .md 與 SQLite，並完整保留 SM-2 排程與題庫。"
-                  : "Updates local .md & SQLite while preserving SM-2 schedule and questions."}
+                  ? "儲存將同步更新本地 .md 與 SQLite，並完整保留 FSRS 排程與題庫。"
+                  : "Updates local .md & SQLite while preserving the FSRS schedule and questions."}
               </span>
               <div className="flex items-center gap-2.5">
                 <button

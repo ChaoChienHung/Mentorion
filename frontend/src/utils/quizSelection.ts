@@ -5,7 +5,7 @@ export type QuizDifficultySelectionMode = "mixed" | "per_star";
 export type StarBucketKey = 0 | 1 | 2 | 3 | 4 | 5;
 
 /**
- * True unless the question is still in its cooldown. The backend owns the cooldown schedule
+ * True unless the question is not due yet. The backend owns the FSRS schedule
  * (`backend/app/domain/question_schedule.py`) and stores `next_review_date`; the frontend only
  * compares that date with today.
  */
@@ -318,7 +318,7 @@ export function estimateExpectedSeconds(
   );
 }
 
-export interface SuggestedSm2Result {
+export interface SuggestedRatingResult {
   rating: number;
   baseRating: number;
   pacePenalty: number;
@@ -333,13 +333,14 @@ export interface SuggestedSm2Result {
 }
 
 /**
- * Compute recommended 1-5 SM-2 rating from accuracy and question-type-weighted answer pace.
+ * Compute the recommended four-level review grade (1 忘了 · 2 困難 · 3 記得 · 4 簡單) from accuracy
+ * and question-type-weighted answer pace. The backend turns the chosen grade into the schedule.
  * For timed quizzes with a reasonable time budget (>= 85% of expected total seconds),
  * unanswered questions count against session accuracy and overtime applies a pace penalty.
  * When a user sets a tight sprint timer (< 85% expected total), grading falls back cleanly
  * to answered questions only so an aggressive time budget never penalizes real mastery.
  */
-export function computeSuggestedSm2Rating({
+export function computeSuggestedRating({
   correctCount,
   answeredQuestions,
   allQuestions,
@@ -353,7 +354,7 @@ export function computeSuggestedSm2Rating({
   elapsedSeconds: number;
   timeLimitSeconds: number | null;
   paceTargets?: Partial<Record<string, number>>;
-}): SuggestedSm2Result {
+}): SuggestedRatingResult {
   const totalQuestions = allQuestions && allQuestions.length > 0 ? allQuestions : answeredQuestions;
   const answeredCount = answeredQuestions.length;
   const targets = paceTargets ?? loadPaceTargets();
@@ -369,32 +370,32 @@ export function computeSuggestedSm2Rating({
   const accuracyPct =
     accuracyDenominator > 0 ? Math.round((correctCount / accuracyDenominator) * 100) : 0;
 
-  const baseRating =
-    accuracyPct >= 90 ? 5 : accuracyPct >= 75 ? 4 : accuracyPct >= 55 ? 3 : accuracyPct >= 35 ? 2 : 1;
+  const baseRating = accuracyPct >= 90 ? 4 : accuracyPct >= 70 ? 3 : accuracyPct >= 40 ? 2 : 1;
 
   const avgSecondsPerQuestion = answeredCount > 0 ? Math.round(elapsedSeconds / answeredCount) : 0;
   const paceRatio = expectedAnsweredSeconds > 0 ? elapsedSeconds / expectedAnsweredSeconds : 1;
   const isOvertime = isTimed && !isTightLimit && elapsedSeconds > timeLimitSeconds;
 
-  let paceTier: SuggestedSm2Result["paceTier"] = "steady";
+  let paceTier: SuggestedRatingResult["paceTier"] = "steady";
   let pacePenalty = 0;
 
   if (answeredCount > 0 && elapsedSeconds > 0) {
     if (isOvertime) {
       paceTier = "overtime";
-      pacePenalty = baseRating >= 5 ? 2 : baseRating === 4 ? 1 : 0;
+      pacePenalty = baseRating >= 3 ? 1 : 0;
     } else if (paceRatio > 2.0) {
       paceTier = "very_slow";
-      pacePenalty = baseRating >= 5 ? 2 : baseRating === 4 ? 1 : 0;
+      pacePenalty = baseRating >= 3 ? 1 : 0;
     } else if (paceRatio > 1.25) {
       paceTier = "slow";
-      pacePenalty = baseRating >= 4 ? 1 : 0;
+      pacePenalty = baseRating === 4 ? 1 : 0;
     } else if (paceRatio <= 0.75) {
       paceTier = "fast";
     }
   }
 
-  const rating = baseRating >= 3 ? Math.max(3, baseRating - pacePenalty) : baseRating;
+  // Slow recall costs at most one grade and never turns a passing session into 忘了.
+  const rating = baseRating >= 2 ? Math.max(2, baseRating - pacePenalty) : baseRating;
 
   return {
     rating,

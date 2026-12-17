@@ -8,12 +8,12 @@ from backend.app.api.v1.dependencies import limiter
 from backend.app.db.base import Base
 from backend.app.db.dependency import get_db
 from backend.app.db.models import Note as DBNote, QuestionAttempt as DBQuestionAttempt, Task as DBTask, User as DBUser
+from backend.app.domain import fsrs
 from backend.app.main import app
 
 
-def _tomorrow() -> str:
-    """Score 1 holds a question back for one day (`domain/question_schedule.py`)."""
-    return (date.today() + timedelta(days=1)).isoformat()
+def _days(n: int) -> str:
+    return (date.today() + timedelta(days=n)).isoformat()
 
 
 def _make_test_client():
@@ -151,25 +151,22 @@ def test_complete_task_actual_date_anchor_option_a():
         app.dependency_overrides.clear()
 
 
-def test_complete_task_sm2_defaults_to_scheduled_date_anchor():
+def test_complete_task_fsrs_defaults_to_scheduled_date_anchor():
     client, SessionLocal = _make_test_client()
     try:
         note_id, task_id = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
 
-        # SM-2 first repetition (repetitions=0, rating=4 -> interval=1 day from 2026-11-20 = 2026-11-21)
-        res = client.post(
-            f"/api/tasks/{task_id}/complete",
-            json={
-                "rating": 4,
-                "actualDate": "2026-11-25",
-            },
-        )
+        # First FSRS grade 3 (記得): S = w[2] = 3.173 -> 3 days from the scheduled date.
+        res = client.post(f"/api/tasks/{task_id}/complete", json={"rating": 3, "actualDate": "2026-11-25"})
         assert res.status_code == 200
+        assert res.json()["nextInterval"] == 3
+        assert res.json()["masteryLevel"] == 2
 
         db = SessionLocal()
         try:
             note = db.query(DBNote).filter(DBNote.id == note_id).first()
-            assert note.next_review_date == "2026-11-21"
+            assert note.next_review_date == "2026-11-23"
+            assert (note.stability, note.difficulty) == (3.173, 5.2824)
         finally:
             db.close()
     finally:
@@ -188,20 +185,18 @@ def test_record_review_by_source_anchor_options():
         finally:
             db.close()
 
-        # Default anchor_option="B" -> adds 1d to scheduled_date (2026-11-20 -> 2026-11-21)
+        # Default anchor "B": first grade 3 -> 3 days after the scheduled date.
         res_b = client.post(
             "/api/review/record-by-source",
-            json={
-                "source_doc_id": "doc.anchor_external",
-                "mode": "sm2",
-                "rating": 4,
-                "actual_date": "2026-11-25",
-            },
+            json={"source_doc_id": "doc.anchor_external", "grade": 3, "actual_date": "2026-11-25"},
         )
         assert res_b.status_code == 200
-        assert res_b.json()["next_review_date"] == "2026-11-21"
+        body = res_b.json()
+        assert body["mode"] == "fsrs" and body["grade"] == 3
+        assert body["next_review_date"] == "2026-11-23"
+        assert body["graduated"] is False
 
-        # Explicit anchor_option="A" -> adds 6d (2nd rep) to actual_date (2026-11-25 -> 2026-12-01)
+        # Legacy "sm2" mode: 0-5 rating 4 -> grade 3; anchor "A" counts from the actual date.
         res_a = client.post(
             "/api/review/record-by-source",
             json={
@@ -213,12 +208,115 @@ def test_record_review_by_source_anchor_options():
             },
         )
         assert res_a.status_code == 200
-        assert res_a.json()["next_review_date"] == "2026-12-01"
+        assert res_a.json()["grade"] == 3
+        # last_reviewed_at is "now", so a back-dated actual date counts as a same-day review.
+        expected = fsrs.next_memory(fsrs.init_memory(3), 0, 3)
+        days = fsrs.interval_days(expected.stability)
+        assert res_a.json()["interval_days"] == days
+        assert res_a.json()["next_review_date"] == (date(2026, 11, 25) + timedelta(days=days)).isoformat()
     finally:
         app.dependency_overrides.clear()
 
 
-def test_complete_task_sm2_graduates_when_interval_reaches_365():
+def test_complete_task_caps_at_180_days_and_keeps_rotating():
+    client, SessionLocal = _make_test_client()
+    try:
+        note_id, task_id = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
+        db = SessionLocal()
+        try:
+            note = db.query(DBNote).filter(DBNote.id == note_id).first()
+            note.repetitions = 5
+            note.interval_days = 200  # legacy SM-2 progress, no FSRS state yet
+            note.ease_factor = 2.5
+            task = db.query(DBTask).filter(DBTask.id == task_id).first()
+            task.type = "revision"
+            task.revision_number = 5
+            db.commit()
+        finally:
+            db.close()
+
+        res = client.post(f"/api/tasks/{task_id}/complete", json={"rating": 3, "actualDate": "2026-11-20"})
+        assert res.status_code == 200
+        body = res.json()
+        assert body["nextInterval"] == 180
+        assert body["nextReviewDate"] == "2027-05-19"
+        assert body["masteryLevel"] == 6
+        assert "graduated" not in body
+
+        db = SessionLocal()
+        try:
+            note = db.query(DBNote).filter(DBNote.id == note_id).first()
+            expected = fsrs.next_memory(fsrs.memory_from_sm2(200, 2.5), 200, 3)
+            assert note.stability == expected.stability
+            pending = db.query(DBTask).filter(DBTask.note_id == note_id, DBTask.is_completed == 0).all()
+            assert [t.scheduled_date for t in pending] == ["2027-05-19"]
+            assert pending[0].revision_number == 6
+        finally:
+            db.close()
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_complete_task_forgot_shortens_the_fsrs_interval():
+    client, SessionLocal = _make_test_client()
+    try:
+        note_id, task_id = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
+        db = SessionLocal()
+        try:
+            note = db.query(DBNote).filter(DBNote.id == note_id).first()
+            note.repetitions = 5
+            note.interval_days = 120
+            note.stability = 120.0
+            note.difficulty = 6.0
+            note.last_reviewed_at = "2026-07-23T09:00:00"
+            task = db.query(DBTask).filter(DBTask.id == task_id).first()
+            task.type = "revision"
+            task.revision_number = 5
+            db.commit()
+        finally:
+            db.close()
+
+        res = client.post(f"/api/tasks/{task_id}/complete", json={"rating": 1, "actualDate": "2026-11-20"})
+        assert res.status_code == 200
+        expected = fsrs.next_memory(fsrs.Memory(120.0, 6.0), 120, 1)
+        days = fsrs.interval_days(expected.stability)
+        assert days < 30
+        assert res.json()["nextInterval"] == days
+
+        db = SessionLocal()
+        try:
+            note = db.query(DBNote).filter(DBNote.id == note_id).first()
+            assert (note.stability, note.difficulty) == (expected.stability, expected.difficulty)
+            assert note.next_review_date == (date(2026, 11, 20) + timedelta(days=days)).isoformat()
+        finally:
+            db.close()
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_complete_task_custom_interval_is_capped_at_180_days():
+    client, SessionLocal = _make_test_client()
+    try:
+        note_id, task_id = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
+        res = client.post(
+            f"/api/tasks/{task_id}/complete",
+            json={"rating": 4, "nextIntervalDays": 400, "actualDate": "2026-11-20"},
+        )
+        assert res.status_code == 200
+        assert res.json()["nextInterval"] == 180
+        db = SessionLocal()
+        try:
+            note = db.query(DBNote).filter(DBNote.id == note_id).first()
+            assert note.next_review_date == "2027-05-19"
+            # The grade still updates FSRS memory (first grade 4: S = w[3]).
+            assert note.stability == fsrs.init_memory(4).stability
+        finally:
+            db.close()
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_uncomplete_capped_task_restores_next_review_date():
     client, SessionLocal = _make_test_client()
     try:
         note_id, task_id = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
@@ -227,7 +325,6 @@ def test_complete_task_sm2_graduates_when_interval_reaches_365():
             note = db.query(DBNote).filter(DBNote.id == note_id).first()
             note.repetitions = 5
             note.interval_days = 200
-            note.ease_factor = 2.5
             task = db.query(DBTask).filter(DBTask.id == task_id).first()
             task.type = "revision"
             task.revision_number = 5
@@ -235,194 +332,8 @@ def test_complete_task_sm2_graduates_when_interval_reaches_365():
         finally:
             db.close()
 
-        # 200 * 2.5 = 500 >= 365 -> graduates
-        res = client.post(
-            f"/api/tasks/{task_id}/complete",
-            json={"rating": 4, "actualDate": "2026-11-20"},
-        )
-        assert res.status_code == 200
-        body = res.json()
-        assert body["graduated"] is True
-        assert body["nextInterval"] is None
-
-        db = SessionLocal()
-        try:
-            task = db.query(DBTask).filter(DBTask.id == task_id).first()
-            assert task.is_completed == 1
-            assert task.is_archived == 0
-            pending = (
-                db.query(DBTask)
-                .filter(DBTask.note_id == note_id, DBTask.is_completed == 0)
-                .all()
-            )
-            assert pending == []
-            note = db.query(DBNote).filter(DBNote.id == note_id).first()
-            assert note.next_review_date is None
-            assert note.interval_days >= 365
-        finally:
-            db.close()
-    finally:
-        app.dependency_overrides.clear()
-
-
-def test_complete_task_sm2_does_not_graduate_when_rating_below_3():
-    client, SessionLocal = _make_test_client()
-    try:
-        note_id, task_id = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
-        db = SessionLocal()
-        try:
-            note = db.query(DBNote).filter(DBNote.id == note_id).first()
-            note.repetitions = 5
-            note.interval_days = 343
-            note.ease_factor = 2.0
-            task = db.query(DBTask).filter(DBTask.id == task_id).first()
-            task.type = "revision"
-            task.revision_number = 5
-            db.commit()
-        finally:
-            db.close()
-
-        res = client.post(
-            f"/api/tasks/{task_id}/complete",
-            json={"rating": 2, "actualDate": "2026-11-20"},
-        )
-        assert res.status_code == 200
-        body = res.json()
-        assert body["graduated"] is False
-        assert body["nextInterval"] == 1
-
-        db = SessionLocal()
-        try:
-            note = db.query(DBNote).filter(DBNote.id == note_id).first()
-            assert note.interval_days == 1
-            assert note.repetitions == 0
-            assert note.next_review_date == "2026-11-21"
-            next_task = (
-                db.query(DBTask)
-                .filter(DBTask.note_id == note_id, DBTask.is_completed == 0)
-                .first()
-            )
-            assert next_task is not None
-            assert next_task.scheduled_date == "2026-11-21"
-        finally:
-            db.close()
-    finally:
-        app.dependency_overrides.clear()
-
-
-def test_complete_task_sm2_schedules_normally_below_365():
-    client, SessionLocal = _make_test_client()
-    try:
-        note_id, task_id = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
-        db = SessionLocal()
-        try:
-            note = db.query(DBNote).filter(DBNote.id == note_id).first()
-            note.repetitions = 3
-            note.interval_days = 100
-            note.ease_factor = 2.5
-            task = db.query(DBTask).filter(DBTask.id == task_id).first()
-            task.type = "revision"
-            task.revision_number = 3
-            db.commit()
-        finally:
-            db.close()
-
-        # 100 * 2.5 = 250 < 365 -> schedules normally
-        res = client.post(
-            f"/api/tasks/{task_id}/complete",
-            json={"rating": 4, "actualDate": "2026-11-20"},
-        )
-        assert res.status_code == 200
-        body = res.json()
-        assert body["graduated"] is False
-        assert body["nextInterval"] == 250
-
-        db = SessionLocal()
-        try:
-            next_task = (
-                db.query(DBTask)
-                .filter(DBTask.note_id == note_id, DBTask.is_completed == 0)
-                .first()
-            )
-            assert next_task is not None
-            assert next_task.scheduled_date == "2027-07-28"
-        finally:
-            db.close()
-    finally:
-        app.dependency_overrides.clear()
-
-
-def test_record_review_by_source_sm2_graduates_at_365():
-    client, SessionLocal = _make_test_client()
-    try:
-        note_id, _ = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
-        db = SessionLocal()
-        try:
-            note = db.query(DBNote).filter(DBNote.id == note_id).first()
-            note.source_doc_id = "doc.graduate"
-            note.repetitions = 5
-            note.interval_days = 300
-            note.ease_factor = 2.0
-            db.commit()
-        finally:
-            db.close()
-
-        res = client.post(
-            "/api/review/record-by-source",
-            json={
-                "source_doc_id": "doc.graduate",
-                "mode": "sm2",
-                "rating": 4,
-                "actual_date": "2026-11-20",
-            },
-        )
-        assert res.status_code == 200
-        body = res.json()
-        assert body["graduated"] is True
-        assert body["next_review_date"] is None
-
-        db = SessionLocal()
-        try:
-            pending = (
-                db.query(DBTask)
-                .filter(DBTask.note_id == note_id, DBTask.is_completed == 0)
-                .all()
-            )
-            assert pending == []
-            note = db.query(DBNote).filter(DBNote.id == note_id).first()
-            assert note.next_review_date is None
-        finally:
-            db.close()
-    finally:
-        app.dependency_overrides.clear()
-
-
-def test_uncomplete_graduated_task_restores_next_review_date():
-    client, SessionLocal = _make_test_client()
-    try:
-        note_id, task_id = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
-        db = SessionLocal()
-        try:
-            note = db.query(DBNote).filter(DBNote.id == note_id).first()
-            note.repetitions = 5
-            note.interval_days = 200
-            note.ease_factor = 2.5
-            task = db.query(DBTask).filter(DBTask.id == task_id).first()
-            task.type = "revision"
-            task.revision_number = 5
-            db.commit()
-        finally:
-            db.close()
-
-        grad_res = client.post(
-            f"/api/tasks/{task_id}/complete",
-            json={"rating": 4, "actualDate": "2026-11-20"},
-        )
-        assert grad_res.status_code == 200
-        assert grad_res.json()["graduated"] is True
-
-        uncomp_res = client.post(f"/api/tasks/{task_id}/uncomplete")
-        assert uncomp_res.status_code == 200
+        assert client.post(f"/api/tasks/{task_id}/complete", json={"rating": 3, "actualDate": "2026-11-20"}).json()["nextInterval"] == 180
+        assert client.post(f"/api/tasks/{task_id}/uncomplete").status_code == 200
 
         db = SessionLocal()
         try:
@@ -430,6 +341,8 @@ def test_uncomplete_graduated_task_restores_next_review_date():
             note = db.query(DBNote).filter(DBNote.id == note_id).first()
             assert task.is_completed == 0
             assert note.next_review_date == "2026-11-20"
+            pending = db.query(DBTask).filter(DBTask.note_id == note_id, DBTask.is_completed == 0).all()
+            assert [t.id for t in pending] == [task_id]
         finally:
             db.close()
     finally:
@@ -528,61 +441,39 @@ def test_question_attempts_mastery_and_stats_by_difficulty():
         note_id, _ = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
         today_str = datetime.now().strftime("%Y-%m-%d")
 
-        # 1. Wrong answer on unseen 4-star question -> pure -1 clamped at 0, attempts=1, no per-question schedule
+        # 1. Wrong answer on an unseen question -> FSRS grade 1: S = w[0], mastery 1, back tomorrow.
         res1 = client.post(
             "/api/questions/attempt",
-            json={
-                "note_id": note_id,
-                "question_id": "q_1",
-                "difficulty_stars": 4,
-                "is_correct": False,
-                "mode": "quiz",
-            },
+            json={"note_id": note_id, "question_id": "q_1", "difficulty_stars": 4, "is_correct": False, "mode": "quiz"},
         )
         assert res1.status_code == 200
-        assert res1.json()["mastery_score"] == 0
+        assert res1.json()["mastery_score"] == 1
         assert res1.json()["attempts"] == 1
-        assert res1.json()["next_review_date"] is None
+        assert res1.json()["next_review_date"] == _days(1)
 
-        # 2. Manual mastery override with update_only=True -> does not double-count attempts
+        # 2. Four-level grade with update_only=True -> reschedules without counting another attempt.
         res2 = client.post(
             "/api/questions/attempt",
-            json={
-                "note_id": note_id,
-                "question_id": "q_1",
-                "difficulty_stars": 4,
-                "mastery_rating": 3,
-                "update_only": True,
-            },
+            json={"note_id": note_id, "question_id": "q_1", "difficulty_stars": 4, "mastery_rating": 4, "update_only": True},
         )
         assert res2.status_code == 200
-        assert res2.json()["mastery_score"] == 3
         assert res2.json()["attempts"] == 1
+        expected = fsrs.next_memory(fsrs.init_memory(1), 0, 4)
+        assert res2.json()["mastery_score"] == fsrs.mastery_level(expected)
 
-        # 3. Correct answer on unseen 2-star question -> pure +1 from 0 -> 1
+        # 3. Correct answer on an unseen question -> grade 3: S = 3.173, mastery 2, back in 3 days.
         res3 = client.post(
             "/api/questions/attempt",
-            json={
-                "note_id": note_id,
-                "question_id": "q_2",
-                "difficulty_stars": 2,
-                "is_correct": True,
-                "mode": "revision",
-            },
+            json={"note_id": note_id, "question_id": "q_2", "difficulty_stars": 2, "is_correct": True, "mode": "revision"},
         )
         assert res3.status_code == 200
-        assert res3.json()["mastery_score"] == 1
-        assert res3.json()["next_review_date"] == _tomorrow()
+        assert res3.json()["mastery_score"] == 2
+        assert res3.json()["next_review_date"] == _days(3)
 
-        mastery_res = client.get(f"/api/questions/mastery?note_id={note_id}")
-        assert mastery_res.status_code == 200
-        mastery = mastery_res.json()["mastery"]
-        assert mastery["q_1"]["mastery_score"] == 3
-        assert mastery["q_2"]["mastery_score"] == 1
+        mastery = client.get(f"/api/questions/mastery?note_id={note_id}").json()["mastery"]
+        assert mastery["q_2"]["mastery_score"] == 2
 
-        stats_res = client.get("/api/stats")
-        assert stats_res.status_code == 200
-        stats = stats_res.json()
+        stats = client.get("/api/stats").json()
         assert stats["totalQuestionsAnswered"] == 2
         assert stats["questionsByDifficulty"] == {"1": 0, "2": 1, "3": 0, "4": 1, "5": 0}
         assert stats["activityHeatmap"][today_str]["questions"] == 2
@@ -590,7 +481,7 @@ def test_question_attempts_mastery_and_stats_by_difficulty():
         app.dependency_overrides.clear()
 
 
-def test_pattern_a_and_b_complete_updates_next_review_date_and_graduates():
+def test_pattern_a_and_b_four_level_steps_and_180_day_cap():
     client, SessionLocal = _make_test_client()
     try:
         note_id_a, task_id_a = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-01")
@@ -599,17 +490,15 @@ def test_pattern_a_and_b_complete_updates_next_review_date_and_graduates():
         try:
             note_a = db.query(DBNote).filter(DBNote.id == note_id_a).first()
             note_a.pattern = "A"
-            note_a.repetitions = 0
-            note_a.interval_days = 0  # Initial study starts at stage 0 (2^0 = 1d)
             note_b = db.query(DBNote).filter(DBNote.id == note_id_b).first()
             note_b.pattern = "B"
-            note_b.repetitions = 4  # Stage 4 (3^4 = 81d)
+            note_b.repetitions = 4  # step 4 (3^4 = 81d)
             note_b.interval_days = 81
             db.commit()
         finally:
             db.close()
 
-        def _next_pending_id(note_id: str) -> str:
+        def _next_pending_id(note_id: int) -> int:
             s = SessionLocal()
             try:
                 t = s.query(DBTask).filter(DBTask.note_id == note_id, DBTask.is_completed == 0).first()
@@ -618,93 +507,35 @@ def test_pattern_a_and_b_complete_updates_next_review_date_and_graduates():
             finally:
                 s.close()
 
-        # Pattern A initial study -> stage 0 (2^0 = 1d) regardless of high rating
-        res_a0 = client.post(
-            f"/api/tasks/{task_id_a}/complete",
-            json={"rating": 4, "anchorOption": "B", "actualDate": "2026-11-01"},
-        )
-        assert res_a0.status_code == 200
-        assert res_a0.json()["nextInterval"] == 1
-        assert res_a0.json()["nextReviewDate"] == "2026-11-02"
-
-        # Rating 4 -> advance stage 0 -> 1 (2^1 = 2d)
-        res_a1 = client.post(
-            f"/api/tasks/{_next_pending_id(note_id_a)}/complete",
-            json={"rating": 4, "anchorOption": "B", "actualDate": "2026-11-02"},
-        )
-        assert res_a1.status_code == 200
-        assert res_a1.json()["nextInterval"] == 2
-        assert res_a1.json()["nextReviewDate"] == "2026-11-04"
-
-        # Rating 5 -> advance stage 1 -> 2 (2^2 = 4d)
-        res_a2 = client.post(
-            f"/api/tasks/{_next_pending_id(note_id_a)}/complete",
-            json={"rating": 5, "anchorOption": "B", "actualDate": "2026-11-04"},
-        )
-        assert res_a2.status_code == 200
-        assert res_a2.json()["nextInterval"] == 4
-        assert res_a2.json()["nextReviewDate"] == "2026-11-08"
-
-        # Rating 3 -> maintain same stage 2 (2^2 = 4d)
-        res_a_stay = client.post(
-            f"/api/tasks/{_next_pending_id(note_id_a)}/complete",
-            json={"rating": 3, "anchorOption": "B", "actualDate": "2026-11-08"},
-        )
-        assert res_a_stay.status_code == 200
-        assert res_a_stay.json()["nextInterval"] == 4
-        assert res_a_stay.json()["nextReviewDate"] == "2026-11-12"
-
-        # Rating 1 -> step back stage 2 -> 1 (2^1 = 2d)
-        res_a_back = client.post(
-            f"/api/tasks/{_next_pending_id(note_id_a)}/complete",
-            json={"rating": 1, "anchorOption": "B", "actualDate": "2026-11-12"},
-        )
-        assert res_a_back.status_code == 200
-        assert res_a_back.json()["nextInterval"] == 2
-        assert res_a_back.json()["nextReviewDate"] == "2026-11-14"
-
-        # Rating 0 -> reset to stage 0 (2^0 = 1d)
-        res_a_reset = client.post(
-            f"/api/tasks/{_next_pending_id(note_id_a)}/complete",
-            json={"rating": 0, "anchorOption": "B", "actualDate": "2026-11-14"},
-        )
-        assert res_a_reset.status_code == 200
-        assert res_a_reset.json()["graduated"] is False
-        assert res_a_reset.json()["nextInterval"] == 1
-        assert res_a_reset.json()["nextReviewDate"] == "2026-11-15"
-
-        # Pattern B from stage 4 (81d) with rating 5 -> stage 5 (3^5 = 243d < 365)
-        res_b1 = client.post(
-            f"/api/tasks/{task_id_b}/complete",
-            json={"rating": 5, "anchorOption": "B", "actualDate": "2026-11-01"},
-        )
-        assert res_b1.status_code == 200
-        assert res_b1.json()["graduated"] is False
-        assert res_b1.json()["nextInterval"] == 243
-        assert res_b1.json()["nextReviewDate"] == "2027-07-02"
-
-        # Complete next_b with rating 4 -> stage 6 (3^6 = 729 >= 365) -> graduates!
-        res_b2 = client.post(
-            f"/api/tasks/{_next_pending_id(note_id_b)}/complete",
-            json={"rating": 4, "anchorOption": "B", "actualDate": "2027-07-02"},
-        )
-        assert res_b2.status_code == 200
-        assert res_b2.json()["graduated"] is True
-        assert res_b2.json()["nextInterval"] is None
-        assert res_b2.json()["nextReviewDate"] is None
-
-        db = SessionLocal()
-        try:
-            pending_b = (
-                db.query(DBTask)
-                .filter(DBTask.note_id == note_id_b, DBTask.is_completed == 0)
-                .all()
+        def complete(task_id: int, rating: int, day: str):
+            res = client.post(
+                f"/api/tasks/{task_id}/complete",
+                json={"rating": rating, "anchorOption": "B", "actualDate": day},
             )
-            assert pending_b == []
-            note_b = db.query(DBNote).filter(DBNote.id == note_id_b).first()
-            assert note_b.next_review_date is None
-        finally:
-            db.close()
+            assert res.status_code == 200, res.text
+            return res.json()
+
+        # First study always starts at step 0 (1 day), whatever the grade.
+        assert complete(task_id_a, 4, "2026-11-01")["nextReviewDate"] == "2026-11-02"
+        # 記得 (3) and 簡單 (4) step up: 2d, then 4d.
+        assert complete(_next_pending_id(note_id_a), 3, "2026-11-02")["nextInterval"] == 2
+        assert complete(_next_pending_id(note_id_a), 4, "2026-11-04")["nextInterval"] == 4
+        # 困難 (2) keeps the step.
+        assert complete(_next_pending_id(note_id_a), 2, "2026-11-08")["nextInterval"] == 4
+        # 忘了 (1) drops one step.
+        back = complete(_next_pending_id(note_id_a), 1, "2026-11-12")
+        assert (back["nextInterval"], back["nextReviewDate"]) == (2, "2026-11-14")
+        assert client.post(
+            f"/api/tasks/{_next_pending_id(note_id_a)}/complete", json={"rating": 0}
+        ).status_code == 200  # out-of-range grades are clamped to 1..4
+
+        # Pattern B: 81d -> 3^5 = 243d is capped at 180d; it keeps rotating at 180d with mastery 6.
+        b1 = complete(task_id_b, 3, "2026-11-01")
+        assert (b1["nextInterval"], b1["nextReviewDate"], b1["masteryLevel"]) == (180, "2027-04-30", 6)
+        b2 = complete(_next_pending_id(note_id_b), 4, "2027-04-30")
+        assert (b2["nextInterval"], b2["nextReviewDate"]) == (180, "2027-10-27")
+        # 忘了 at the cap drops one step: 3^4 = 81d.
+        assert complete(_next_pending_id(note_id_b), 1, "2027-10-27")["nextInterval"] == 81
     finally:
         app.dependency_overrides.clear()
 
@@ -769,12 +600,10 @@ def test_deleting_note_terminates_all_linked_tasks():
         app.dependency_overrides.clear()
 
 
-def test_batch_question_attempts_pure_heuristic_and_cooldown_date():
+def test_batch_question_attempts_use_fsrs():
     client, SessionLocal = _make_test_client()
     try:
         note_id, _ = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
-
-        # Batch 1: q_a correct (+1 -> 1), q_b wrong (-1 clamped -> 0)
         res1 = client.post(
             "/api/questions/attempts/batch",
             json={
@@ -787,29 +616,13 @@ def test_batch_question_attempts_pure_heuristic_and_cooldown_date():
         assert res1.status_code == 200
         body1 = res1.json()
         assert body1["recorded"] == 2
-        assert body1["mastery"]["q_a"]["mastery_score"] == 1
-        assert body1["mastery"]["q_a"]["next_review_date"] == _tomorrow()
-        assert body1["mastery"]["q_b"]["mastery_score"] == 0
-        assert body1["mastery"]["q_b"]["next_review_date"] is None
-
-        # Batch 2: q_a correct again -> +1 -> 2; q_b correct -> +1 -> 1
-        res2 = client.post(
-            "/api/questions/attempts/batch",
-            json={
-                "items": [
-                    {"note_id": note_id, "question_id": "q_a", "difficulty_stars": 3, "is_correct": True, "mode": "revision"},
-                    {"note_id": note_id, "question_id": "q_b", "difficulty_stars": 5, "is_correct": True, "mode": "revision"},
-                ]
-            },
-        )
-        assert res2.status_code == 200
-        body2 = res2.json()
-        assert body2["mastery"]["q_a"]["mastery_score"] == 2
-        assert body2["mastery"]["q_b"]["mastery_score"] == 1
+        assert (body1["mastery"]["q_a"]["mastery_score"], body1["mastery"]["q_a"]["next_review_date"]) == (2, _days(3))
+        assert (body1["mastery"]["q_b"]["mastery_score"], body1["mastery"]["q_b"]["next_review_date"]) == (1, _days(1))
+        assert body1["mastery"]["q_a"]["stability"] == 3.173
 
         stats = client.get("/api/stats").json()
-        assert stats["totalQuestionsAnswered"] == 4
-        assert stats["questionsByDifficulty"] == {"1": 0, "2": 0, "3": 2, "4": 0, "5": 2}
+        assert stats["totalQuestionsAnswered"] == 2
+        assert stats["questionsByDifficulty"] == {"1": 0, "2": 0, "3": 1, "4": 0, "5": 1}
     finally:
         app.dependency_overrides.clear()
 
@@ -901,98 +714,53 @@ def test_interleaved_practice_log_creates_calendar_practice_without_cluttering_l
         app.dependency_overrides.clear()
 
 
-def test_uncomplete_rolls_back_pattern_a_and_sm2_counters():
+def test_uncomplete_rolls_back_pattern_a_and_fsrs_state():
     client, SessionLocal = _make_test_client()
     try:
-        # 1. Pattern A rollback check
+        # 1. Pattern A rollback
         note_id_a, task_id_a = _seed_note_and_task(SessionLocal, scheduled_date="2026-12-01")
         db = SessionLocal()
         try:
-            note_a = db.query(DBNote).filter(DBNote.id == note_id_a).first()
-            note_a.pattern = "A"
+            db.query(DBNote).filter(DBNote.id == note_id_a).first().pattern = "A"
             db.commit()
         finally:
             db.close()
 
-        res_a1 = client.post(
-            f"/api/tasks/{task_id_a}/complete",
-            json={"rating": 4, "anchorOption": "B", "actualDate": "2026-12-01"},
-        )
-        assert res_a1.status_code == 200
-        assert res_a1.json()["nextInterval"] == 1
-        assert res_a1.json()["nextReviewDate"] == "2026-12-02"
-
-        un_a = client.post(f"/api/tasks/{task_id_a}/uncomplete")
-        assert un_a.status_code == 200
-
+        assert client.post(f"/api/tasks/{task_id_a}/complete", json={"rating": 4, "actualDate": "2026-12-01"}).json()["nextInterval"] == 1
+        assert client.post(f"/api/tasks/{task_id_a}/uncomplete").status_code == 200
         db = SessionLocal()
         try:
             note_a = db.query(DBNote).filter(DBNote.id == note_id_a).first()
-            assert note_a.repetitions == 0
-            assert note_a.interval_days == 0
-            assert note_a.next_review_date == "2026-12-01"
+            assert (note_a.repetitions, note_a.interval_days, note_a.next_review_date) == (0, 0, "2026-12-01")
             pending_a = db.query(DBTask).filter(DBTask.note_id == note_id_a, DBTask.is_completed == 0).all()
             assert [t.id for t in pending_a] == [task_id_a]
         finally:
             db.close()
+        assert client.post(f"/api/tasks/{task_id_a}/complete", json={"rating": 4, "actualDate": "2026-12-01"}).json()["nextInterval"] == 1
 
-        # Re-completing after uncomplete must give 1d (stage 0), not 2d!
-        res_a2 = client.post(
-            f"/api/tasks/{task_id_a}/complete",
-            json={"rating": 4, "anchorOption": "B", "actualDate": "2026-12-01"},
-        )
-        assert res_a2.status_code == 200
-        assert res_a2.json()["nextInterval"] == 1
-        assert res_a2.json()["nextReviewDate"] == "2026-12-02"
-
-        # 2. Pattern C (SM-2) second-task rollback check
+        # 2. Pattern C (FSRS): undoing the second review restores the first review's memory state.
         note_id_c, task_c0 = _seed_note_and_task(SessionLocal, scheduled_date="2026-12-01")
-        res_c0 = client.post(
-            f"/api/tasks/{task_c0}/complete",
-            json={"rating": 5, "anchorOption": "B", "actualDate": "2026-12-01"},
-        )
-        assert res_c0.status_code == 200
-        assert res_c0.json()["nextInterval"] == 1
-
+        first = client.post(f"/api/tasks/{task_c0}/complete", json={"rating": 3, "actualDate": "2026-12-01"}).json()
+        assert first["nextInterval"] == 3
         db = SessionLocal()
         try:
-            task_c1_row = (
-                db.query(DBTask)
-                .filter(DBTask.note_id == note_id_c, DBTask.is_completed == 0)
-                .first()
-            )
-            assert task_c1_row is not None
-            task_c1 = task_c1_row.id
-            task_c1_date = task_c1_row.scheduled_date
+            row = db.query(DBTask).filter(DBTask.note_id == note_id_c, DBTask.is_completed == 0).first()
+            task_c1, task_c1_date = row.id, row.scheduled_date
         finally:
             db.close()
 
-        res_c1 = client.post(
-            f"/api/tasks/{task_c1}/complete",
-            json={"rating": 5, "anchorOption": "B", "actualDate": task_c1_date},
-        )
-        assert res_c1.status_code == 200
-        assert res_c1.json()["nextInterval"] == 6
-
-        un_c1 = client.post(f"/api/tasks/{task_c1}/uncomplete")
-        assert un_c1.status_code == 200
-
+        second = client.post(f"/api/tasks/{task_c1}/complete", json={"rating": 3, "actualDate": task_c1_date}).json()
+        assert client.post(f"/api/tasks/{task_c1}/uncomplete").status_code == 200
         db = SessionLocal()
         try:
             note_c = db.query(DBNote).filter(DBNote.id == note_id_c).first()
-            assert note_c.repetitions == 1
-            assert note_c.interval_days == 1
+            assert (note_c.stability, note_c.difficulty) == (3.173, 5.2824)
+            assert note_c.interval_days == 3
             assert note_c.next_review_date == task_c1_date
         finally:
             db.close()
-
-        # Re-completing task_c1 must yield 6 days (rep 1 -> 6d), not ~16 days
-        res_c1_again = client.post(
-            f"/api/tasks/{task_c1}/complete",
-            json={"rating": 5, "anchorOption": "B", "actualDate": task_c1_date},
-        )
-        assert res_c1_again.status_code == 200
-        assert res_c1_again.json()["nextInterval"] == 6
+        again = client.post(f"/api/tasks/{task_c1}/complete", json={"rating": 3, "actualDate": task_c1_date}).json()
+        assert again["nextInterval"] == second["nextInterval"]
     finally:
         app.dependency_overrides.clear()
 
@@ -1149,7 +917,7 @@ def test_stats_completed_series_and_multi_genre_filter():
         app.dependency_overrides.clear()
 
 
-def test_graduated_note_re_enrollment_resets_counters_and_preserves_completed_series():
+def test_from_note_on_a_progressed_note_continues_the_schedule():
     client, SessionLocal = _make_test_client()
     try:
         note_id, task_id = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-01")
@@ -1158,51 +926,44 @@ def test_graduated_note_re_enrollment_resets_counters_and_preserves_completed_se
             note = db.query(DBNote).filter(DBNote.id == note_id).first()
             note.pattern = "B"
             note.repetitions = 5
-            note.interval_days = 243
+            note.interval_days = 180
             db.commit()
         finally:
             db.close()
 
-        # Graduate at stage 6 (3^6 = 729 >= 365)
-        grad_res = client.post(
-            f"/api/tasks/{task_id}/complete",
-            json={"rating": 4, "anchorOption": "B", "actualDate": "2026-11-01"},
-        )
-        assert grad_res.status_code == 200
-        assert grad_res.json()["graduated"] is True
-
+        done = client.post(f"/api/tasks/{task_id}/complete", json={"rating": 3, "actualDate": "2026-11-01"}).json()
+        assert done["masteryLevel"] == 6
         assert client.get("/api/stats").json()["completedSeries"] == 1
 
-        # Re-enroll graduated note into a brand new cycle
-        reenroll = client.post(
+        # The next revision already exists: a second one is refused (single pending revision).
+        dup = client.post(
             "/api/tasks/from-note",
             json={"note_id": note_id, "type": "new", "pattern": "A", "first_date": "2026-12-10"},
         )
-        assert reenroll.status_code == 201
-        new_task_id = reenroll.json()["task_id"]
+        assert dup.status_code == 409
+    finally:
+        app.dependency_overrides.clear()
 
-        db = SessionLocal()
-        try:
-            note = db.query(DBNote).filter(DBNote.id == note_id).first()
-            assert note.repetitions == 0
-            assert note.interval_days == 0
-            assert note.next_review_date == "2026-12-10"
-        finally:
-            db.close()
 
-        # Preserves prior completedSeries count!
-        stats_during_new_cycle = client.get("/api/stats").json()
-        assert stats_during_new_cycle["completedSeries"] == 1
-
-        # First completion of restarted cycle must start from stage 0 (1 day), not graduate immediately
-        step0 = client.post(
-            f"/api/tasks/{new_task_id}/complete",
-            json={"rating": 4, "anchorOption": "B", "actualDate": "2026-12-10"},
+def test_archived_note_hides_pending_tasks_and_resumes_them():
+    client, SessionLocal = _make_test_client()
+    try:
+        note_id, task_id = _seed_note_and_task(SessionLocal, scheduled_date="2026-11-20")
+        res = client.patch(f"/api/notes/{note_id}/status", json={"status": "archived"})
+        assert res.status_code == 200 and res.json() == {"id": note_id, "status": "archived", "tasks_changed": 1}
+        assert [t["id"] for t in client.get("/api/tasks").json()] == []
+        assert client.get("/api/notes").json()[0]["status"] == "archived"
+        refused = client.post(
+            "/api/tasks/from-note",
+            json={"note_id": note_id, "type": "revision", "pattern": "C", "first_date": "2026-12-10"},
         )
-        assert step0.status_code == 200
-        assert step0.json()["graduated"] is False
-        assert step0.json()["nextInterval"] == 1
-        assert step0.json()["nextReviewDate"] == "2026-12-11"
+        assert refused.status_code == 409
+
+        res = client.patch(f"/api/notes/{note_id}/status", json={"status": "active"})
+        assert res.json()["tasks_changed"] == 1
+        tasks = client.get("/api/tasks").json()
+        assert [(t["id"], t["scheduled_date"]) for t in tasks] == [(task_id, "2026-11-20")]
+        assert tasks[0]["note_status"] == "active"
     finally:
         app.dependency_overrides.clear()
 
