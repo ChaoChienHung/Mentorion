@@ -3,6 +3,7 @@ from fastapi import Request, HTTPException, Depends
 from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordBearer
 from jose import jwt, JWTError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from datetime import datetime, timezone
 from typing import Optional
@@ -52,8 +53,13 @@ def get_current_user_optional(db: Session = Depends(get_db), token: Optional[str
                 created_at=datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
             )
             db.add(default_user)
-            db.commit()
-            db.refresh(default_user)
+            try:
+                db.commit()
+                db.refresh(default_user)
+            except IntegrityError:
+                # The first page load sends several requests at once; another one created the user.
+                db.rollback()
+                default_user = db.query(DBUser).filter(DBUser.id == 1).one()
         return default_user
 
     try:
