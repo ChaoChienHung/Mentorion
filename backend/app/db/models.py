@@ -198,6 +198,20 @@ class QuestionMastery(Base):
 
 
 
+class QuickNote(Base):
+    """Loose Markdown note (see schemas/quick_note.py); separate from review `notes`, never scheduled."""
+
+    __tablename__ = "quick_notes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(String, nullable=False)
+    content = Column(Text, nullable=False, default="")
+    pinned = Column(Boolean, nullable=False, default=False)
+    created_at = Column(String, nullable=False)
+    updated_at = Column(String, nullable=False)
+
+
 class DailyStudySettings(Base):
     """Per-user Daily Study Mode settings (see schemas/daily_mode.py)."""
 

@@ -167,6 +167,17 @@ Schema 定義於 `backend/app/schemas/note_ai.py`，整理與解析邏輯位於 
 - `GET /api/daily-mode` → `DailyModeStatus`；`PUT /api/daily-mode`（body `DailyModeSettings`：`enabled`、`start_date`、`end_date?`（`null` = 沒有結束日）、`daily_target` 1–50，預設 `5`；`end_date < start_date` 回 `422`）→ 存入 SQLite `daily_study_settings`（每位使用者一筆）並回傳最新 `DailyModeStatus`。Schema 在 `backend/app/schemas/daily_mode.py`，計算在 `backend/app/domain/daily_mode.py`。
 - `DailyModeStatus`：`settings`、`today`、`phase`（`off`／`upcoming`／`active`／`ended`）、`today_completed`／`today_target`／`today_remaining`、`debt`、`debt_days[]`（`{date, completed, target, shortfall}`，只列有缺額的過去日期）、`completed_in_range`。規則見 [specs/review-mode-spec.md](specs/review-mode-spec.md) §4.5。
 
+## 快速筆記（Quick Notes）
+
+不需要排進複習的 Markdown 筆記，存在 SQLite `quick_notes`。它和學習筆記 `notes` 是兩張表：不出現在筆記庫、不出題、不排程、不計學分，也不會寫進外部 Vault。Schema 在 `backend/app/schemas/quick_note.py`；所有端點只存取目前使用者的筆記，別人的或不存在的回 `404`。
+
+- `GET /api/quick-notes` → `QuickNoteResponse[]`（`id`、`title`、`content`、`pinned`、`created_at`、`updated_at`，時間為 UTC、不帶時區）；釘選在前，其餘依最近修改排序。
+- `POST /api/quick-notes`（`title`、`content?`、`pinned?`）→ `201`。標題會合併多餘空白，空白或超過 200 字回 `422`。
+- `PATCH /api/quick-notes/{id}`：只更新有送的欄位；只改釘選不會更新 `updated_at`。送 `content` 時可附 `base_content`（開始編輯時的內文），和目前內文不同就回 `409`、不覆蓋。
+- `DELETE /api/quick-notes/{id}` → `204`，永久刪除。
+
+前端 `components/QuickNotes.tsx` 是常駐的彈出視窗（側欄或 `⌘.` / `Ctrl+.`），未儲存的草稿在關閉視窗後仍保留，重新整理頁面則會消失（離開前瀏覽器會提醒）。內文用 `renderMentorionMarkdown` 顯示。
+
 ## Practice 記錄、單題熟練度與統計
 
 - `POST /api/tasks/from-note`：建立筆記排程時，強制「每篇筆記最多同時存在一筆待辦 Revision」（重複建立非 `practice` 排程回傳 `409`）；`practice` 任務不受限制。封存中的筆記排非 `practice` 任務回 `409`。既有的排程進度沿用，不歸零。

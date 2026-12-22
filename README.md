@@ -85,6 +85,7 @@ export ANTHROPIC_MODEL="claude-3-5-sonnet-latest"
 - **Frontend (React + Vite + TypeScript + Tailwind v4)**:
   - **黑白灰 Studio Minimal 設計**，免登入牆直接進入個人工作區，內建 **繁體中文 / English** 設定切換。
   - 提供 **Library（階層筆記庫閱讀模式 + 互動測驗面板）**、**題庫（以題目為單位篩選、編輯、批次搬移分類與筆記連結、挑題練習）**、**複習月曆**、**每日任務**、**統計數據**與 **Schema 資料來源**管理。
+  - **快速筆記**：側欄或 `⌘.` / `Ctrl+.` 開啟的彈出視窗，支援 Markdown 與 LaTeX，與筆記庫分開、不出題也不排程。
   - 與 **Nexus** 採可組合架構：各自獨立完整，啟動時透過 `~/.mentorion/runtime.json` 自動讓 Nexus 探測與連動。
 
 ---

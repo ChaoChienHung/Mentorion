@@ -2,10 +2,11 @@
 
 ## 快照（Snapshot）
 
-- Updated: 2026-12-17. Branch: `main`.
-- Stopping point: 複習排程統一到 FSRS-5（`domain/fsrs.py`、`note_schedule.py`、`question_schedule.py`、啟動換算 `fsrs_migration.py`），四級評分，最長 180 天不畢業，題目與筆記可封存。契約：`docs/specs/review-mode-spec.md`；細節、舊資料影響與驗證見 `REVIEW.md` 最上面一筆。
-- 驗證狀態：`pytest` 229 passed、`tsc`、`lint`、`build`、`check_docs` 通過；瀏覽器用 Vault 副本看過評分、封存、熟練度標籤（桌面＋375px）。
-- Working tree: 本次變更尚未 commit；真實 `app.db` 尚未換算（下次啟動後端時自動執行，預估新增任務 0 筆）。
+- Updated: 2026-12-22. Branch: `main`.
+- 最新完成（2026-12-22）：快速筆記彈出視窗，契約見 `docs/api.md`（快速筆記），驗證見 `REVIEW.md` 最上面一筆。
+- 前一項：複習排程統一到 FSRS-5（`domain/fsrs.py`、`note_schedule.py`、`question_schedule.py`、啟動換算 `fsrs_migration.py`），四級評分，最長 180 天不畢業，題目與筆記可封存。契約：`docs/specs/review-mode-spec.md`；細節、舊資料影響與驗證見 `REVIEW.md` 最上面一筆。
+- 前一項驗證：`pytest` 229 passed、`tsc`、`lint`、`build`、`check_docs` 通過；瀏覽器用 Vault 副本看過評分、封存、熟練度標籤（桌面＋375px）。
+- 真實 `app.db`：`quick_notes` 表於下次啟動後端時自動建立；FSRS 換算也在啟動時執行，是否已跑過未確認。
 - 後續：Nexus 改送四級 `grade`（目前送 `mode: "sm2"` 0–5，後端相容）。
 
 ## 進行中工作（In-progress work）

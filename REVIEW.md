@@ -2,6 +2,11 @@
 
 ## Awaiting review
 
+- [ ] 2026-12-22 快速筆記彈出視窗
+  - **Delivered:** 新表 `quick_notes`（只新增，啟動時 `create_all` 建立）、`/api/quick-notes` 增刪改查、`QuickNotes.tsx` 彈出視窗（側欄與 `⌘.` / `Ctrl+.`；搜尋、釘選、刪除確認、草稿保留、衝突時拒絕覆蓋；手機為列表／內文兩層）。與學習筆記 `notes` 分開。
+  - **Evidence:** `pytest` 237 passed（新增 `test_quick_notes.py` 8）、`tsc`、`lint`、`build`、`check_docs.py` 通過。瀏覽器用暫時 HOME／vault（:8010／:5180）：新增、編輯、儲存、衝突、刪除、取消釘選、Esc 後草稿仍在、公式與表格顯示，1440px 與 375px。真實 `app.db` 沒動。**沒有**測登入多帳號的介面（API 有測隔離）。
+  - **Review focus:** 視窗排版與快捷鍵。另外發現舊問題（未修）：全新資料庫第一次開啟時，多個請求同時建立預設使用者，部分會回 500，重新整理即恢復（`dependencies.py` `get_current_user_optional`）。
+
 - [ ] 2026-12-17 排程統一到 FSRS-5（取代 SM-2 與題目冷卻表）＋複習中／封存
   - **Delivered:**
     - **FSRS-5 純 Python**：`domain/fsrs.py`，依 Noema `docs/specs/fsrs-spec.md`；保留率 0.9、最長 180 天、熟練度 0–6 由穩定度換算（6＝已熟練，只是標籤）。共用測試資料複製到 `tests/fixtures/fsrs-vectors.json`，全部通過（規格與資料沒發現問題）。

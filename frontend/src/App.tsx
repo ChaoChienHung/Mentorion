@@ -9,6 +9,7 @@ import {
   ListChecks,
   Loader2,
   Lock,
+  NotebookPen,
   PlusCircle,
   Settings,
   Shuffle,
@@ -24,6 +25,7 @@ import {
   DailyModeSidebarCard,
 } from "./components/DailyModePanel";
 import { HelpModal } from "./components/HelpModal";
+import { QuickNotes } from "./components/QuickNotes";
 import { SettingsModal } from "./components/SettingsModal";
 import { MENTORION_COPY, type MentorionLang } from "./i18n";
 import type {
@@ -121,6 +123,19 @@ export default function App() {
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [quickNotesOpen, setQuickNotesOpen] = useState(false);
+
+  // Cmd+. / Ctrl+. opens and closes quick notes from any view
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === ".") {
+        e.preventDefault();
+        setQuickNotesOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   const [llmAvailable, setLlmAvailable] = useState<boolean>(false);
   const t = MENTORION_COPY[lang];
 
@@ -578,6 +593,16 @@ export default function App() {
           >
             <BookOpen size={18} strokeWidth={1.75} />
             <span>{t.navReading}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setQuickNotesOpen(true)}
+            className="w-full flex items-center gap-3.5 px-4 py-3 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
+          >
+            <NotebookPen size={18} strokeWidth={1.75} />
+            <span className="flex-1">{t.navQuickNotes}</span>
+            <span className="text-xs text-zinc-500">⌘.</span>
           </button>
 
           <button
@@ -1247,6 +1272,13 @@ export default function App() {
         open={helpOpen}
         lang={lang}
         onClose={() => setHelpOpen(false)}
+      />
+
+      <QuickNotes
+        open={quickNotesOpen}
+        lang={lang}
+        authFetch={authFetch}
+        onClose={() => setQuickNotesOpen(false)}
       />
     </div>
   );

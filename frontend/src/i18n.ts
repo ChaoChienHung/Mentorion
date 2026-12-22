@@ -9,6 +9,7 @@ export const MENTORION_COPY = {
   "zh-Hant": {
     navOverview: "總覽",
     navReading: "筆記庫",
+    navQuickNotes: "快速筆記",
     navQuestionBank: "題庫",
     navCalendar: "複習月曆",
     navInterleaved: "綜合練習",
@@ -64,6 +65,7 @@ export const MENTORION_COPY = {
   en: {
     navOverview: "Overview",
     navReading: "Library",
+    navQuickNotes: "Quick Notes",
     navQuestionBank: "Question Bank",
     navCalendar: "Calendar",
     navInterleaved: "Interleaved",
