@@ -28,6 +28,7 @@ import { HelpModal } from "./components/HelpModal";
 import { QuickNotes } from "./components/QuickNotes";
 import { SettingsModal } from "./components/SettingsModal";
 import { MENTORION_COPY, type MentorionLang } from "./i18n";
+import { setTagCatalog, tagText, useTagCatalog, type TagCatalog } from "./utils/tags";
 import type {
   DailyModeSettings,
   DailyModeStatus,
@@ -203,9 +204,10 @@ export default function App() {
   const [completingRating, setCompletingRating] = useState<ReviewGrade>(3);
   const [anchorOption, setAnchorOption] = useState<"A" | "B">("B");
   const { notifySuccess, notifyError, notifyInfo } = useActionNotify();
-  const [selectedStatsGenres, setSelectedStatsGenres] = useState<string[]>([]);
+  useTagCatalog(); // re-render tag labels everywhere once the list is loaded
+  const [selectedStatsTags, setSelectedStatsTags] = useState<string[]>([]);
   const [filteredStats, setFilteredStats] = useState<StatsResponse | null>(null);
-  const [showGenreBreakdown, setShowGenreBreakdown] = useState(false);
+  const [showTagBreakdown, setShowTagBreakdown] = useState(false);
 
   // Pre-filled scheduling params passed into NewTaskView (e.g. from DailyModeBanner backlog chips)
   const [newTaskType, setNewTaskType] = useState<"new" | "practice">("new");
@@ -214,13 +216,15 @@ export default function App() {
   // Fetch study & schedule data
   const fetchData = useCallback(async () => {
     try {
-      const [notesRes, tasksRes, statsRes, dailyModeRes] = await Promise.all([
+      const [notesRes, tasksRes, statsRes, dailyModeRes, tagsRes] = await Promise.all([
         authFetch("/api/notes").then((r) => r.json()),
         authFetch("/api/tasks?hideArchived=1").then((r) => r.json()),
         authFetch("/api/stats").then((r) => r.json()),
         authFetch("/api/daily-mode").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        authFetch("/api/tags").then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
 
+      if (tagsRes) setTagCatalog(tagsRes as TagCatalog);
       if (Array.isArray(notesRes)) setNotes(notesRes);
       if (Array.isArray(tasksRes)) setTasks(tasksRes);
       if (statsRes && !statsRes.error) setStats(statsRes);
@@ -261,14 +265,14 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (selectedStatsGenres.length === 0) {
+    if (selectedStatsTags.length === 0) {
       setFilteredStats(null);
       return;
     }
     let cancelled = false;
     const params = new URLSearchParams();
-    for (const genre of selectedStatsGenres) {
-      params.append("genres", genre);
+    for (const tag of selectedStatsTags) {
+      params.append("tags", tag);
     }
     authFetch(`/api/stats?${params.toString()}`)
       .then((res) => (res.ok ? res.json() : null))
@@ -281,7 +285,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedStatsGenres, stats, authFetch]);
+  }, [selectedStatsTags, stats, authFetch]);
 
   // --- Google Calendar OAuth & Sync (Firebase loaded lazily on user action) ---
   const handleConnectGoogle = async () => {
@@ -346,7 +350,7 @@ export default function App() {
       for (const tk of pendingTasks) {
         const eventBody = {
           summary: `[複習] ${tk.note_title}`,
-          description: `Mentorion 間隔記憶複習\n分類：${tk.note_category}\n學習類型：${tk.note_type}\n複習模式：${tk.note_pattern}\n熟練度：${tk.mastery_level ?? 0}/6\n這是第 ${tk.revision_number} 次複習任務。`,
+          description: `Mentorion 間隔記憶複習\n標籤：${tagText(tk.note_tags, lang, "無")}\n學習類型：${tk.note_type}\n複習模式：${tk.note_pattern}\n熟練度：${tk.mastery_level ?? 0}/6\n這是第 ${tk.revision_number} 次複習任務。`,
           start: tk.time_start
             ? { dateTime: `${tk.scheduled_date}T${tk.time_start}:00`, timeZone: "Asia/Taipei" }
             : { date: tk.scheduled_date },
@@ -933,10 +937,10 @@ export default function App() {
                   <StatsView
                     stats={stats}
                     filteredStats={filteredStats}
-                    selectedGenres={selectedStatsGenres}
-                    onSelectedGenresChange={setSelectedStatsGenres}
-                    showGenreBreakdown={showGenreBreakdown}
-                    onToggleGenreBreakdown={() => setShowGenreBreakdown((v) => !v)}
+                    selectedTags={selectedStatsTags}
+                    onSelectedTagsChange={setSelectedStatsTags}
+                    showTagBreakdown={showTagBreakdown}
+                    onToggleTagBreakdown={() => setShowTagBreakdown((v) => !v)}
                     lang={lang}
                   />
                 )}
@@ -1094,7 +1098,7 @@ export default function App() {
           id: activeRevisionCardTask.note_id,
           title: activeRevisionCardTask.note_title,
           content: activeRevisionCardTask.note_content,
-          category: activeRevisionCardTask.note_category,
+          tags: activeRevisionCardTask.note_tags,
           type: activeRevisionCardTask.note_type,
           pattern: activeRevisionCardTask.note_pattern,
           created_at: "",
@@ -1154,7 +1158,7 @@ export default function App() {
             <div className="p-6 space-y-4">
               <div className="space-y-1">
                 <p className="text-[10px] text-zinc-500 font-bold uppercase tracking-widest">
-                  {completingTask.note_category}
+                  {tagText(completingTask.note_tags, lang)}
                 </p>
                 <h4 className="text-base font-bold text-zinc-900 leading-snug">
                   {completingTask.note_title}

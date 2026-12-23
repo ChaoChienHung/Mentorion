@@ -96,7 +96,7 @@
 ### 4.2 逐題綜合強化練習（Interleaved Recall）
 
 - **入口與目標**：位於左側主導覽列「綜合強化練習（Interleaved Recall）」獨立分頁，允許使用者一次勾選**多篇筆記／多個待辦任務**、**未連結／獨立題目池**與多種題型，打破單一任務邊界進行跨主題交錯練習。
-- **一等公民題目模型（`note_ids: int[]` + `category` 兜底）**：每道題目都是 SQLite `questions` 資料表中的獨立實體，可連結 `0..N` 篇筆記；連結只存在 `note_questions`（`position` 最小者為 owner），`note_ids`、`owner_note_id` 與 `Note.question_ids` 都從它推導，不再有需要雙向同步的副本；跨多篇筆記的題目在綜合練習會自動依題目 ID 去重且只保留單一份 `question_mastery`；`note_ids` 為空時以題目自身的 `category`（解除連結時自動繼承原筆記分類）作為歸類依據，可透過綜合練習的「未連結／獨立題目」來源卡直接納入練習與更新熟練度。新增獨立題目統一在題庫頁（§4.3）。
+- **一等公民題目模型（`note_ids: int[]` + `tags`）**：每道題目都是 SQLite `questions` 資料表中的獨立實體，可連結 `0..N` 篇筆記；連結只存在 `note_questions`（`position` 最小者為 owner），`note_ids`、`owner_note_id` 與 `Note.question_ids` 都從它推導，不再有需要雙向同步的副本；跨多篇筆記的題目在綜合練習會自動依題目 ID 去重且只保留單一份 `question_mastery`；`note_ids` 為空時用題目自己的 `tags`（解除連結時繼承原筆記的標籤），可透過綜合練習的「未連結／獨立題目」來源卡直接納入練習與更新熟練度。新增獨立題目統一在題庫頁（§4.3）。
 - **題目池組合**：
   - 呼叫 `POST /api/quiz/pool` 彙整選定筆記的題目與單題熟練度，依 `last_practiced_at` + `mastery_score` 過濾出當日可複習的題目池，合併後洗牌或依熟練度優先排序。
   - 若該筆記目前綁定有 Revision 任務，題卡顯示其對應排程 Pattern（Pattern A `2ⁿ` / Pattern B `3ⁿ` / Pattern C `FSRS`）；若無 Revision 任務，則顯示 `FSRS`，題卡同時標註來源筆記名稱。封存的筆記不出現在來源清單，也不貢獻題目。
@@ -106,17 +106,17 @@
 
 ### 4.3 集中題庫管理模式（Question Bank）
 
-- **題庫頁（主導覽「題庫」，`QuestionBankView`）**：和筆記庫同級的一等入口，以題目而非筆記為單位管理整個題庫（`GET /api/questions`）。可依分類、筆記、連結狀態、題型、熟練度、複習狀態（預設「複習中」，可切到「封存」或全部）與關鍵字篩選並排序；逐題編輯內容（已連結或未連結皆可，`PUT /api/questions/{id}`）、改筆記連結、刪除；逐題或多選後封存／取消封存（`POST /api/questions/batch/status`）；多選後批次改分類、設定／加入／移除筆記連結、刪除，或直接「練習所選」（`POST /api/quiz/pool` 帶 `question_ids`，沿用 `QuizSetupPanel` + `QuizPanel`）。新增題目（含不連結任何筆記的獨立題目）與匯出整個題庫（JSON／CSV／Markdown）也在這裡。
+- **題庫頁（主導覽「題庫」，`QuestionBankView`）**：和筆記庫同級的一等入口，以題目而非筆記為單位管理整個題庫（`GET /api/questions`）。可依標籤、筆記、連結狀態、題型、熟練度、複習狀態（預設「複習中」，可切到「封存」或全部）與關鍵字篩選並排序；逐題編輯內容（已連結或未連結皆可，`PUT /api/questions/{id}`）、改筆記連結、刪除；逐題或多選後封存／取消封存（`POST /api/questions/batch/status`）；多選後批次改標籤、設定／加入／移除筆記連結、刪除，或直接「練習所選」（`POST /api/quiz/pool` 帶 `question_ids`，沿用 `QuizSetupPanel` + `QuizPanel`）。新增題目（含不連結任何筆記的獨立題目）與匯出整個題庫（JSON／CSV／Markdown）也在這裡。
 - **單篇筆記的題目管理（捷徑）**：閱讀頁側欄「題庫管理」與 `RevisionCardModal` 工具列「題庫」開啟 `QuestionBankManagerModal`，只列出這篇筆記的題目；編輯同樣走 `PUT /api/questions/{id}`。
 - **完整 CRUD 與 AI 擴充**：支援依關鍵字與題型篩選現有題目、編輯既有題目（題目敘述、選項、正解、填空挖空、參考要點、補充解析、1–5★ 難度）、刪除題目（同步清理該題 `question_mastery`，保留歷史統計），以及手動新增或依題型 AI 生成題目。
 - **唯讀外部 Vault 保護**：所有題目查詢、修改與刪除只讀寫 Mentorion SQLite 的 `questions` / `note_questions`，絕不寫入外部 Markdown Vault。
 - **未連結題目隔離區（Unlinked Questions）**：當筆記被刪除（`DELETE /api/notes/{id}` 或 `DELETE /api/library/notes/{note_id}`）或單題執行解除連結（`POST /api/notes/{note_id}/questions/{question_id}/unlink`）時，題目不會靜默變成死指標或遺失熟練度，而是主動轉為 `owner_note_id: null`、保留 `former_note_title` / `former_source_doc_id` 並隔離於未連結區（不混入筆記複習測驗）。使用者可從閱讀頁「未連結題目」按鈕直接進入題庫頁並預先篩選「未連結」，在那裡編輯、批次連結到其他筆記（同步遷移 `question_mastery` 與 `question_attempts` 的 `note_id`），或確認過時後永久刪除。
 
-### 4.4 雙軌目標、完成系列統計與多領域（Genre）篩選
+### 4.4 雙軌目標、完成系列統計與標籤篩選
 
 - **今日學習量（Study Load）＋ 雙軌紀律**：左側卡片分為三個明確無衝突的欄位——「今日學習量（Study Load）」（由後端 `study_completions` 依**實際完成日 `completed_at`** 計算：`New +2 pt`、`Revision +1 pt`、`Practice +1 pt`，無寫死上限與假進度條，僅顯示總 `pt` 與 `X New · Y Rev · Z Prac` 構成）、「今日到期複習」（`todayDueRevisionsCompleted / todayDueRevisionsTotal`）與「累積欠債（Daily Study Mode 跨日 `new` 缺額）」；`/api/stats` 的 `deficitPoints` 仍保留在 API，但 UI 不再顯示。
 - **已熟練筆記（`completedSeries`）**：目前熟練度 `6` 的筆記數，加上舊版 `DBReviewLog` 畢業紀錄保留的歷史數（見 §2.2）。
-- **領域後綴（Genre Suffix）多選篩選**：從 `note.category` 路徑最後一段抽取領域名稱（例如 `Artificial Intelligence / Computer Vision` → `Computer Vision`），透過 `GET /api/stats?genres=...` 支援在統計頁多選切換單一或多個領域，並可於統計頁按「領域分佈」展開完整各領域對照表。
+- **標籤多選篩選**：`GET /api/stats?tags=...` 只看符合任一所選標籤的筆記；「標籤分佈」展開各標籤對照表。每篇只算在一個標籤下（所選的第一個，沒選時是主要標籤），所以各列加總等於總數。完成紀錄用筆記目前的標籤，筆記已刪除時才用當時存的。
 
 ### 4.5 每日學習模式（Daily Study Mode）
 
@@ -131,6 +131,13 @@
 
 
 ---
+
+### 4.6 標籤（Tags）
+
+- 筆記與題目只用標籤分類，取代原本的階層式分類與領域後綴。每筆最多 3 個，第一個是主要標籤。
+- 標籤清單由同步來源擁有（Nexus：`data/ontology/tags.json`），每次同步複製到 `tag_definitions`，Mentorion 不修改它。沒有清單時任何標籤都可用。
+- 有連結筆記的題目不存自己的標籤，直接用 owner 筆記的；改筆記的標籤，題目跟著變。沒有連結的題目才存 `questions.tags`。
+- 既有資料在啟動時轉換一次（`domain/tag_migration.py`，記在 `app_migrations`），舊的 `category` 欄位保留不再讀取。
 
 ## 5. 複習中／封存（Review Status）
 

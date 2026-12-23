@@ -1,7 +1,9 @@
 ---
 id: demo.http_caching
 title: HTTP Caching & Multi-Tier Invalidation
-category: Systems
+tags:
+  - system-design
+  - web-and-networking
 summary: Combining freshness lifetimes, conditional ETag validation, and isolation rules across browser, CDN, and origin caches.
 review: fresh
 ---

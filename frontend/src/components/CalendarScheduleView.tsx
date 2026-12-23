@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import type { MentorionLang } from "../i18n";
 import type { Task } from "../types";
-import { getCategorySuffix } from "../utils/category";
+import { tagText } from "../utils/tags";
 import { toLocalDateStr } from "../utils/date";
 
 export interface CalendarScheduleViewProps {
@@ -264,8 +264,8 @@ export function CalendarScheduleView({
                         <span className="px-2 py-0.5 rounded text-[11px] font-semibold uppercase bg-zinc-100 text-zinc-800">
                           {t.type === "new" ? "New" : t.type === "practice" ? "Practice" : `Revision #${t.revision_number}`}
                         </span>
-                        <span className="text-xs text-zinc-500 font-medium" title={t.note_category}>
-                          {getCategorySuffix(t.note_category)}
+                        <span className="text-xs text-zinc-500 font-medium">
+                          {tagText(t.note_tags, lang)}
                         </span>
                       </div>
                       <h5 className={`font-semibold text-zinc-950 text-sm truncate ${t.is_completed ? "line-through text-zinc-400" : ""}`}>

@@ -16,7 +16,7 @@ from backend.app.core.llm.base import (
 )
 from backend.app.db.base import Base
 from backend.app.db.dependency import get_db
-from backend.app.db.models import Note as DBNote, User as DBUser
+from backend.app.db.models import Note as DBNote, TagDefinition as DBTagDefinition, User as DBUser
 from backend.app.domain import note_synthesizer
 from backend.app.domain.note_synthesizer import (
     build_note_bridge_prompt,
@@ -24,6 +24,7 @@ from backend.app.domain.note_synthesizer import (
     parse_pasted_note,
 )
 from backend.app.main import app
+from backend.app.schemas.tags import TagItem
 
 
 class _MockProvider(BaseLLMProvider):
@@ -53,7 +54,7 @@ def test_build_note_bridge_prompt_without_questions_and_empty_material():
     prompt_en = build_note_bridge_prompt(
         source_material="",
         title_hint="Attention",
-        category_hint="AI / Transformers",
+        tags_hint=["transformers"],
         include_questions=False,
         language="en",
         rules_lang="en",
@@ -64,7 +65,7 @@ def test_build_note_bridge_prompt_without_questions_and_empty_material():
     assert "Do NOT include quiz questions" in prompt_en
     assert "mentorion-questions" not in prompt_en
     assert "Attention" in prompt_en
-    assert "AI / Transformers" in prompt_en
+    assert "`transformers`" in prompt_en
 
     prompt_zh = build_note_bridge_prompt(
         source_material="QKV scaled dot-product attention",
@@ -118,7 +119,8 @@ def test_build_note_bridge_prompt_with_questions_and_independent_prompt_language
 def test_parse_pasted_note_pure_markdown_with_latex_and_code():
     reply = """---
 title: "Scaled Dot-Product Attention"
-category: "AI / Transformers"
+tags:
+  - transformers
 ---
 
 # Scaled Dot-Product Attention
@@ -134,7 +136,7 @@ score = (q @ k.T) / math.sqrt(d_k)
     assert issues == []
     assert result is not None
     assert result.title == "Scaled Dot-Product Attention"
-    assert result.category == "AI / Transformers"
+    assert result.tags == ["transformers"]
     assert result.questions == []
     assert "\\sqrt{d_k}" in result.content
     assert "```python" in result.content
@@ -178,7 +180,7 @@ def test_parse_pasted_note_four_backtick_wrapper_with_chatter_code_and_questions
         "````markdown\n"
         "---\n"
         'title: "Self-Attention 機制"\n'
-        'category: "AI / NLP"\n'
+        'tags: [nlp]\n'
         "---\n\n"
         "# Self-Attention 機制\n\n"
         "```python\n"
@@ -195,7 +197,7 @@ def test_parse_pasted_note_four_backtick_wrapper_with_chatter_code_and_questions
     assert issues == []
     assert result is not None
     assert result.title == "Self-Attention 機制"
-    assert result.category == "AI / NLP"
+    assert result.tags == ["nlp"]
     assert "```python" in result.content
     assert "mentorion-questions" not in result.content
     assert '"questions"' not in result.content
@@ -209,7 +211,8 @@ def test_parse_pasted_note_trailing_json_fallback_vs_regular_json_example():
     # Regular JSON code example inside note body should NOT be treated as questions
     note_with_json_example = """---
 title: "API Payload"
-category: "Backend"
+tags:
+  - backend
 ---
 
 # API Payload
@@ -229,7 +232,8 @@ Example payload:
     # Trailing questions JSON without sentinel should be extracted
     note_with_trailing_qs = """---
 title: "Hashing"
-category: "CS"
+tags:
+  - cs
 ---
 
 # Hashing
@@ -253,7 +257,7 @@ def test_parse_pasted_note_json_object_and_h1_inference_and_errors():
         json.dumps(
             {
                 "title": "Binary Search",
-                "category": "Algorithms",
+                "tags": ["algorithms"],
                 "content": "# Binary Search\n\n$O(\\log n)$ search.",
                 "questions": [{"type": "true_false", "prompt": "Requires sorted array.", "answer": True}],
             }
@@ -269,7 +273,7 @@ def test_parse_pasted_note_json_object_and_h1_inference_and_errors():
     assert issues_h1 == []
     assert res_h1 is not None
     assert res_h1.title == "Gradient Descent"
-    assert res_h1.category == "General"
+    assert res_h1.tags == []
     assert res_h1.warnings
 
     # Empty / missing title / invalid question
@@ -290,7 +294,7 @@ def test_generate_structured_note_via_llm_mocked():
     provider_no_q = _MockProvider(
         {
             "title": "K-Means Clustering",
-            "category": "AI / Unsupervised",
+            "tags": ["unsupervised"],
             "content": "# K-Means\n\nMinimize within-cluster variance.",
         }
     )
@@ -308,7 +312,7 @@ def test_generate_structured_note_via_llm_mocked():
     provider_with_q = _MockProvider(
         {
             "title": "K-Means Clustering",
-            "category": "AI / Unsupervised",
+            "tags": ["unsupervised"],
             "content": "# K-Means\n\nMinimize within-cluster variance.",
             "questions": [
                 {
@@ -407,7 +411,7 @@ def test_library_note_ai_endpoints_and_save_with_questions(tmp_path, monkeypatch
 
         # 2. ai-parse valid & invalid
         valid_reply = (
-            "````markdown\n---\ntitle: \"PCA 主成分分析\"\ncategory: \"AI / Math\"\n---\n\n"
+            "````markdown\n---\ntitle: \"PCA 主成分分析\"\ntags: [math]\n---\n\n"
             "# PCA\n\nMaximize projected variance.\n\n"
             "<!-- mentorion-questions -->\n"
             '```json\n{"questions": [{"type": "true_false", "prompt": "PCA is unsupervised.", "answer": true}]}\n```\n'
@@ -440,7 +444,7 @@ def test_library_note_ai_endpoints_and_save_with_questions(tmp_path, monkeypatch
         mock_provider = _MockProvider(
             {
                 "title": "PCA Overview",
-                "category": "AI / Math",
+                "tags": ["math"],
                 "content": "# PCA Overview\n\nEigen-decomposition of covariance.",
                 "questions": [
                     {
@@ -471,7 +475,7 @@ def test_library_note_ai_endpoints_and_save_with_questions(tmp_path, monkeypatch
             "/api/library/notes",
             json={
                 "title": parsed_body["title"],
-                "category": parsed_body["category"],
+                "tags": parsed_body["tags"],
                 "content": parsed_body["content"],
                 "questions": parsed_body["questions"],
             },
@@ -503,7 +507,7 @@ def test_note_ai_prompt_includes_custom_instructions_and_question_options(tmp_pa
         prompt_text = note_synthesizer.build_note_bridge_prompt(
             source_material="",
             title_hint="Memory Hierarchy",
-            category_hint="Systems / Architecture",
+            tags_hint=["architecture"],
             include_questions=True,
             question_count=12,
             question_types=("mcq", "fill_in_blank", "short_answer"),
@@ -522,7 +526,7 @@ def test_note_ai_prompt_includes_custom_instructions_and_question_options(tmp_pa
             json={
                 "source_material": "",
                 "title_hint": "Memory Hierarchy",
-                "category_hint": "Systems / Architecture",
+                "tags_hint": ["architecture"],
                 "include_questions": True,
                 "question_count": 30,
                 "question_types": ["mcq", "fill_in_blank", "short_answer"],
@@ -541,101 +545,39 @@ def test_note_ai_prompt_includes_custom_instructions_and_question_options(tmp_pa
         app.dependency_overrides.clear()
 
 
-def test_existing_categories_injected_into_prompt_and_llm_api(tmp_path, monkeypatch):
-    # Direct unit test: deduplicates case-insensitively, excludes General, and instructs verbatim reuse
-    prompt_zh = build_note_bridge_prompt(
-        existing_categories=["General", "AI / Reinforcement Learning", "ai / reinforcement learning", "CS / Systems"],
-        rules_lang="zh-Hant",
-    )
-    assert "分類一致性規範" in prompt_zh
-    assert "`AI / Reinforcement Learning`, `CS / Systems`" in prompt_zh
-    assert "`General`" not in prompt_zh
+def test_tag_options_injected_into_every_track(tmp_path, monkeypatch):
+    options = [TagItem(id="reinforcement-learning", description="Policies and rewards"), TagItem(id="system-design")]
+    for lang, only in (("zh-Hant", "只能從這份清單選"), ("en", "Choose only from this list")):
+        fixed = build_note_bridge_prompt(available_tags=options, fixed_tags=True, rules_lang=lang)
+        assert only in fixed
+        assert "`reinforcement-learning` (Policies and rewards); `system-design`" in fixed
+        assert only not in build_note_bridge_prompt(available_tags=options, rules_lang=lang)
 
-    prompt_en = build_note_bridge_prompt(
-        existing_categories=["General", "AI / Reinforcement Learning", "CS / Systems"],
-        rules_lang="en",
-    )
-    assert "Category Taxonomy Reuse" in prompt_en
-    assert "`AI / Reinforcement Learning`, `CS / Systems`" in prompt_en
-    assert "`General`" not in prompt_en
-
-    mock_provider = _MockProvider(
-        {
-            "title": "DAPO Policy Optimization",
-            "category": "AI / Reinforcement Learning",
-            "content": "# DAPO\n\nClip-Higher + dynamic sampling.",
-        }
-    )
-    generate_structured_note_via_llm(
-        source_material="DAPO removes KL penalty and uses clip-higher.",
-        existing_categories=["AI / Reinforcement Learning", "General", "CS / Systems"],
-        provider=mock_provider,
-    )
-    sent_prompt = mock_provider.calls[0]["prompt"]
-    assert "`AI / Reinforcement Learning`, `CS / Systems`" in sent_prompt
-    assert "`General`" not in sent_prompt
-
-    # Endpoint test: seeds DBNote rows and verifies frequency-desc injection on both endpoints
+    reply = {"title": "GRPO", "tags": ["reinforcement-learning", "made-up"], "content": "# GRPO\n\nGroup relative."}
+    provider = _MockProvider(reply)
     client, Session, _lib_dir = _client_with_isolated_storage(tmp_path, monkeypatch)
     try:
         db = Session()
         try:
-            user = db.query(DBUser).first()
-            uid = user.id if user else 1
-            for idx, cat in enumerate(
-                [
-                    "CS / System Design",
-                    "AI / Reinforcement Learning",
-                    "AI / Reinforcement Learning",
-                    "General",
-                    "  ",
-                ]
-            ):
-                db.add(
-                    DBNote(
-                        user_id=uid,
-                        source_doc_id=f"mentorion.seed_{idx}",
-                        title=f"Seed {idx}",
-                        content="Seed body",
-                        category=cat,
-                        first_date="2026-12-15",
-                        created_at="2026-12-15T00:00:00Z",
-                    )
-                )
+            db.add(DBTagDefinition(id="reinforcement-learning", labels={"zh-Hant": "強化學習"}, position=0))
             db.commit()
         finally:
             db.close()
+        monkeypatch.setattr(note_synthesizer, "require_active_provider", lambda: provider)
 
-        prompt_res = client.post(
-            "/api/library/notes/ai-prompt",
-            json={"source_material": "", "language": "zh-Hant", "prompt_language": "zh-Hant"},
-        )
-        assert prompt_res.status_code == 200
-        prompt_body = prompt_res.json()["prompt"]
-        assert "`AI / Reinforcement Learning`, `CS / System Design`" in prompt_body
-        assert "`General`" not in prompt_body
-
-        endpoint_provider = _MockProvider(
-            {
-                "title": "GRPO",
-                "category": "AI / Reinforcement Learning",
-                "content": "# GRPO\n\nGroup relative policy optimization.",
-            }
-        )
-        monkeypatch.setattr(note_synthesizer, "require_active_provider", lambda: endpoint_provider)
-        gen_res = client.post(
-            "/api/library/notes/ai-generate",
-            json={"source_material": "GRPO optimizes group relative rewards without a critic."},
-        )
-        assert gen_res.status_code == 200
-        assert (
-            "`AI / Reinforcement Learning`, `CS / System Design`"
-            in endpoint_provider.calls[0]["prompt"]
-        )
-        assert "`General`" not in endpoint_provider.calls[0]["prompt"]
+        prompt = client.post("/api/library/notes/ai-prompt", json={"source_material": ""}).json()["prompt"]
+        assert "`reinforcement-learning`" in prompt
+        generated = client.post("/api/library/notes/ai-generate", json={"source_material": "GRPO."})
+        assert generated.status_code == 200
+        assert "`reinforcement-learning`" in provider.calls[0]["prompt"]
+        parsed = client.post("/api/library/notes/ai-parse", json={"text": json.dumps(reply)})
+        assert parsed.status_code == 200, parsed.text
+        # Invented tags are dropped with a warning on both paths
+        for body in (generated.json(), parsed.json()):
+            assert body["tags"] == ["reinforcement-learning"]
+            assert any("made-up" in w for w in body["warnings"])
     finally:
         app.dependency_overrides.clear()
-
 
 class _GroundedMockProvider(_MockProvider):
     capabilities = ProviderCapabilities(function_calling=True, web_search=True)
@@ -658,7 +600,7 @@ class _GroundedMockProvider(_MockProvider):
         )
 
 
-_NOTE_ARGS = {"title": "Adam", "category": "AI / Optimization", "content": "# Adam\n\nbody"}
+_NOTE_ARGS = {"title": "Adam", "tags": ["optimization"], "content": "# Adam\n\nbody"}
 
 
 def test_bridge_prompt_fact_check_rules_toggle():

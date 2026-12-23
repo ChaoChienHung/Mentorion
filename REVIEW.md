@@ -2,6 +2,11 @@
 
 ## Awaiting review
 
+- [ ] 2026-12-23 筆記與題目改用標籤（取代階層式分類）
+  - **Delivered:** `tags` 1–3 個、第一個為主，清單來自同步來源（`GET /api/tags`）；有連結的題目跟著筆記；題庫、筆記庫、綜合練習、統計的篩選與兩條 AI 軌道都改用標籤；啟動時轉換一次（`domain/tag_migration.py`，舊欄位保留）。修正：已複習的筆記搬動檔案後，重新同步會把任務當成來源已刪而結束。契約：`docs/specs/review-mode-spec.md` §4.6、`docs/api.md`（標籤）。
+  - **Evidence:** `pytest` 240 passed（新增 `test_tags.py`）、`tsc`、`lint`、`build`、`check_docs.py` 通過。Vault 副本：啟動轉換與重新同步前後，任務、題目連結、熟練度的內容雜湊相同。瀏覽器看過筆記庫篩選、統計、題庫批次改標籤（1211px）與筆記編輯的標籤選擇（375px）。**沒有**用真的 LLM 測出題與整理。
+  - **Review focus:** 統計把每篇只算在一個標籤下；完成紀錄改用筆記目前的標籤。
+
 - [ ] 2026-12-22 全新資料庫第一次開啟的 500
   - **Delivered:** 第一次開啟時多個請求同時建立預設使用者，後到的改為使用已建立的那一筆，不再回 500（`dependencies.py` `get_current_user_optional`）。
   - **Evidence:** 新增 `test_default_user.py`（4 個請求強制同時建立），未修正時會失敗。

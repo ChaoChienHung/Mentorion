@@ -14,6 +14,7 @@ import {
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
 import { useActionNotify } from "../hooks/useActionNotify";
 import { CustomSelect } from "./CustomSelect";
+import { tagText } from "../utils/tags";
 
 interface SchemaPreset {
   name: string;
@@ -27,7 +28,7 @@ interface PreviewDoc {
   source_doc_id: string;
   title: string;
   summary: string;
-  category: string;
+  tags: string[];
   review_status: string;
   rel_path: string;
 }
@@ -91,7 +92,7 @@ export function SchemaSourcePanel({ lang, onImported }: SchemaSourcePanelProps) 
     {
       name: "nexus",
       label: "Nexus Document Bundle",
-      description: "wiki/<Category>/<slug>/index.md + strict YAML frontmatter (id, title)",
+      description: "wiki/**/<slug>/index.md + strict YAML frontmatter (id, title)",
       filename_pattern: "index.md",
       questions_sidecar: "questions.json",
     },
@@ -176,10 +177,11 @@ export function SchemaSourcePanel({ lang, onImported }: SchemaSourcePanelProps) 
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Import failed");
       setFailedDocs(data.failed || []);
+      const unknownTagCount = (data.unknown_tags || []).length;
       const msg =
         lang === "zh-Hant"
-          ? `已匯入筆記庫：新增 ${data.created} 篇、更新 ${data.updated} 篇（${data.failed_count || 0} 篇失敗未匯入）`
-          : `Imported into Library: ${data.created} created, ${data.updated} updated (${data.failed_count || 0} skipped due to schema mismatch)`;
+          ? `已匯入筆記庫：新增 ${data.created} 篇、更新 ${data.updated} 篇（${data.failed_count || 0} 篇失敗未匯入${unknownTagCount ? `，${unknownTagCount} 篇有不在清單的標籤` : ""}）`
+          : `Imported into Library: ${data.created} created, ${data.updated} updated (${data.failed_count || 0} skipped due to schema mismatch${unknownTagCount ? `; ${unknownTagCount} with tags outside the list` : ""})`;
       setMessage(msg);
       notifySuccess(msg);
       onImported();
@@ -396,7 +398,7 @@ export function SchemaSourcePanel({ lang, onImported }: SchemaSourcePanelProps) 
                   <div className="min-w-0">
                     <div className="text-sm font-semibold text-zinc-950 truncate">{doc.title}</div>
                     <div className="text-xs font-mono text-zinc-500 truncate mt-0.5">
-                      {doc.source_doc_id} · {doc.category} · {doc.rel_path}
+                      {[doc.source_doc_id, tagText(doc.tags, lang), doc.rel_path].filter(Boolean).join(" · ")}
                     </div>
                   </div>
                   <span className="text-xs px-2.5 py-1 rounded-full font-medium shrink-0 bg-zinc-200/80 text-zinc-800">

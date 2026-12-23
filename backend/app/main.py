@@ -36,6 +36,17 @@ def _run_fsrs_migrations():
         db.close()
 
 
+def _run_tag_migration():
+    """Folder-like categories -> tags; runs once."""
+    from .domain.tag_migration import run_tag_migration
+
+    db = SessionLocal()
+    try:
+        run_tag_migration(db)
+    finally:
+        db.close()
+
+
 def _ensure_sqlite_columns():
     """Lightweight non-destructive migration adding missing columns to existing SQLite tables."""
     from sqlalchemy import text
@@ -52,8 +63,10 @@ def _ensure_sqlite_columns():
             "stability": "FLOAT",
             "difficulty": "FLOAT",
             "status": "VARCHAR NOT NULL DEFAULT 'active'",
+            "tags": "JSON NOT NULL DEFAULT '[]'",
         },
         "questions": {
+            "tags": "JSON NOT NULL DEFAULT '[]'",
             "status": "VARCHAR NOT NULL DEFAULT 'active'",
         },
         "question_mastery": {
@@ -76,6 +89,7 @@ def _ensure_sqlite_columns():
             "summary": "VARCHAR",
         },
         "study_completions": {
+            "tags": "JSON NOT NULL DEFAULT '[]'",
             "questions_answered": "INTEGER NOT NULL DEFAULT 0",
         },
     }
@@ -99,6 +113,7 @@ async def lifespan(_app: FastAPI):
     _ensure_sqlite_columns()
     _backfill_study_completions()
     _run_fsrs_migrations()
+    _run_tag_migration()
     from .core.config import settings
     from .core.runtime_registry import register_backend_runtime
 

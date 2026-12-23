@@ -81,10 +81,10 @@ export ANTHROPIC_MODEL="claude-3-5-sonnet-latest"
   - 串接 **Gemini API（含 Function Calling）** 生成結構化題目（`mcq` / `short_answer` / `true_false` / `open` / `essay`）與自動批改。
   - 檔案驅動的 **Schema 讀取引擎**（`schemas/*.json`：`nexus.json`、`obsidian.json`、`plain-markdown.json`），對外部知識庫保持只讀。
   - 計算 **FSRS-5 間隔重複排程**（Pattern A／B 固定節奏、Pattern C 與單題 FSRS，最長 180 天、不畢業），動態排程複習任務，並提供 `/health` 與彈性 port（`MENTORION_PORT` / `PORT`）及 `~/.mentorion/runtime.json` 自動註冊。
-  - 提供統計接口 (`/api/stats`)，計算每日點數赤字（Deficit Points，目標為每日 5.0 分）、分類時間花費與逾期任務數。
+  - 提供統計接口 (`/api/stats`)，計算每日點數赤字（Deficit Points，目標為每日 5.0 分）、各標籤時間花費與逾期任務數。
 - **Frontend (React + Vite + TypeScript + Tailwind v4)**:
   - **黑白灰 Studio Minimal 設計**，免登入牆直接進入個人工作區，內建 **繁體中文 / English** 設定切換。
-  - 提供 **Library（階層筆記庫閱讀模式 + 互動測驗面板）**、**題庫（以題目為單位篩選、編輯、批次搬移分類與筆記連結、挑題練習）**、**複習月曆**、**每日任務**、**統計數據**與 **Schema 資料來源**管理。
+  - 提供 **Library（依標籤篩選的筆記庫閱讀模式 + 互動測驗面板）**、**題庫（以題目為單位篩選、編輯、批次改標籤與筆記連結、挑題練習）**、**複習月曆**、**每日任務**、**統計數據**與 **Schema 資料來源**管理。
   - **快速筆記**：側欄或 `⌘.` / `Ctrl+.` 開啟的彈出視窗，支援 Markdown 與 LaTeX，與筆記庫分開、不出題也不排程。
   - 與 **Nexus** 採可組合架構：各自獨立完整，啟動時透過 `~/.mentorion/runtime.json` 自動讓 Nexus 探測與連動。
 

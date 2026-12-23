@@ -14,12 +14,14 @@ import {
 import { CustomSelect } from "./CustomSelect";
 import { DifficultyPicker } from "./DifficultyPicker";
 import { QuestionContentViewer } from "./QuestionContentViewer";
+import { tagText } from "../utils/tags";
 
 type AiQuestionType = QuizQuestion["type"];
 
 interface AiQuestionPanelProps {
   note?: Note | null;
-  category?: string;
+  /** Tags for standalone questions; linked ones follow their note. */
+  tags?: string[];
   lang: MentorionLang;
   llmAvailable: boolean;
   defaultType: AiQuestionType;
@@ -41,7 +43,7 @@ const QUICK_COUNTS = [3, 5, 10, 15, 20];
  */
 export function AiQuestionPanel({
   note,
-  category,
+  tags,
   lang,
   llmAvailable,
   defaultType,
@@ -93,10 +95,9 @@ export function AiQuestionPanel({
 
   const effectiveTitle = note
     ? note.title
-    : category?.trim() || (zh ? "獨立題目" : "Standalone Questions");
+    : tagText(tags, lang) || (zh ? "獨立題目" : "Standalone Questions");
   const effectiveContent = note ? note.content : standaloneContent.trim();
   const canGenerate = !isStandalone || Boolean(effectiveContent);
-  const cleanCategory = isStandalone ? category?.trim() || null : null;
 
   const request = {
     note_id: note ? note.id : null,
@@ -127,7 +128,7 @@ export function AiQuestionPanel({
       const { ok, data } = await post("/api/quiz/generate", {
         ...request,
         count: parsedApiCount,
-        ...(isStandalone ? { save_standalone: true, category: cleanCategory } : {}),
+        ...(isStandalone ? { save_standalone: true, tags: tags ?? [] } : {}),
       });
       if (!ok) throw new Error(readApiError(data, zh ? "AI 生成題目失敗" : "Failed to generate questions").message);
       const n = Array.isArray(data.questions) ? data.questions.length : 0;
@@ -196,7 +197,7 @@ export function AiQuestionPanel({
     try {
       const { ok, data } = await post("/api/quiz/parse", {
         note_id: note ? note.id : null,
-        ...(isStandalone ? { standalone: true, category: cleanCategory } : {}),
+        ...(isStandalone ? { standalone: true, tags: tags ?? [] } : {}),
         text: reply,
         save,
       });

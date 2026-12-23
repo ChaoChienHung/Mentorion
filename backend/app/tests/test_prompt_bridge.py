@@ -201,7 +201,7 @@ def _client_with_note():
         db.add(DBUser(username="local", email="local@mentorion.app", hashed_password="local", is_active=True, created_at="2026-12-08T00:00:00Z"))
         note = DBNote(
             user_id=1, source_doc_id="doc.clustering", file_path="wiki/AI/clustering/index.md",
-            title="Clustering", content="Clustering groups unlabeled points.", category="AI / ML", type="new",
+            title="Clustering", content="Clustering groups unlabeled points.", tags=["ml"], type="new",
             pattern="C", created_at="2026-11-26T00:00:00Z", first_date="2026-11-26",
         )
         db.add(note)
@@ -313,13 +313,13 @@ def test_standalone_prompt_parse_and_generate_save(tmp_path, monkeypatch):
         assert res_prompt.status_code == 200
         assert "K-means partitions points into k clusters." in res_prompt.json()["prompt"]
 
-        # 2. Parse + save as standalone questions persists with category and empty note_ids
+        # 2. Parse + save as standalone questions persists with tags and empty note_ids
         res_save = client.post(
             "/api/quiz/parse",
             json={
                 "note_id": None,
                 "standalone": True,
-                "category": "AI / ML",
+                "tags": ["ml"],
                 "text": _reply(GOOD),
                 "save": True,
             },
@@ -329,12 +329,12 @@ def test_standalone_prompt_parse_and_generate_save(tmp_path, monkeypatch):
         assert body["added"] == 4 and body["skipped"] == 0
         assert all(q["id"].startswith("q_standalone_") for q in body["questions"])
         assert all(q["note_ids"] == [] and q["owner_note_id"] is None for q in body["questions"])
-        assert all(q["category"] == "AI / ML" for q in body["questions"])
+        assert all(q["tags"] == ["ml"] for q in body["questions"])
 
         # 3. Second save deduplicates against existing standalone questions
         res_dup = client.post(
             "/api/quiz/parse",
-            json={"standalone": True, "category": "AI / ML", "text": _reply(GOOD), "save": True},
+            json={"standalone": True, "tags": ["ml"], "text": _reply(GOOD), "save": True},
         )
         assert res_dup.status_code == 200
         assert res_dup.json()["added"] == 0 and res_dup.json()["skipped"] == 4
@@ -370,7 +370,7 @@ def test_standalone_prompt_parse_and_generate_save(tmp_path, monkeypatch):
                 "count": 1,
                 "question_types": ["mcq"],
                 "save_standalone": True,
-                "category": "AI / ML",
+                "tags": ["ml"],
             },
         )
         assert res_gen.status_code == 200
@@ -378,6 +378,6 @@ def test_standalone_prompt_parse_and_generate_save(tmp_path, monkeypatch):
         assert len(gen_qs) == 1
         assert gen_qs[0]["id"].startswith("q_standalone_")
         assert gen_qs[0]["note_ids"] == []
-        assert gen_qs[0]["category"] == "AI / ML"
+        assert gen_qs[0]["tags"] == ["ml"]
     finally:
         app.dependency_overrides.clear()

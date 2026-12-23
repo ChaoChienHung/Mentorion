@@ -7,6 +7,7 @@ import { readApiError } from "../utils/apiError";
 import { copyToClipboard } from "../utils/clipboard";
 import { renderMentorionMarkdown } from "../utils/markdown";
 import { PromptPreviewBox } from "./PromptPreviewBox";
+import { tagText } from "../utils/tags";
 
 interface QuestionExplainDrawerProps {
   open: boolean;
@@ -74,7 +75,7 @@ export function QuestionExplainDrawer({
     const ownerTitle =
       question.owner_note_title ||
       question.former_note_title ||
-      question.category ||
+      tagText(question.tags, lang) ||
       (note.id > 0 ? note.title : zh ? "獨立題目" : "Standalone Question");
     // In interleaved mode, only pass note.content inline when it belongs to this question's note;
     // otherwise let backend load the owner note's content via `note_id`.

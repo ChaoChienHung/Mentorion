@@ -47,7 +47,10 @@ class Note(Base):
     legacy_question_ids = Column("question_ids", JSON, nullable=False, default=list)
     title = Column(String, nullable=False, index=True)
     content = Column(String, nullable=False, default="")
-    category = Column(String, nullable=False, default="Other")
+    # Classification: 1-3 tag ids, the first is the main tag (see domain/tags.py).
+    tags = Column(JSON, nullable=False, default=list, server_default="[]")
+    # Pre-tag category, kept unread (NOT NULL in existing databases).
+    legacy_category = Column("category", String, nullable=False, default="Other")
     type = Column(String, nullable=False, default="new")
     pattern = Column(String, nullable=False, default="C")
     created_at = Column(String, nullable=False)
@@ -89,7 +92,9 @@ class Question(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, server_default="1", index=True)
     type = Column(String, nullable=False, index=True)
     prompt = Column(Text, nullable=False)
-    category = Column(String, nullable=True, index=True)
+    # Only for questions without a note; linked ones show their owner note's tags.
+    tags = Column(JSON, nullable=False, default=list, server_default="[]")
+    legacy_category = Column("category", String, nullable=True, index=True)
     difficulty = Column(Integer, nullable=True)
     source = Column(String, nullable=False, default="llm")
     payload = Column(JSON, nullable=False, default=dict)
@@ -238,11 +243,25 @@ class StudyCompletion(Base):
     task_type = Column(String, nullable=False)
     scheduled_date = Column(String, nullable=False, index=True)
     completed_at = Column(String, nullable=True)
-    category = Column(String, nullable=False, default="Other")
+    # Snapshot of the note's tags, used once the note is deleted.
+    tags = Column(JSON, nullable=False, default=list, server_default="[]")
+    legacy_category = Column("category", String, nullable=False, default="Other")
     duration_minutes = Column(Integer, nullable=False, default=0)
     user_rating = Column(Integer, nullable=True)
     revision_number = Column(Integer, nullable=False, default=0)
     questions_answered = Column(Integer, nullable=False, default=0, server_default="0")
+
+
+class TagDefinition(Base):
+    """Tag list copied from a synced source (`domain/tags.py`); empty = any tag is accepted."""
+
+    __tablename__ = "tag_definitions"
+
+    id = Column(String, primary_key=True)
+    labels = Column(JSON, nullable=False, default=dict)
+    description = Column(String, nullable=False, default="")
+    position = Column(Integer, nullable=False, default=0)
+    source = Column(String, nullable=False, default="")
 
 
 class AppMigration(Base):

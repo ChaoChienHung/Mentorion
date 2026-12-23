@@ -23,6 +23,7 @@ import { QuestionRemediateDrawer } from "./QuestionRemediateDrawer";
 import { QuizProgressNav, type QuizProgressItem } from "./QuizProgressNav";
 import { QuizSessionSummaryBar } from "./QuizSessionSummaryBar";
 import { QuizSetupPanel } from "./QuizSetupPanel";
+import { tagText } from "../utils/tags";
 
 // Answer feedback is the one place Studio Minimal uses color: green for the correct
 // option, red for a wrong pick (same emerald/rose as the mastery dots), each with an icon.
@@ -641,7 +642,7 @@ export function QuizPanel({
     const resolvedTitle =
       q.owner_note_title ||
       q.former_note_title ||
-      q.category ||
+      tagText(q.tags, lang) ||
       (note.id > 0 ? note.title : zh ? "獨立題目" : "Standalone Question");
     const resolvedContent =
       resolvedNoteId !== null && resolvedNoteId === note.id ? note.content : "";
@@ -1063,7 +1064,7 @@ export function QuizPanel({
                         return (
                           <span className="ml-1 px-2 py-0.5 rounded border border-zinc-300 bg-white text-zinc-700 font-sans font-medium max-w-[180px] truncate">
                             {zh ? "獨立題目" : "Standalone"}
-                            {q.category ? ` · ${q.category}` : ""}
+                            {q.tags?.length ? ` · ${tagText(q.tags, lang)}` : ""}
                           </span>
                         );
                       }

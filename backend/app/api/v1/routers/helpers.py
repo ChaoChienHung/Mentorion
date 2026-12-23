@@ -3,9 +3,11 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from ....domain.note_schedule import advance_note_schedule, elapsed_days_since, note_mastery_level
+from ....domain.tags import validate_tags
 from ....db.models import (
     Note as DBNote,
     StudyCompletion as DBStudyCompletion,
@@ -69,7 +71,7 @@ def _record_study_completion(
         task_type=task.type,
         scheduled_date=task.scheduled_date,
         completed_at=task.completed_at,
-        category=note.category or "Other",
+        tags=list(note.tags or []),
         duration_minutes=_compute_task_duration_minutes(task),
         user_rating=task.user_rating,
         revision_number=int(task.revision_number or 0),
@@ -137,7 +139,9 @@ def note_mastery(note: DBNote) -> int:
     return note_mastery_level(note.pattern, note.stability, note.difficulty, note.interval_days, note.ease_factor)
 
 
-def _extract_genre_suffix(category: Optional[str]) -> str:
-    """Extracts the leaf genre segment from a category path (e.g. 'AI / Computer Vision' -> 'Computer Vision')."""
-    parts = [p.strip() for p in (category or "").replace("\\", "/").split("/") if p.strip()]
-    return parts[-1] if parts else "Other"
+def tags_or_422(db: Session, value: object) -> list[str]:
+    """Validates user-given tags against the tag list."""
+    try:
+        return validate_tags(db, value)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))

@@ -1,20 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, X } from "lucide-react";
 import type { MentorionLang } from "../i18n";
+import { tagLabel } from "../utils/tags";
 
-interface GenreFilterDropdownProps {
-  availableGenres: string[];
-  selectedGenres: string[];
+interface StatsTagFilterProps {
+  availableTags: string[];
+  selectedTags: string[];
   lang: MentorionLang;
-  onChange: (nextGenres: string[]) => void;
+  onChange: (nextTags: string[]) => void;
 }
 
-export function GenreFilterDropdown({
-  availableGenres,
-  selectedGenres,
+export function StatsTagFilter({
+  availableTags,
+  selectedTags,
   lang,
   onChange,
-}: GenreFilterDropdownProps) {
+}: StatsTagFilterProps) {
   const zh = lang === "zh-Hant";
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -37,24 +38,24 @@ export function GenreFilterDropdown({
     };
   }, [open]);
 
-  const toggleGenre = (genre: string) => {
-    if (selectedGenres.includes(genre)) {
-      onChange(selectedGenres.filter((g) => g !== genre));
+  const toggleTag = (tag: string) => {
+    if (selectedTags.includes(tag)) {
+      onChange(selectedTags.filter((g) => g !== tag));
     } else {
-      onChange([...selectedGenres, genre]);
+      onChange([...selectedTags, tag]);
     }
   };
 
   const triggerLabel =
-    selectedGenres.length === 0
+    selectedTags.length === 0
       ? zh
-        ? "全部領域"
-        : "All Genres"
-      : selectedGenres.length === 1
-        ? selectedGenres[0]
+        ? "全部標籤"
+        : "All Tags"
+      : selectedTags.length === 1
+        ? tagLabel(selectedTags[0], lang)
         : zh
-          ? `已選 ${selectedGenres.length} 個領域`
-          : `${selectedGenres.length} Genres`;
+          ? `已選 ${selectedTags.length} 個標籤`
+          : `${selectedTags.length} Tags`;
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -78,33 +79,33 @@ export function GenreFilterDropdown({
               type="button"
               onClick={() => onChange([])}
               className={`w-full flex items-center justify-between px-3.5 py-2 text-xs transition-colors cursor-pointer ${
-                selectedGenres.length === 0
+                selectedTags.length === 0
                   ? "bg-zinc-900 text-white font-medium"
                   : "text-zinc-700 hover:bg-zinc-50"
               }`}
             >
               <span>{zh ? "全部" : "All"}</span>
-              {selectedGenres.length === 0 && <Check size={13} />}
+              {selectedTags.length === 0 && <Check size={13} />}
             </button>
 
             <div className="my-1 border-t border-zinc-100" />
 
-            {availableGenres.length === 0 ? (
+            {availableTags.length === 0 ? (
               <div className="px-3.5 py-2 text-xs text-zinc-400">
-                {zh ? "尚無分類領域" : "No genres yet"}
+                {zh ? "尚無標籤" : "No tags yet"}
               </div>
             ) : (
               <div className="max-h-60 overflow-y-auto">
-                {availableGenres.map((genre) => {
-                  const active = selectedGenres.includes(genre);
+                {availableTags.map((tag) => {
+                  const active = selectedTags.includes(tag);
                   return (
                     <button
-                      key={genre}
+                      key={tag}
                       type="button"
-                      onClick={() => toggleGenre(genre)}
+                      onClick={() => toggleTag(tag)}
                       className="w-full flex items-center justify-between gap-2 px-3.5 py-2 text-xs text-left text-zinc-800 hover:bg-zinc-50 transition-colors cursor-pointer"
                     >
-                      <span className="truncate">{genre}</span>
+                      <span className="truncate">{tagLabel(tag, lang)}</span>
                       <span
                         className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border transition-colors ${
                           active
@@ -123,15 +124,15 @@ export function GenreFilterDropdown({
         )}
       </div>
 
-      {selectedGenres.map((genre) => (
+      {selectedTags.map((tag) => (
         <button
-          key={genre}
+          key={tag}
           type="button"
-          onClick={() => toggleGenre(genre)}
+          onClick={() => toggleTag(tag)}
           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-950 text-white text-[11px] font-medium hover:bg-zinc-800 cursor-pointer"
           title={zh ? "取消選取" : "Remove filter"}
         >
-          <span>{genre}</span>
+          <span>{tagLabel(tag, lang)}</span>
           <X size={11} />
         </button>
       ))}

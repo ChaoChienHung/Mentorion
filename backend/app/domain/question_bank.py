@@ -4,6 +4,7 @@ Storage SSOT:
 - `questions` holds one row per question; `payload` is the validated `QuizQuestionItem` body.
 - `note_questions` holds the ordered note links; the lowest `position` is the owner note.
   `QuizQuestionItem.note_ids` / `owner_note_id` and `Note.question_ids` are always derived from it.
+- Tags: a linked question shows its owner note's tags, read live; only unlinked questions store `questions.tags`.
 
 Every write validates through the Pydantic schemas in `schemas/quiz.py` first.
 """
@@ -27,11 +28,12 @@ from ..db.models import (
     QuestionMastery as DBQuestionMastery,
 )
 from ..schemas.quiz import QuizQuestionItem
+from ..schemas.tags import UNTAGGED
 from .fsrs import MAX_MASTERY_LEVEL
 
 _ITEM_ADAPTER = TypeAdapter(QuizQuestionItem)
 # Not stored in the payload: links live in note_questions; `variable_values` only exists on served copies.
-_LINK_FIELDS = {"id", "note_ids", "owner_note_id", "variable_values", "status"}
+_LINK_FIELDS = {"id", "note_ids", "owner_note_id", "variable_values", "status", "tags"}
 _ROWID = literal_column("questions.rowid")
 
 LinkMode = Literal["set", "add", "remove"]
@@ -85,12 +87,6 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _clean(value: Optional[str]) -> Optional[str]:
-    if isinstance(value, str) and value.strip():
-        return value.strip()
-    return None
-
-
 def _links_for(db: Session, question_ids: Optional[Iterable[str]] = None) -> Dict[str, List[int]]:
     """Ordered live note links per question (links to deleted notes are ignored)."""
     query = (
@@ -109,14 +105,14 @@ def _links_for(db: Session, question_ids: Optional[Iterable[str]] = None) -> Dic
     return links
 
 
-def _row_to_item(row: DBQuestion, note_ids: List[int]) -> QuizQuestionItem:
+def _row_to_item(row: DBQuestion, note_ids: List[int], owner_tags: Sequence[str] = ()) -> QuizQuestionItem:
     data = dict(row.payload or {})
     data.update(
         {
             "id": row.id,
             "type": row.type,
             "prompt": row.prompt,
-            "category": row.category,
+            "tags": list(owner_tags if note_ids else (row.tags or [])),
             "difficulty": row.difficulty,
             "source": row.source,
             "note_ids": list(note_ids),
@@ -125,6 +121,16 @@ def _row_to_item(row: DBQuestion, note_ids: List[int]) -> QuizQuestionItem:
         }
     )
     return _ITEM_ADAPTER.validate_python(data)
+
+
+def _to_items(db: Session, rows: Sequence[DBQuestion], links: Dict[str, List[int]]) -> List[QuizQuestionItem]:
+    owners = {ids[0] for ids in links.values() if ids}
+    tags = {n.id: n.tags or [] for n in db.query(DBNote).filter(DBNote.id.in_(owners)).all()} if owners else {}
+    items: List[QuizQuestionItem] = []
+    for row in rows:
+        ids = links.get(row.id, [])
+        items.append(_row_to_item(row, ids, tags.get(ids[0], []) if ids else []))
+    return items
 
 
 def _save_item(db: Session, item: QuizQuestionItem) -> QuizQuestionItem:
@@ -139,7 +145,7 @@ def _save_item(db: Session, item: QuizQuestionItem) -> QuizQuestionItem:
         db.add(row)
     row.type = item.type
     row.prompt = item.prompt
-    row.category = _clean(item.category)
+    row.tags = [] if item.note_ids else list(item.tags)
     row.difficulty = item.difficulty
     row.source = item.source
     row.payload = payload
@@ -197,14 +203,14 @@ def load_question_bank(db: Session) -> List[QuizQuestionItem]:
     """All questions in creation order, with live note links."""
     rows = db.query(DBQuestion).order_by(_ROWID.asc()).all()
     links = _links_for(db)
-    return [_row_to_item(row, links.get(row.id, [])) for row in rows]
+    return _to_items(db, rows, links)
 
 
 def get_question(db: Session, question_id: str) -> Optional[QuizQuestionItem]:
     row = db.query(DBQuestion).filter(DBQuestion.id == question_id).first()
     if row is None:
         return None
-    return _row_to_item(row, _links_for(db, [question_id]).get(question_id, []))
+    return _to_items(db, [row], _links_for(db, [question_id]))[0]
 
 
 def count_questions(db: Session) -> int:
@@ -221,7 +227,7 @@ def get_questions_for_note(db: Session, note: DBNote) -> List[QuizQuestionItem]:
         .all()
     )
     links = _links_for(db, [r.id for r in rows])
-    return [_row_to_item(row, links.get(row.id, [])) for row in rows]
+    return _to_items(db, rows, links)
 
 
 def set_question_status(db: Session, question_ids: Sequence[str], status: str) -> int:
@@ -273,7 +279,7 @@ def append_questions_for_note(
 ) -> Tuple[List[QuizQuestionItem], int]:
     """
     Deduplicates `new_questions` against `note`'s questions, stamps ownership
-    (`note_ids=[note.id]`, `source_doc_id`, fallback `category`) and persists them.
+    (`note_ids=[note.id]`, `source_doc_id`) and persists them.
     Returns (added_questions, skipped_duplicates_count).
     """
     existing_prompts = [q.prompt for q in get_questions_for_note(db, note)]
@@ -289,7 +295,7 @@ def append_questions_for_note(
                 "id": f"q_{note.id}_{uuid.uuid4().hex[:8]}",
                 "note_ids": [note.id],
                 "owner_note_id": note.id,
-                "category": q.category or note.category,
+                "tags": list(note.tags or []),
                 "source_doc_id": note.source_doc_id,
             }
         )
@@ -306,7 +312,7 @@ def append_first_class_question(
     db: Session,
     target_notes: Sequence[DBNote],
     question: QuizQuestionItem,
-    category: Optional[str] = None,
+    tags: Sequence[str] = (),
 ) -> Tuple[Optional[QuizQuestionItem], bool]:
     """
     Create a standalone (`target_notes=[]`) or multi-note question.
@@ -338,9 +344,7 @@ def append_first_class_question(
             "note_ids": target_ids,
             "owner_note_id": primary.id if primary is not None else None,
             "source_doc_id": primary.source_doc_id if primary is not None else None,
-            "category": _clean(category)
-            or question.category
-            or (primary.category if primary is not None else None),
+            "tags": list((primary.tags or []) if primary is not None else tags),
             "former_note_title": None,
             "former_source_doc_id": None,
         }
@@ -353,14 +357,13 @@ def append_first_class_question(
 def append_standalone_questions(
     db: Session,
     new_questions: Sequence[QuizQuestionItem],
-    category: Optional[str] = None,
+    tags: Sequence[str] = (),
 ) -> Tuple[List[QuizQuestionItem], int]:
     """
     Deduplicates `new_questions` against existing standalone questions and persists them
-    with `q_standalone_<uuid8>` IDs, empty `note_ids` and optional fallback `category`.
+    with `q_standalone_<uuid8>` IDs, empty `note_ids` and `tags`.
     """
     existing_prompts = [q.prompt for q in load_question_bank(db) if not q.note_ids]
-    clean_category = _clean(category)
     added: List[QuizQuestionItem] = []
     skipped = 0
 
@@ -374,7 +377,7 @@ def append_standalone_questions(
                 "note_ids": [],
                 "owner_note_id": None,
                 "source_doc_id": None,
-                "category": clean_category or q.category,
+                "tags": list(tags),
                 "former_note_title": None,
                 "former_source_doc_id": None,
             }
@@ -397,9 +400,9 @@ def _relink_item(
     db: Session,
     q: QuizQuestionItem,
     target_notes: Sequence[DBNote],
-    category: Optional[str],
+    tags: Optional[Sequence[str]],
 ) -> QuizQuestionItem:
-    """Returns `q` relinked to `target_notes` (0..N) with provenance/category kept coherent."""
+    """Returns `q` relinked to `target_notes` (0..N). Without notes it keeps the tags it showed, unless `tags` is given."""
     new_ids: List[int] = []
     unique_targets: List[DBNote] = []
     for n in target_notes:
@@ -407,7 +410,6 @@ def _relink_item(
             new_ids.append(n.id)
             unique_targets.append(n)
 
-    next_category = _clean(category) or q.category
     if not new_ids:
         former_title = q.former_note_title
         former_doc = q.former_source_doc_id
@@ -416,13 +418,12 @@ def _relink_item(
             if former_note:
                 former_title = former_note.title
                 former_doc = former_note.source_doc_id
-                next_category = next_category or former_note.category
         return q.model_copy(
             update={
                 "note_ids": [],
                 "owner_note_id": None,
                 "source_doc_id": None,
-                "category": next_category,
+                "tags": list(q.tags if tags is None else tags),
                 "former_note_title": former_title,
                 "former_source_doc_id": former_doc,
             }
@@ -434,7 +435,7 @@ def _relink_item(
             "note_ids": new_ids,
             "owner_note_id": primary.id,
             "source_doc_id": primary.source_doc_id,
-            "category": next_category or primary.category,
+            "tags": list(primary.tags or []),
             "former_note_title": None,
             "former_source_doc_id": None,
         }
@@ -445,13 +446,13 @@ def update_question_links(
     db: Session,
     question_id: str,
     target_notes: Sequence[DBNote],
-    category: Optional[str] = None,
+    tags: Optional[Sequence[str]] = None,
 ) -> Optional[QuizQuestionItem]:
-    """Sets a question's linked notes (0..N) and optional fallback `category`."""
+    """Sets a question's linked notes (0..N); `tags` applies when no note is left."""
     q = get_question(db, question_id)
     if q is None:
         return None
-    updated = _relink_item(db, q, target_notes, category)
+    updated = _relink_item(db, q, target_notes, tags)
     _save_item(db, updated)
     _sync_progress_owner(db, question_id, updated.owner_note_id)
     db.commit()
@@ -462,15 +463,15 @@ def batch_update_questions(
     db: Session,
     question_ids: Sequence[str],
     *,
-    category: Optional[str] = None,
+    tags: Optional[Sequence[str]] = None,
     target_notes: Optional[Sequence[DBNote]] = None,
     link_mode: LinkMode = "set",
 ) -> List[QuizQuestionItem]:
     """
-    Applies one category change and/or one link change to many questions in one transaction.
+    Applies one tag change and/or one link change to many questions in one transaction.
+    Tags only change questions that end up unlinked; linked ones show their owner note's tags.
     `link_mode`: `set` replaces links, `add` appends missing notes, `remove` detaches them.
     """
-    clean_category = _clean(category)
     updated: List[QuizQuestionItem] = []
     notes_by_id: Dict[int, DBNote] = {n.id: n for n in (target_notes or [])}
 
@@ -479,7 +480,7 @@ def batch_update_questions(
         if q is None:
             continue
         if target_notes is None:
-            next_item = q.model_copy(update={"category": clean_category}) if clean_category else q
+            next_item = q.model_copy(update={"tags": list(tags)}) if tags is not None and not q.note_ids else q
         else:
             current = list(q.note_ids)
             requested = [n.id for n in target_notes]
@@ -494,7 +495,7 @@ def batch_update_questions(
                 for n in db.query(DBNote).filter(DBNote.id.in_(missing)).all():
                     notes_by_id[n.id] = n
             ordered = [notes_by_id[nid] for nid in next_ids if nid in notes_by_id]
-            next_item = _relink_item(db, q, ordered, clean_category)
+            next_item = _relink_item(db, q, ordered, tags)
         _save_item(db, next_item)
         _sync_progress_owner(db, qid, next_item.owner_note_id)
         updated.append(next_item)
@@ -508,7 +509,7 @@ def update_question_content(
     db: Session,
     question_id: str,
     updated_item: QuizQuestionItem,
-    category: Optional[str] = None,
+    tags: Optional[Sequence[str]] = None,
 ) -> Optional[QuizQuestionItem]:
     """Replaces a question's content while preserving its ID, links, source and provenance."""
     existing = get_question(db, question_id)
@@ -522,7 +523,7 @@ def update_question_content(
             "source_doc_id": existing.source_doc_id,
             "former_note_title": existing.former_note_title,
             "former_source_doc_id": existing.former_source_doc_id,
-            "category": _clean(category) or updated_item.category or existing.category,
+            "tags": list(existing.tags if tags is None or existing.note_ids else tags),
             "source": existing.source,
         }
     )
@@ -541,11 +542,7 @@ def update_question_for_note(
     existing = get_question(db, question_id)
     if existing is None or note.id not in existing.note_ids:
         return None
-    return update_question_content(
-        db,
-        question_id,
-        updated_item.model_copy(update={"category": updated_item.category or existing.category or note.category}),
-    )
+    return update_question_content(db, question_id, updated_item)
 
 
 _FULLWIDTH_BLANK_TRANS = str.maketrans("（），：；＝＋－／", "(),:;=+-/")
@@ -682,7 +679,7 @@ def _detach_note_from_item(
                 "note_ids": remaining_ids,
                 "owner_note_id": remaining_ids[0],
                 "source_doc_id": next_primary.source_doc_id if next_primary else None,
-                "category": q.category or (next_primary.category if next_primary else note.category),
+                "tags": list(next_primary.tags or []) if next_primary else [],
             }
         )
     return q.model_copy(
@@ -690,7 +687,7 @@ def _detach_note_from_item(
             "note_ids": [],
             "owner_note_id": None,
             "source_doc_id": None,
-            "category": q.category or note.category,
+            "tags": list(note.tags or []),
             "former_note_title": note.title or q.former_note_title,
             "former_source_doc_id": note.source_doc_id or q.former_source_doc_id or q.source_doc_id,
         }
@@ -701,7 +698,7 @@ def unlink_questions_for_note(db: Session, note: DBNote) -> int:
     """
     Detach `note` from all its questions (used before deleting a note). Multi-note questions stay
     linked to their remaining notes; single-note questions move into the unlinked pool with
-    provenance & category preserved. Returns the number moved to the unlinked pool. Does not commit.
+    provenance & tags preserved. Returns the number moved to the unlinked pool. Does not commit.
     """
     unlinked_count = 0
     for q in get_questions_for_note(db, note):
@@ -762,7 +759,7 @@ def reassign_unlinked_questions(
                 "note_ids": [target_note.id],
                 "owner_note_id": target_note.id,
                 "source_doc_id": target_note.source_doc_id,
-                "category": q.category or target_note.category,
+                "tags": list(target_note.tags or []),
                 "former_note_title": None,
                 "former_source_doc_id": None,
             }
@@ -816,9 +813,6 @@ def verify_question_links(db: Session) -> List[str]:
 # Question Bank listing (filters + facets)
 # ---------------------------------------------------------------------------
 
-UNCATEGORIZED_LABEL = "General"
-
-
 def _mastery_bucket(score: Optional[int]) -> str:
     """Same buckets as the frontend mastery chips: unseen 0, weak 1-2, fair 3, mastered 4-5, learned 6."""
     s = score or 0
@@ -837,7 +831,7 @@ def query_question_bank(
     db: Session,
     user_id: int,
     *,
-    categories: Sequence[str] = (),
+    tags: Sequence[str] = (),
     note_ids: Sequence[int] = (),
     link: str = "all",
     types: Sequence[str] = (),
@@ -848,7 +842,7 @@ def query_question_bank(
     sort: str = "newest",
 ):
     """
-    Lists the whole question bank with effective category, linked notes and mastery,
+    Lists the whole question bank with tags, linked notes and mastery,
     applying optional filters. Facets are computed over the unfiltered bank so filter
     menus always show every available value.
     """
@@ -873,17 +867,14 @@ def query_question_bank(
     entries: List[QuestionBankEntry] = []
     for row in rows:
         linked_ids = links.get(row.id, [])
-        item = _row_to_item(row, linked_ids)
         owner = notes.get(linked_ids[0]) if linked_ids else None
+        item = _row_to_item(row, linked_ids, (owner.tags or []) if owner else [])
         m = mastery_rows.get(row.id)
         entries.append(
             QuestionBankEntry(
                 question=item,
-                effective_category=_clean(item.category)
-                or (_clean(owner.category) if owner else None)
-                or UNCATEGORIZED_LABEL,
                 linked_notes=[
-                    QuestionBankLinkedNote(id=nid, title=notes[nid].title, category=notes[nid].category)
+                    QuestionBankLinkedNote(id=nid, title=notes[nid].title, tags=notes[nid].tags or [])
                     for nid in linked_ids
                     if nid in notes
                 ],
@@ -897,7 +888,7 @@ def query_question_bank(
             )
         )
 
-    cat_counts: Dict[str, int] = {}
+    tag_counts: Dict[str, int] = {}
     type_counts: Dict[str, int] = {}
     note_counts: Dict[int, int] = {}
     unlinked_count = 0
@@ -905,14 +896,15 @@ def query_question_bank(
     for e in entries:
         if e.question.status == "archived":
             archived_count += 1
-        cat_counts[e.effective_category] = cat_counts.get(e.effective_category, 0) + 1
+        for tag in e.question.tags or [UNTAGGED]:
+            tag_counts[tag] = tag_counts.get(tag, 0) + 1
         type_counts[e.question.type] = type_counts.get(e.question.type, 0) + 1
         if not e.linked_notes:
             unlinked_count += 1
         for ln in e.linked_notes:
             note_counts[ln.id] = note_counts.get(ln.id, 0) + 1
     facets = QuestionBankFacets(
-        categories=[QuestionBankFacetCount(value=k, count=v) for k, v in sorted(cat_counts.items())],
+        tags=[QuestionBankFacetCount(value=k, count=v) for k, v in sorted(tag_counts.items(), key=lambda kv: (-kv[1], kv[0]))],
         types=[QuestionBankFacetCount(value=k, count=v) for k, v in sorted(type_counts.items())],
         notes=sorted(
             (QuestionBankNoteFacet(id=nid, title=notes[nid].title, count=c) for nid, c in note_counts.items()),
@@ -922,7 +914,7 @@ def query_question_bank(
         archived_count=archived_count,
     )
 
-    cat_set = {c.strip() for c in categories if c and c.strip()}
+    tag_set = {t.strip() for t in tags if t and t.strip()}
     note_set = set(note_ids)
     type_set = set(types)
     diff_set = set(difficulties)
@@ -936,7 +928,7 @@ def query_question_bank(
             return False
         if link == "unlinked" and linked:
             return False
-        if cat_set and e.effective_category not in cat_set:
+        if tag_set and tag_set.isdisjoint(e.question.tags or [UNTAGGED]):
             return False
         if note_set and not (linked & note_set):
             return False

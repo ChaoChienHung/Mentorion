@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Loader2, Plus, Scissors, Sparkles, Trash2, X } from "lucide-react";
 import { useToast } from "../context/toastContext";
 import { AiQuestionPanel } from "./AiQuestionPanel";
-import { CategoryCombobox, type CategoryOption } from "./CategoryCombobox";
+import { TagPicker } from "./TagPicker";
+import { tagText } from "../utils/tags";
 import { MathText } from "./MathText";
 import { ModalShell } from "./ModalShell";
 import type { Note, QuizQuestion } from "../types";
@@ -15,8 +16,7 @@ type ComposerQuestionType = QuizQuestion["type"];
 interface ManualQuestionComposerProps {
   note?: Note | null;
   lang?: MentorionLang;
-  existingCategories?: CategoryOption[];
-  defaultCategory?: string;
+  defaultTags?: string[];
   editingQuestion?: QuizQuestion | null;
   embedded?: boolean;
   onCreated: () => void;
@@ -68,8 +68,7 @@ const VARIABLE_TYPES: ComposerQuestionType[] = ["mcq", "multi_select", "short_an
 export function ManualQuestionComposer({
   note,
   lang = "zh-Hant",
-  existingCategories = [],
-  defaultCategory = "",
+  defaultTags,
   editingQuestion = null,
   embedded = false,
   onCreated,
@@ -80,9 +79,9 @@ export function ManualQuestionComposer({
   const isStandalone = !note;
   const isEditing = Boolean(editingQuestion?.id);
   const { showToast } = useToast();
-  const [category, setCategory] = useState(
-    () => editingQuestion?.category || defaultCategory || "",
-  );
+  const [tags, setTags] = useState<string[]>(() => editingQuestion?.tags ?? defaultTags ?? []);
+  // The question bank edits linked questions without passing a note; their tags are the note's.
+  const followsNoteTags = Boolean(editingQuestion?.note_ids?.length);
   const [qType, setQType] = useState<ComposerQuestionType>(() =>
     normalizeComposerType(editingQuestion?.type),
   );
@@ -303,7 +302,7 @@ export function ManualQuestionComposer({
     const payload: Record<string, unknown> = isStandalone
       ? {
           note_ids: [],
-          category: category.trim() || undefined,
+          tags: followsNoteTags ? undefined : tags,
           type: qType,
           difficulty: difficulty || undefined,
           explanation: explanation.trim() || undefined,
@@ -532,20 +531,16 @@ export function ManualQuestionComposer({
       {isStandalone && (
         <div className="space-y-2">
           <label className="text-xs font-semibold tracking-wide text-zinc-500 block">
-            {zh ? "分類（選填，便於在題庫與綜合練習篩選）" : "Category (optional)"}
+            {zh ? "標籤（選填，便於在題庫與綜合練習篩選）" : "Tags (optional)"}
           </label>
-          <CategoryCombobox
-            value={category}
-            onChange={setCategory}
-            categories={existingCategories}
-            lang={lang}
-            allowEmpty
-            placeholder={
-              zh
-                ? "選擇既有分類或輸入新分類（可留空）"
-                : "Pick or enter a category (optional)"
-            }
-          />
+          {followsNoteTags ? (
+            <p className="text-xs text-zinc-600">
+              {zh ? "跟著連結的筆記：" : "From the linked note: "}
+              {tagText(tags, lang, zh ? "無" : "none")}
+            </p>
+          ) : (
+            <TagPicker value={tags} onChange={setTags} lang={lang} />
+          )}
         </div>
       )}
 
@@ -553,7 +548,7 @@ export function ManualQuestionComposer({
         <>
           <AiQuestionPanel
             note={note}
-            category={isStandalone ? category : undefined}
+            tags={isStandalone ? tags : undefined}
             lang={lang}
             llmAvailable={llmAvailable}
             defaultType={qType}

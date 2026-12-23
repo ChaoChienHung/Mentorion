@@ -41,25 +41,30 @@ from .helpers import (
     _review_note,
     _detach_completions_for_note,
     _detach_completions_for_task_ids,
-    _extract_genre_suffix,
     _record_study_completion,
     _sync_study_completions_for_user,
     _utc_now_iso,
     add_days,
     note_mastery,
     study_load_points,
+    tags_or_422,
 )
 from ....domain.note_schedule import note_mastery_level
 from ....domain.fsrs import GRADE_GOOD, MAX_INTERVAL_DAYS, MAX_MASTERY_LEVEL, clamp_grade
+from ....schemas.tags import MIXED_PRACTICE, UNTAGGED
 
 router = APIRouter()
+
+
+def _tags_text(tags: Optional[List[str]]) -> str:
+    return "、".join(tags or []) or "無"
 
 
 @router.get("/notes")
 def get_notes(db: Session = Depends(get_db), current_user: DBUser = Depends(get_current_user_optional)):
     _sync_study_completions_for_user(db, current_user.id)
     sql = """
-        SELECT n.id, n.title, n.content, n.category, n.type, n.pattern,
+        SELECT n.id, n.title, n.content, n.tags, n.type, n.pattern,
                n.created_at, n.first_date, n.ease_factor, n.interval_days, n.repetitions,
                n.stability, n.difficulty, n.status,
                n.last_reviewed_at, n.next_review_date, n.file_path, n.source_id, n.source_doc_id, n.question_ids,
@@ -81,6 +86,7 @@ def get_notes(db: Session = Depends(get_db), current_user: DBUser = Depends(get_
     notes_out = []
     for r in result:
         item = dict(r)
+        item["tags"] = json.loads(item["tags"] or "[]")
         raw_qids = item.get("question_ids")
         if isinstance(raw_qids, str):
             try:
@@ -112,7 +118,7 @@ def create_note_endpoint(
 ):
     title = payload.get("title")
     content = payload.get("content", "")
-    category = payload.get("category", "Other")
+    tags = tags_or_422(db, payload.get("tags"))
     type_val = payload.get("type", "new")
     pattern = payload.get("pattern", "C")
     first_date = payload.get("first_date")
@@ -129,7 +135,7 @@ def create_note_endpoint(
         user_id=current_user.id,
         title=title,
         content=content,
-        category=category,
+        tags=tags,
         type=type_val,
         pattern=pattern,
         created_at=now_str,
@@ -159,7 +165,7 @@ def create_note_endpoint(
         user_id=current_user.id,
         type="note_created",
         title=f"新增{'筆記' if type_val == 'new' else '練習'}: {title}",
-        remarks=f"建立了主題「{title}」，分類：{category}，模式：{pattern}",
+        remarks=f"建立了主題「{title}」，標籤：{_tags_text(tags)}，模式：{pattern}",
         event_date=target_date,
         note_id=db_note.id,
         created_at=now_str,
@@ -170,7 +176,7 @@ def create_note_endpoint(
     return {
         "id": db_note.id,
         "title": title,
-        "category": category,
+        "tags": tags,
         "type": type_val,
         "pattern": pattern,
         "targetDate": target_date,
@@ -242,7 +248,7 @@ def get_tasks(
         SELECT t.id, t.note_id, t.type, t.scheduled_date, t.revision_number,
                t.time_start, t.time_end, t.is_completed, t.completed_at, t.is_archived,
                t.user_rating, t.gcal_event_id,
-               n.title as note_title, n.content as note_content, n.category as note_category,
+               n.title as note_title, n.content as note_content, n.tags as note_tags,
                n.type as note_type, n.pattern as note_pattern, n.first_date as note_first_date,
                n.ease_factor, n.repetitions, n.interval_days, n.stability, n.difficulty,
                n.status as note_status,
@@ -272,6 +278,7 @@ def get_tasks(
     rows = []
     for r in result:
         item = dict(r)
+        item["note_tags"] = json.loads(item["note_tags"] or "[]")
         item["mastery_level"] = note_mastery_level(
             item.get("note_pattern"), item.get("stability"), item.get("difficulty"),
             item.get("interval_days"), item.get("ease_factor"),
@@ -376,7 +383,7 @@ def complete_task_endpoint(
         user_id=current_user.id,
         type="review_done",
         title=f"完成任務: {note.title}",
-        remarks=f"完成了類型「{task.type}」的學習任務，分類：{note.category}，評分：{rating if rating is not None else 'N/A'}",
+        remarks=f"完成了類型「{task.type}」的學習任務，標籤：{_tags_text(note.tags)}，評分：{rating if rating is not None else 'N/A'}",
         event_date=actual_date,
         note_id=note.id,
         created_at=now_str,
@@ -678,7 +685,7 @@ def log_completed_practice_task(
                 source_doc_id=INTERLEAVED_SYSTEM_DOC_ID,
                 title=session_title,
                 content="",
-                category="Practice",
+                tags=[],
                 type="practice",
                 pattern="C",
                 created_at=now_iso,
@@ -836,18 +843,20 @@ def create_manual_event(
 
 @router.get("/stats")
 def get_stats(
-    genres: Optional[List[str]] = Query(default=None),
+    tags: Optional[List[str]] = Query(default=None),
     db: Session = Depends(get_db),
     current_user: DBUser = Depends(get_current_user_optional),
 ):
     _sync_study_completions_for_user(db, current_user.id)
-    selected_genres: set[str] = set()
-    if genres:
-        for raw_entry in genres:
-            for piece in str(raw_entry).split(","):
-                cleaned = piece.strip()
-                if cleaned:
-                    selected_genres.add(cleaned)
+    selected_tags = {piece.strip() for entry in tags or [] for piece in str(entry).split(",") if piece.strip()}
+
+    def matches(item_tags: Optional[List[str]]) -> bool:
+        return not selected_tags or not selected_tags.isdisjoint(item_tags or [UNTAGGED])
+
+    def stat_tag(item_tags: Optional[List[str]]) -> str:
+        """One tag per note so totals add up: the first selected one, otherwise the main tag."""
+        own = item_tags or [UNTAGGED]
+        return next((t for t in own if t in selected_tags), own[0])
 
     all_user_notes = (
         db.query(DBNote)
@@ -857,14 +866,12 @@ def get_stats(
         )
         .all()
     )
-    available_genres = sorted({_extract_genre_suffix(n.category) for n in all_user_notes})
-    filtered_notes = [
-        n
-        for n in all_user_notes
-        if not selected_genres or _extract_genre_suffix(n.category) in selected_genres
-    ]
+    available_tags = sorted({t for n in all_user_notes for t in (n.tags or [UNTAGGED])})
+    filtered_notes = [n for n in all_user_notes if matches(n.tags)]
     filtered_note_ids = [n.id for n in filtered_notes]
-    note_genre_by_id = {n.id: _extract_genre_suffix(n.category) for n in filtered_notes}
+    # Completions follow their note's current tags; the snapshot is for deleted notes.
+    live_tags = {n.id: n.tags or [] for n in db.query(DBNote).filter(DBNote.user_id == current_user.id).all()}
+    mixed_practice_ids = set(live_tags) - {n.id for n in all_user_notes}
 
     grad_logs_by_note: dict[int, int] = {}
     if filtered_note_ids:
@@ -899,13 +906,15 @@ def get_stats(
         .filter(DBStudyCompletion.user_id == current_user.id)
         .all()
     )
-    if selected_genres:
+    if selected_tags:
         completion_rows = [
-            c for c in all_completions if _extract_genre_suffix(c.category) in selected_genres
+            c
+            for c in all_completions
+            if c.note_id not in mixed_practice_ids and matches(live_tags.get(c.note_id, c.tags))
         ]
         if filtered_note_ids:
             pending_task_rows = (
-                db.query(DBTask, DBNote.category)
+                db.query(DBTask, DBNote.tags)
                 .join(DBNote)
                 .filter(
                     DBNote.user_id == current_user.id,
@@ -928,7 +937,7 @@ def get_stats(
     else:
         completion_rows = all_completions
         pending_task_rows = (
-            db.query(DBTask, DBNote.category)
+            db.query(DBTask, DBNote.tags)
             .join(DBNote)
             .filter(DBNote.user_id == current_user.id, DBTask.is_completed == 0)
             .all()
@@ -955,7 +964,7 @@ def get_stats(
     today_due_rev_completed = 0
     today_due_rev_pending = 0
 
-    category_agg: dict[str, dict[str, int]] = {}
+    tag_time_agg: dict[str, dict[str, int]] = {}
     daily_points_agg: dict[str, dict[str, float]] = {}
     daily_completed_pts_to_today: dict[str, float] = {}
     activity_by_date: dict[str, dict[str, Any]] = {}
@@ -966,13 +975,13 @@ def get_stats(
     overdue_by_note: dict[int, int] = {}
 
     for c in completion_rows:
-        cat_key = c.category or "Other"
-        cat_entry = category_agg.setdefault(
-            cat_key, {"completed": 0, "uncompleted": 0, "total": 0, "timeSpentMinutes": 0}
+        tag_key = MIXED_PRACTICE if c.note_id in mixed_practice_ids else stat_tag(live_tags.get(c.note_id, c.tags))
+        tag_entry = tag_time_agg.setdefault(
+            tag_key, {"completed": 0, "uncompleted": 0, "total": 0, "timeSpentMinutes": 0}
         )
-        cat_entry["total"] += 1
-        cat_entry["completed"] += 1
-        cat_entry["timeSpentMinutes"] += int(c.duration_minutes or 0)
+        tag_entry["total"] += 1
+        tag_entry["completed"] += 1
+        tag_entry["timeSpentMinutes"] += int(c.duration_minutes or 0)
 
         act_date = str(c.completed_at or "")[:10] or c.scheduled_date
 
@@ -1026,13 +1035,13 @@ def get_stats(
                 daily_completed_pts_to_today.get(c.scheduled_date, 0.0) + sched_pt
             )
 
-    for t, cat in pending_task_rows:
-        cat_key = cat or "Other"
-        cat_entry = category_agg.setdefault(
-            cat_key, {"completed": 0, "uncompleted": 0, "total": 0, "timeSpentMinutes": 0}
+    for t, task_tags in pending_task_rows:
+        tag_key = MIXED_PRACTICE if t.note_id in mixed_practice_ids else stat_tag(task_tags)
+        tag_entry = tag_time_agg.setdefault(
+            tag_key, {"completed": 0, "uncompleted": 0, "total": 0, "timeSpentMinutes": 0}
         )
-        cat_entry["total"] += 1
-        cat_entry["uncompleted"] += 1
+        tag_entry["total"] += 1
+        tag_entry["uncompleted"] += 1
         if t.type == "revision":
             if t.scheduled_date < today_str:
                 overdue_count += 1
@@ -1048,9 +1057,7 @@ def get_stats(
         if t.scheduled_date <= today_str:
             daily_completed_pts_to_today.setdefault(t.scheduled_date, 0.0)
 
-    categories_with_time = [
-        {"category": cat, **vals} for cat, vals in category_agg.items()
-    ]
+    time_by_tag = [{"tag": tag, **vals} for tag, vals in tag_time_agg.items()]
 
     DAILY_GOAL = 5.0
     deficit_points = 0.0
@@ -1099,13 +1106,13 @@ def get_stats(
         current_streak += 1
         cursor_dt -= timedelta(days=1)
 
-    genre_agg: dict[str, dict[str, Any]] = {}
+    tag_agg: dict[str, dict[str, Any]] = {}
     for n in filtered_notes:
-        g = note_genre_by_id[n.id]
-        entry = genre_agg.setdefault(
-            g,
+        tag = stat_tag(n.tags)
+        entry = tag_agg.setdefault(
+            tag,
             {
-                "genre": g,
+                "tag": tag,
                 "totalNotes": 0,
                 "completedSeries": 0,
                 "completedNew": 0,
@@ -1125,9 +1132,9 @@ def get_stats(
         entry["completedTasks"] += completed_tasks_by_note.get(n.id, 0)
         entry["questionsAnswered"] += questions_by_note.get(n.id, 0)
 
-    genre_stats = sorted(
-        genre_agg.values(),
-        key=lambda item: (-item["completedSeries"], -item["totalNotes"], item["genre"]),
+    tag_stats = sorted(
+        tag_agg.values(),
+        key=lambda item: (-item["completedSeries"], -item["totalNotes"], item["tag"]),
     )
 
     return {
@@ -1136,16 +1143,16 @@ def get_stats(
         "totalCompletedPractice": completed_practice,
         "totalNotes": total_notes,
         "completedSeries": completed_series,
-        "availableGenres": available_genres,
-        "selectedGenres": sorted(selected_genres),
-        "genreStats": genre_stats,
+        "availableTags": available_tags,
+        "selectedTags": sorted(selected_tags),
+        "tagStats": tag_stats,
         "totalQuestionsAnswered": total_questions_answered,
         "questionsByDifficulty": questions_by_difficulty,
         "activityHeatmap": activity_by_date,
         "activeDays": active_days,
         "currentStreak": current_streak,
         "maxStreak": max_streak,
-        "categories": categories_with_time,
+        "timeByTag": time_by_tag,
         "overdueCount": overdue_count,
         "todayDueRevisionsCompleted": today_due_rev_completed,
         "todayDueRevisionsTotal": today_due_rev_completed + today_due_rev_pending,

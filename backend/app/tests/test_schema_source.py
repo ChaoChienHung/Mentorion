@@ -44,7 +44,7 @@ def test_scan_markdown_source_default_nexus_bundle_schema():
         bundle = vault / "wiki" / "AI" / "ML" / "clustering"
         bundle.mkdir(parents=True)
         (bundle / "index.md").write_text(
-            "---\nid: doc.clustering\ntitle: Clustering\nsummary: Unsupervised grouping.\nreview: fresh\n---\n\n# Clustering\nDetails.\n",
+            "---\nid: doc.clustering\ntitle: Clustering\ntags:\n  - ml\n  - statistics\nsummary: Unsupervised grouping.\nreview: fresh\n---\n\n# Clustering\nDetails.\n",
             encoding="utf-8",
         )
         reviewed = vault / "wiki" / "AI" / "ML" / "pca"
@@ -57,7 +57,8 @@ def test_scan_markdown_source_default_nexus_bundle_schema():
         all_docs = scan_markdown_source(str(vault))
         assert len(all_docs) == 2
         clustering = next(d for d in all_docs if d.source_doc_id == "doc.clustering")
-        assert clustering.category == "AI / ML"
+        assert clustering.tags == ["ml", "statistics"]
+        assert next(d for d in all_docs if d.source_doc_id == "doc.pca").tags is None  # never guessed from folders
         assert clustering.review_status == "fresh"
 
         fresh_only = scan_markdown_source(str(vault), only_fresh=True)
@@ -74,7 +75,7 @@ def test_scan_markdown_source_with_custom_user_schema_mapping():
         mapping = DocumentSchemaMapping(
             id_field="uid",
             title_field="name",
-            category_field="topic",
+            tags_field="topic",
             review_field="state",
             reviewed_values=("done",),
         )
@@ -82,7 +83,7 @@ def test_scan_markdown_source_with_custom_user_schema_mapping():
         assert len(docs) == 1
         assert docs[0].source_doc_id == "custom_01"
         assert docs[0].title == "Custom Note"
-        assert docs[0].category == "Systems"
+        assert docs[0].tags == ["Systems"]  # raw; resolved against the tag list on import
         assert docs[0].review_status == "reviewed"
 
 
@@ -150,11 +151,11 @@ def test_create_library_note_uses_mentorion_namespace_and_unique_ids(monkeypatch
 
             r1 = client.post(
                 "/api/library/notes",
-                json={"title": "Attention Mechanism", "content": "QKV", "category": "AI"},
+                json={"title": "Attention Mechanism", "content": "QKV", "tags": ["ai"]},
             )
             r2 = client.post(
                 "/api/library/notes",
-                json={"title": "Attention Mechanism", "content": "QKV v2", "category": "AI"},
+                json={"title": "Attention Mechanism", "content": "QKV v2", "tags": ["ai"]},
             )
             assert r1.status_code == 201
             assert r2.status_code == 201
@@ -199,7 +200,7 @@ def test_schema_sync_import_blocks_overwrite_of_legacy_native_note(monkeypatch):
                     file_path=str(native_md.resolve()),
                     title="Native Transformer",
                     content="Original native body.",
-                    category="AI",
+                    tags=["ai"],
                     type="new",
                     pattern="C",
                     created_at="2026-12-01T00:00:00",
@@ -349,10 +350,10 @@ def test_schema_sync_import_updates_external_notes_and_allows_library_reimport(m
             # Legitimate re-import directly from LIBRARY_DIR succeeds for mentorion.* notes
             lib_note = client.post(
                 "/api/library/notes",
-                json={"title": "Local Study Note", "content": "Initial", "category": "CS"},
+                json={"title": "Local Study Note", "content": "Initial", "tags": ["cs"]},
             ).json()
             Path(lib_note["file_path"]).write_text(
-                f"---\nid: {lib_note['source_doc_id']}\ntitle: Local Study Note\ncategory: CS\n---\n\nUpdated locally.\n",
+                f"---\nid: {lib_note['source_doc_id']}\ntitle: Local Study Note\ntags: [cs]\n---\n\nUpdated locally.\n",
                 encoding="utf-8",
             )
             r_lib = client.post(
@@ -377,7 +378,7 @@ def test_external_review_endpoints_ignore_mentorion_native_notes(monkeypatch):
 
             native_resp = client.post(
                 "/api/library/notes",
-                json={"title": "Native Isolated Note", "content": "Body", "category": "CS"},
+                json={"title": "Native Isolated Note", "content": "Body", "tags": ["cs"]},
             )
             assert native_resp.status_code == 201
             native_data = native_resp.json()
@@ -394,7 +395,7 @@ def test_external_review_endpoints_ignore_mentorion_native_notes(monkeypatch):
                     file_path=str(legacy_md.resolve()),
                     title="Legacy Native",
                     content="Body",
-                    category="CS",
+                    tags=["cs"],
                     type="new",
                     pattern="C",
                     created_at="2026-12-01T00:00:00",
@@ -406,7 +407,7 @@ def test_external_review_endpoints_ignore_mentorion_native_notes(monkeypatch):
                     file_path=str((root / "Nexus-Vault" / "wiki" / "CS" / "real" / "index.md").resolve()),
                     title="Nexus Real",
                     content="Body",
-                    category="CS",
+                    tags=["cs"],
                     type="new",
                     pattern="C",
                     created_at="2026-12-01T00:00:00",
@@ -486,7 +487,7 @@ def test_get_notes_reports_is_editable_accurately(monkeypatch):
 
             created = client.post(
                 "/api/library/notes",
-                json={"title": "Native Editable", "content": "Body", "category": "CS"},
+                json={"title": "Native Editable", "content": "Body", "tags": ["cs"]},
             ).json()
 
             legacy_md = lib_dir / "legacy_edit.md"
@@ -507,7 +508,7 @@ def test_get_notes_reports_is_editable_accurately(monkeypatch):
                         file_path=str(legacy_md.resolve()),
                         title="Legacy Edit",
                         content="Body",
-                        category="CS",
+                        tags=["cs"],
                         type="new",
                         pattern="C",
                         created_at="2026-12-01T00:00:00",
@@ -519,7 +520,7 @@ def test_get_notes_reports_is_editable_accurately(monkeypatch):
                         file_path=None,
                         title="DB Only Note",
                         content="Body",
-                        category="CS",
+                        tags=["cs"],
                         type="new",
                         pattern="C",
                         created_at="2026-12-01T00:00:00",
@@ -531,7 +532,7 @@ def test_get_notes_reports_is_editable_accurately(monkeypatch):
                         file_path=None,
                         title="External Stub RO",
                         content="Body",
-                        category="CS",
+                        tags=["cs"],
                         type="new",
                         pattern="C",
                         created_at="2026-12-01T00:00:00",
@@ -566,7 +567,7 @@ def test_patch_library_note_updates_db_and_markdown_preserving_metadata(monkeypa
 
             created = client.post(
                 "/api/library/notes",
-                json={"title": "Original Title", "content": "Original content", "category": "AI"},
+                json={"title": "Original Title", "content": "Original content", "tags": ["ai"]},
             ).json()
 
             db = SessionLocal()
@@ -590,14 +591,14 @@ def test_patch_library_note_updates_db_and_markdown_preserving_metadata(monkeypa
                 f"/api/library/notes/{created['id']}",
                 json={
                     "title": "Updated Title",
-                    "category": "AI / Agents",
+                    "tags": ["agents"],
                     "content": "# Updated\n\nFact -> Invariant -> Method",
                 },
             )
             assert res.status_code == 200
             body = res.json()
             assert body["title"] == "Updated Title"
-            assert body["category"] == "AI / Agents"
+            assert body["tags"] == ["agents"]
             assert body["is_editable"] is True
             assert body["source_doc_id"] == created["source_doc_id"]
 
@@ -605,7 +606,7 @@ def test_patch_library_note_updates_db_and_markdown_preserving_metadata(monkeypa
             fm, md_body = parse_simple_yaml_frontmatter(md_text)
             assert fm["id"] == created["source_doc_id"]
             assert fm["title"] == "Updated Title"
-            assert fm["category"] == "AI / Agents"
+            assert fm["tags"] == ["agents"]
             assert "created" in fm
             assert "updated" in fm
             assert "Fact -> Invariant -> Method" in md_body
@@ -667,7 +668,7 @@ def test_patch_library_note_validation_and_not_found(monkeypatch):
             monkeypatch.setattr(settings, "LIBRARY_DIR", str(Path(tmp) / "library"))
             created = client.post(
                 "/api/library/notes",
-                json={"title": "Valid Title", "content": "Body", "category": "CS"},
+                json={"title": "Valid Title", "content": "Body", "tags": ["cs"]},
             ).json()
 
             res_empty = client.patch(

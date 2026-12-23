@@ -14,7 +14,9 @@ from .quiz_engine import (
     parse_pasted_questions,
     validate_questions,
 )
+from ..schemas.tags import MAX_TAGS, TagItem
 from .schema_source import parse_simple_yaml_frontmatter
+from .tags import raw_tag_values
 
 _SENTINEL = "<!-- mentorion-questions -->"
 _SENTINEL_RE = re.compile(r"<!--\s*mentorion-questions\s*-->", re.IGNORECASE)
@@ -150,34 +152,38 @@ def _run_grounded_fact_check(
     return text, list(grounded.sources)
 
 
-def _normalize_existing_categories(
-    categories: Optional[Sequence[str]],
-    limit: int = 50,
-) -> List[str]:
-    """Deduplicate non-empty category paths (excluding 'General') preserving first-seen casing."""
-    if not categories:
-        return []
-    seen: set[str] = set()
-    cleaned: List[str] = []
-    for raw in categories:
-        val = (raw or "").strip()
-        if not val:
-            continue
-        key = val.casefold()
-        if key == "general" or key in seen:
-            continue
-        seen.add(key)
-        cleaned.append(val)
-        if len(cleaned) >= limit:
-            break
-    return cleaned
+def _tag_rules(available_tags: Sequence[TagItem], fixed: bool, tags_hint: Sequence[str], zh: bool) -> List[str]:
+    """Shared tag rules for every track (Prompt Bridge, cloud and local LLM)."""
+    lines: List[str] = []
+    if tags_hint:
+        joined = ", ".join(f"`{t}`" for t in tags_hint)
+        lines.append(f"- 建議 tag：{joined}" if zh else f"- Suggested tags: {joined}")
+    options = "; ".join(f"`{t.id}`" + (f" ({t.description})" if t.description else "") for t in available_tags)
+    if zh:
+        rule = f"- **tags**：選 1–{MAX_TAGS} 個，第一個是最主要的領域；tag 是領域，不是具體概念。"
+        if fixed:
+            rule += f"只能從這份清單選、照抄 id，不要自創：{options}。"
+        elif options:
+            rule += f"優先沿用既有的：{options}；都不合適才新增（小寫英文、用 `-` 連接）。"
+        else:
+            rule += "用小寫英文、以 `-` 連接（例：`machine-learning`）。"
+    else:
+        rule = f"- **tags**: pick 1–{MAX_TAGS}, the main field first; a tag is a field, not a specific concept. "
+        if fixed:
+            rule += f"Choose only from this list, copy the ids exactly, and never invent one: {options}."
+        elif options:
+            rule += f"Reuse existing ones when they fit: {options}; otherwise add one in lowercase kebab-case."
+        else:
+            rule += "Use lowercase kebab-case (e.g. `machine-learning`)."
+    return [*lines, rule]
 
 
 def build_note_bridge_prompt(
     source_material: str = "",
     title_hint: Optional[str] = None,
-    category_hint: Optional[str] = None,
-    existing_categories: Optional[Sequence[str]] = None,
+    tags_hint: Sequence[str] = (),
+    available_tags: Sequence[TagItem] = (),
+    fixed_tags: bool = False,
     include_questions: bool = False,
     question_count: int = 5,
     question_types: Sequence[QuestionType] = ("mcq", "short_answer"),
@@ -198,31 +204,13 @@ def build_note_bridge_prompt(
     q_lang = question_language or out_lang
 
     hints_lines: List[str] = []
-    normalized_categories = _normalize_existing_categories(existing_categories)
     if title_hint and title_hint.strip():
         hints_lines.append(
             f"- 建議標題方向：{title_hint.strip()}"
             if zh_rules
             else f"- Suggested title direction: {title_hint.strip()}"
         )
-    if category_hint and category_hint.strip():
-        hints_lines.append(
-            f"- 建議分類路徑：{category_hint.strip()}"
-            if zh_rules
-            else f"- Suggested category path: {category_hint.strip()}"
-        )
-    if normalized_categories:
-        cat_list_str = ", ".join(f"`{c}`" for c in normalized_categories)
-        if zh_rules:
-            hints_lines.append(
-                f"- **分類一致性規範（重要）**：筆記庫目前已建立以下分類路徑：{cat_list_str}。"
-                "若主題屬於上述任一分類，請**原字照用完全一致的既有路徑字串**（含大小寫與 `/` 階層），切勿自創同義或不同拼法的新分類（以免分散統計）；唯有當現有分類皆不適用時，才比照相同階層風格建立新分類。"
-            )
-        else:
-            hints_lines.append(
-                f"- **Category Taxonomy Reuse (Important)**: Existing category paths in the library: {cat_list_str}. "
-                "Whenever the topic fits one of these, **reuse the exact existing category path verbatim** (same casing and `/` hierarchy) instead of inventing a synonymous or differently worded variant so study statistics stay consolidated; only create a new category in the same hierarchy style if none apply."
-            )
+    hints_lines += _tag_rules(available_tags, fixed_tags, tags_hint, zh_rules)
     if custom_instructions and custom_instructions.strip():
         hints_lines.append(
             f"- 額外整理要求：{custom_instructions.strip()}"
@@ -263,7 +251,8 @@ def build_note_bridge_prompt(
             "````markdown\n"
             "---\n"
             'title: "精簡明確的筆記標題"\n'
-            'category: "領域 / 子分類（例如：AI / Deep Learning）"\n'
+            "tags:\n"
+            "  - main-tag\n"
             "---\n\n"
             "# 精簡明確的筆記標題\n\n"
             "## 核心直覺與推導鏈\n"
@@ -299,7 +288,8 @@ def build_note_bridge_prompt(
             "````markdown\n"
             "---\n"
             'title: "Concise Note Title"\n'
-            'category: "Domain / Subcategory (e.g. AI / Deep Learning)"\n'
+            "tags:\n"
+            "  - main-tag\n"
             "---\n\n"
             "# Concise Note Title\n\n"
             "## Core Concepts & Derivation Chain\n"
@@ -350,10 +340,15 @@ def build_note_bridge_prompt(
     return header + questions_section + source_header + material_clean
 
 
+def _reply_tags(value: Any, fallback: Sequence[str]) -> List[str]:
+    """Raw tag names from a reply; the API layer checks them against the tag list."""
+    return (raw_tag_values(value) or list(fallback))[:MAX_TAGS]
+
+
 def _parse_json_object_fallback(
     text: str,
     fallback_title: Optional[str],
-    fallback_category: Optional[str],
+    fallback_tags: Sequence[str],
 ) -> tuple[Optional[NoteAiStructuredResult], Optional[List[Dict[str, Any]]]]:
     candidate = text.strip()
     fence_match = re.fullmatch(r"```json\s*\n(.*?)\n```", candidate, re.DOTALL | re.IGNORECASE)
@@ -378,7 +373,7 @@ def _parse_json_object_fallback(
             warnings.append("Title inferred from first heading")
         elif fallback_title and fallback_title.strip():
             title = fallback_title.strip()
-    category = str(raw.get("category") or "").strip() or (fallback_category or "").strip() or "General"
+    tags = _reply_tags(raw.get("tags"), fallback_tags)
 
     questions: List[QuizQuestionItem] = []
     raw_questions = raw.get("questions")
@@ -400,7 +395,7 @@ def _parse_json_object_fallback(
     return (
         NoteAiStructuredResult(
             title=title,
-            category=category,
+            tags=tags,
             content=content,
             questions=questions,
             warnings=warnings,
@@ -412,13 +407,13 @@ def _parse_json_object_fallback(
 def parse_pasted_note(
     text: str,
     fallback_title: Optional[str] = None,
-    fallback_category: Optional[str] = None,
+    fallback_tags: Sequence[str] = (),
 ) -> tuple[Optional[NoteAiStructuredResult], List[Dict[str, Any]]]:
     """Parse an external LLM reply into a structured note + optional validated quiz questions."""
     if not text or not text.strip():
         return None, [{"index": None, "field": "", "message": "Reply is empty."}]
 
-    json_result, json_issues = _parse_json_object_fallback(text, fallback_title, fallback_category)
+    json_result, json_issues = _parse_json_object_fallback(text, fallback_title, fallback_tags)
     if json_issues is not None:
         return json_result, json_issues
 
@@ -466,11 +461,7 @@ def parse_pasted_note(
         elif fallback_title and fallback_title.strip():
             title = fallback_title.strip()
 
-    category = (
-        str(fm.get("category") or "").strip()
-        or (fallback_category or "").strip()
-        or "General"
-    )
+    tags = _reply_tags(fm.get("tags"), fallback_tags)
 
     issues: List[Dict[str, Any]] = []
     if not title:
@@ -489,7 +480,7 @@ def parse_pasted_note(
     return (
         NoteAiStructuredResult(
             title=title,
-            category=category,
+            tags=tags,
             content=body.strip(),
             questions=questions,
             warnings=warnings,
@@ -501,8 +492,9 @@ def parse_pasted_note(
 def generate_structured_note_via_llm(
     source_material: str,
     title_hint: Optional[str] = None,
-    category_hint: Optional[str] = None,
-    existing_categories: Optional[Sequence[str]] = None,
+    tags_hint: Sequence[str] = (),
+    available_tags: Sequence[TagItem] = (),
+    fixed_tags: bool = False,
     include_questions: bool = False,
     question_count: int = 5,
     question_types: Sequence[QuestionType] = ("mcq", "short_answer"),
@@ -525,12 +517,13 @@ def generate_structured_note_via_llm(
             "type": "STRING",
             "description": "Concise, clear title for the study note.",
         },
-        "category": {
-            "type": "STRING",
-            "description": (
-                "Hierarchical category path such as 'AI / Deep Learning' or 'General'. "
-                "When existing library categories are provided, reuse the exact matching path verbatim."
-            ),
+        "tags": {
+            "type": "ARRAY",
+            "description": f"1-{MAX_TAGS} tag ids, main field first.",
+            "items": {
+                "type": "STRING",
+                **({"enum": [t.id for t in available_tags]} if fixed_tags else {}),
+            },
         },
         "content": {
             "type": "STRING",
@@ -540,7 +533,7 @@ def generate_structured_note_via_llm(
             ),
         },
     }
-    required = ["title", "category", "content"]
+    required = ["title", "tags", "content"]
 
     if include_questions:
         raw_params = QUIZ_FUNCTION_DECLARATION.parameters
@@ -566,24 +559,16 @@ def generate_structured_note_via_llm(
     )
 
     hint_lines: List[str] = []
-    normalized_categories = _normalize_existing_categories(existing_categories)
     if title_hint and title_hint.strip():
         hint_lines.append(f"- Suggested title direction: {title_hint.strip()}")
-    if category_hint and category_hint.strip():
-        hint_lines.append(f"- Suggested category path: {category_hint.strip()}")
-    if normalized_categories:
-        cat_list_str = ", ".join(f"`{c}`" for c in normalized_categories)
-        hint_lines.append(
-            f"- Existing category paths in library: {cat_list_str}. "
-            "Reuse an exact existing category path verbatim (same casing and `/` hierarchy) whenever applicable to avoid fragmenting statistics; only introduce a new category path in the same hierarchy style if none fit."
-        )
+    hint_lines += _tag_rules(available_tags, fixed_tags, tags_hint, zh=False)
     if custom_instructions and custom_instructions.strip():
         hint_lines.append(f"- Additional user instructions: {custom_instructions.strip()}")
 
     lang_instruction = (
-        "- Write the note title, category label (keep standard slash-separated path), and content in Traditional Chinese (繁體中文).\n"
+        "- Write the note title and content in Traditional Chinese (繁體中文).\n"
         if out_lang == "zh-Hant"
-        else "- Write the note title, category path, and content strictly in English.\n"
+        else "- Write the note title and content strictly in English.\n"
     )
 
     prompt_parts = [
@@ -672,7 +657,7 @@ def generate_structured_note_via_llm(
 
     args = result.args or {}
     title = str(args.get("title") or "").strip() or (title_hint or "").strip()
-    category = str(args.get("category") or "").strip() or (category_hint or "").strip() or "General"
+    tags = _reply_tags(args.get("tags"), tags_hint)
     content = str(args.get("content") or "").strip()
     if not title or not content:
         raise RuntimeError("LLM returned an empty title or content.")
@@ -684,7 +669,7 @@ def generate_structured_note_via_llm(
 
     return NoteAiStructuredResult(
         title=title,
-        category=category,
+        tags=tags,
         content=content,
         questions=questions,
         warnings=warnings,

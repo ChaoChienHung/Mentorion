@@ -2,20 +2,21 @@ import { BarChart3 } from "lucide-react";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
 import type { StatsResponse } from "../types";
 import { ActivityHeatmap } from "./ActivityHeatmap";
-import { CategoryDonutChart } from "./CategoryDonutChart";
-import { GenreFilterDropdown } from "./GenreFilterDropdown";
+import { TagDonutChart } from "./TagDonutChart";
+import { StatsTagFilter } from "./StatsTagFilter";
+import { tagLabel, UNTAGGED_KEY } from "../utils/tags";
 
 export interface StatsViewProps {
   stats: StatsResponse | null;
   filteredStats: StatsResponse | null;
-  selectedGenres: string[];
-  onSelectedGenresChange: (genres: string[]) => void;
-  showGenreBreakdown: boolean;
-  onToggleGenreBreakdown: () => void;
+  selectedTags: string[];
+  onSelectedTagsChange: (tags: string[]) => void;
+  showTagBreakdown: boolean;
+  onToggleTagBreakdown: () => void;
   lang: MentorionLang;
 }
 
-const CATEGORY_PALETTE = [
+const TAG_PALETTE = [
   "#2563eb",
   "#0d9488",
   "#d97706",
@@ -29,79 +30,70 @@ const CATEGORY_PALETTE = [
   "#4f46e5",
   "#0891b2",
 ];
-const NEUTRAL_CATEGORY_COLOR = "#64748b";
-const NEUTRAL_CATEGORIES = new Set(["Other", "General"]);
+const NEUTRAL_TAG_COLOR = "#64748b";
+const NEUTRAL_TAGS = new Set([UNTAGGED_KEY, "__practice__"]);
 
-function buildCategoryColorMap(categories: string[]): Map<string, string> {
+function buildTagColorMap(tags: string[]): Map<string, string> {
   const colorMap = new Map<string, string>();
-  const uniqueSorted = Array.from(new Set(categories)).sort((a, b) => a.localeCompare(b));
+  const uniqueSorted = Array.from(new Set(tags)).sort((a, b) => a.localeCompare(b));
   let paletteIdx = 0;
-  for (const category of uniqueSorted) {
-    if (NEUTRAL_CATEGORIES.has(category)) {
-      colorMap.set(category, NEUTRAL_CATEGORY_COLOR);
+  for (const tag of uniqueSorted) {
+    if (NEUTRAL_TAGS.has(tag)) {
+      colorMap.set(tag, NEUTRAL_TAG_COLOR);
     } else {
       const color =
-        paletteIdx < CATEGORY_PALETTE.length
-          ? CATEGORY_PALETTE[paletteIdx]
+        paletteIdx < TAG_PALETTE.length
+          ? TAG_PALETTE[paletteIdx]
           : `hsl(${Math.round((paletteIdx * 137.508) % 360)}, 62%, 46%)`;
-      colorMap.set(category, color);
+      colorMap.set(tag, color);
       paletteIdx += 1;
     }
   }
   return colorMap;
 }
 
-const CATEGORY_LABELS: Record<string, string> = {
-  English: "English",
-  Math: "數學",
-  Coding: "資訊學科",
-  Biology: "生物學科",
-  History: "歷史學科",
-  Other: "其他",
-};
-
 export function StatsView({
   stats,
   filteredStats,
-  selectedGenres,
-  onSelectedGenresChange,
-  showGenreBreakdown,
-  onToggleGenreBreakdown,
+  selectedTags,
+  onSelectedTagsChange,
+  showTagBreakdown,
+  onToggleTagBreakdown,
   lang,
 }: StatsViewProps) {
   const t = MENTORION_COPY[lang];
-  const displayStats = selectedGenres.length > 0 ? (filteredStats ?? stats) : stats;
+  const displayStats = selectedTags.length > 0 ? (filteredStats ?? stats) : stats;
 
-  const categoryColorMap = buildCategoryColorMap([
-    ...(stats?.categories || []).map((cat) => cat.category),
-    ...(displayStats?.categories || []).map((cat) => cat.category),
+  const tagColorMap = buildTagColorMap([
+    ...(stats?.timeByTag || []).map((item) => item.tag),
+    ...(displayStats?.timeByTag || []).map((item) => item.tag),
   ]);
 
-  const taskData = (displayStats?.categories || [])
-    .map((cat) => {
-      const color = categoryColorMap.get(cat.category) || NEUTRAL_CATEGORY_COLOR;
+  const taskData = (displayStats?.timeByTag || [])
+    .map((item) => {
+      const color = tagColorMap.get(item.tag) || NEUTRAL_TAG_COLOR;
       return {
-        name: CATEGORY_LABELS[cat.category] || cat.category,
-        value: cat.total,
+        name: tagLabel(item.tag, lang),
+        value: item.total,
         color,
         fill: color,
       };
     })
     .filter((d) => d.value > 0);
 
-  const timeData = (displayStats?.categories || [])
-    .map((cat) => {
-      const color = categoryColorMap.get(cat.category) || NEUTRAL_CATEGORY_COLOR;
+  const timeData = (displayStats?.timeByTag || [])
+    .map((item) => {
+      const color = tagColorMap.get(item.tag) || NEUTRAL_TAG_COLOR;
       return {
-        name: CATEGORY_LABELS[cat.category] || cat.category,
-        value: cat.timeSpentMinutes || 0,
+        name: tagLabel(item.tag, lang),
+        value: item.timeSpentMinutes || 0,
         color,
         fill: color,
       };
     })
     .filter((d) => d.value > 0);
 
-  const genreStatsList = displayStats?.genreStats || [];
+  const tagStatsList = displayStats?.tagStats || [];
   const diffMap = displayStats?.questionsByDifficulty || { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 };
   const starCounts = [1, 2, 3, 4, 5].map((s) => ({
     star: s,
@@ -119,29 +111,29 @@ export function StatsView({
           </h2>
           <p className="text-xs text-zinc-500 mt-0.5">
             {lang === "zh-Hant"
-              ? "依領域篩選累積筆記、完成系列與作答表現。"
-              : "Filter notes, completed series, and attempts by genre."}
+              ? "依標籤篩選累積筆記、完成系列與作答表現。"
+              : "Filter notes, completed series, and attempts by tag."}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={onToggleGenreBreakdown}
-            aria-expanded={showGenreBreakdown}
+            onClick={onToggleTagBreakdown}
+            aria-expanded={showTagBreakdown}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-              showGenreBreakdown
+              showTagBreakdown
                 ? "bg-zinc-950 border-zinc-950 text-white"
                 : "bg-white border-zinc-200 hover:border-zinc-900 text-zinc-800"
             }`}
           >
             <BarChart3 size={13} />
-            <span>{lang === "zh-Hant" ? "領域分佈" : "Genre Breakdown"}</span>
+            <span>{lang === "zh-Hant" ? "標籤分佈" : "Tag Breakdown"}</span>
           </button>
-          <GenreFilterDropdown
-            availableGenres={stats?.availableGenres || []}
-            selectedGenres={selectedGenres}
+          <StatsTagFilter
+            availableTags={stats?.availableTags || []}
+            selectedTags={selectedTags}
             lang={lang}
-            onChange={onSelectedGenresChange}
+            onChange={onSelectedTagsChange}
           />
         </div>
       </div>
@@ -215,22 +207,22 @@ export function StatsView({
         </div>
       </div>
 
-      {/* Per-Genre Breakdown Table */}
-      {showGenreBreakdown && genreStatsList.length > 0 && (
+      {/* Per-Tag Breakdown Table */}
+      {showTagBreakdown && tagStatsList.length > 0 && (
         <div className="bg-white rounded-2xl p-6 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-4 text-left">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-zinc-500">
-              {lang === "zh-Hant" ? "各領域完整分佈" : "Full Distribution by Genre"}
+              {lang === "zh-Hant" ? "各標籤完整分佈" : "Full Distribution by Tag"}
             </span>
             <span className="text-xs font-mono text-zinc-400">
-              {genreStatsList.length} {lang === "zh-Hant" ? "個領域" : "genres"}
+              {tagStatsList.length} {lang === "zh-Hant" ? "個標籤" : "tags"}
             </span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead>
                 <tr className="border-b border-zinc-200 text-zinc-400 font-medium">
-                  <th className="py-2 pr-4 font-medium">{lang === "zh-Hant" ? "領域" : "Genre"}</th>
+                  <th className="py-2 pr-4 font-medium">{lang === "zh-Hant" ? "標籤" : "Tag"}</th>
                   <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "總筆記" : "Notes"}</th>
                   <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "已完成系列" : "Series"}</th>
                   <th className="py-2 px-3 font-medium text-right">{lang === "zh-Hant" ? "已學習" : "New"}</th>
@@ -241,9 +233,9 @@ export function StatsView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {genreStatsList.map((row) => (
-                  <tr key={row.genre} className="hover:bg-zinc-50/80 transition-colors">
-                    <td className="py-2.5 pr-4 font-medium text-zinc-900">{row.genre}</td>
+                {tagStatsList.map((row) => (
+                  <tr key={row.tag} className="hover:bg-zinc-50/80 transition-colors">
+                    <td className="py-2.5 pr-4 font-medium text-zinc-900">{tagLabel(row.tag, lang)}</td>
                     <td className="py-2.5 px-3 text-right font-mono text-zinc-700">{row.totalNotes}</td>
                     <td className="py-2.5 px-3 text-right font-mono font-semibold text-zinc-950">{row.completedSeries}</td>
                     <td className="py-2.5 px-3 text-right font-mono text-zinc-700">{row.completedNew ?? 0}</td>
@@ -314,19 +306,19 @@ export function StatsView({
         </div>
       </div>
 
-      {/* TWO PIE CHARTS FOR CATEGORIES AND TIME SPENT */}
+      {/* TWO PIE CHARTS FOR TAGS AND TIME SPENT */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <CategoryDonutChart
-          title={lang === "zh-Hant" ? "學科規劃任務分佈 (任務數量)" : "Scheduled Tasks by Category"}
-          subtitle="Total Tasks Scheduled per Category"
+        <TagDonutChart
+          title={lang === "zh-Hant" ? "各標籤的任務數量" : "Scheduled Tasks by Tag"}
+          subtitle="Each task counts under its main tag"
           data={taskData}
           formatValue={(v) => (lang === "zh-Hant" ? `${v} 個任務` : `${v} tasks`)}
-          emptyText={lang === "zh-Hant" ? "尚無學科分類任務數據" : "No categorized task data yet"}
+          emptyText={lang === "zh-Hant" ? "尚無任務資料" : "No task data yet"}
           lang={lang}
         />
-        <CategoryDonutChart
+        <TagDonutChart
           title={lang === "zh-Hant" ? "實際學習時間投入比例" : "Actual Study Time Distribution"}
-          subtitle="Time Investment (Minutes Spent per Category)"
+          subtitle="Time Investment (Minutes Spent per Tag)"
           data={timeData}
           formatValue={(v) => (lang === "zh-Hant" ? `${v} 分鐘` : `${v} min`)}
           emptyText={

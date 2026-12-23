@@ -36,7 +36,7 @@ def _create_note(db, title="Clustering Foundations", source_doc_id="doc.clusteri
         file_path="wiki/AI/clustering/index.md",
         title=title,
         content="Clustering groups unlabeled points by similarity.",
-        category="AI / ML",
+        tags=["ml"],
         type="new",
         pattern="C",
         created_at="2026-11-26T00:00:00Z",

@@ -9,7 +9,7 @@ export interface DonutSliceDatum {
   color: string;
 }
 
-export interface CategoryDonutChartProps {
+export interface TagDonutChartProps {
   title: string;
   subtitle: string;
   data: DonutSliceDatum[];
@@ -19,7 +19,7 @@ export interface CategoryDonutChartProps {
 }
 
 /** Round shares to tenths using largest remainders, preserving a 100.0% total. */
-function categoryPercentTenths(items: ReadonlyArray<{ value: number }>): number[] {
+function percentTenths(items: ReadonlyArray<{ value: number }>): number[] {
   const total = items.reduce((sum, item) => sum + item.value, 0);
   if (total <= 0) return items.map(() => 0);
   const exact = items.map((item) => (item.value / total) * 1000);
@@ -36,14 +36,14 @@ function categoryPercentTenths(items: ReadonlyArray<{ value: number }>): number[
   return rounded;
 }
 
-export function CategoryDonutChart({
+export function TagDonutChart({
   title,
   subtitle,
   data,
   formatValue,
   emptyText,
   lang,
-}: CategoryDonutChartProps) {
+}: TagDonutChartProps) {
   const panelId = useId();
   const controlRef = useRef<HTMLDivElement>(null);
   const [hoveredName, setHoveredName] = useState<string | null>(null);
@@ -69,7 +69,7 @@ export function CategoryDonutChart({
     .filter((item) => item.value > 0)
     .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
   const chartData = sorted.map((item) => ({ ...item, fill: item.color }));
-  const percentages = categoryPercentTenths(sorted);
+  const percentages = percentTenths(sorted);
   const summary = (index: number) =>
     `${formatValue(sorted[index].value)} · ${(percentages[index] / 10).toFixed(1)}%`;
 
@@ -177,8 +177,8 @@ export function CategoryDonutChart({
           >
             <span>
               {lang === "zh-Hant"
-                ? `分類明細 (${sorted.length})`
-                : `Category Breakdown (${sorted.length})`}
+                ? `明細 (${sorted.length})`
+                : `Breakdown (${sorted.length})`}
             </span>
             <ChevronDown
               size={13}

@@ -7,6 +7,7 @@ import { readApiError } from "../utils/apiError";
 import { copyToClipboard } from "../utils/clipboard";
 import { resolveFreeTextReference } from "../utils/quizSelection";
 import { PromptPreviewBox } from "./PromptPreviewBox";
+import { tagText } from "../utils/tags";
 
 interface QuestionGradeDrawerProps {
   open: boolean;
@@ -54,7 +55,7 @@ export function QuestionGradeDrawer({
     const ownerTitle =
       question.owner_note_title ||
       question.former_note_title ||
-      question.category ||
+      tagText(question.tags, lang) ||
       (note.id > 0 ? note.title : zh ? "獨立題目" : "Standalone Question");
     // Pass inline content only when it matches this question's owner note; otherwise backend loads by note_id.
     const ownerContent =

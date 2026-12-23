@@ -2,14 +2,15 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Check, Loader2, Search, Shuffle, Unlink } from "lucide-react";
 import type { MentorionLang } from "../i18n";
 import type { Note, QuestionMasteryItem, QuizQuestion, Task } from "../types";
-import { getCategorySuffix } from "../utils/category";
 import { toLocalDateStr } from "../utils/date";
 import {
-  buildCategoryFilterOptions,
-  matchesSelectedCategories,
-  resolveSelectedCategories,
-} from "../utils/category";
-import { CategoryFilterDropdown } from "./CategoryFilterDropdown";
+  buildTagFilterOptions,
+  matchesSelectedTags,
+  resolveSelectedTags,
+  tagSearchText,
+  tagText,
+} from "../utils/tags";
+import { TagFilterDropdown } from "./TagFilterDropdown";
 import { useDelayedLoading } from "../hooks/useDelayedLoading";
 import { QuizPanel } from "./QuizPanel";
 import { QuizSetupPanel } from "./QuizSetupPanel";
@@ -62,8 +63,8 @@ export function InterleavedPracticeView({
   const [rawIncludeUnlinked, setIncludeUnlinked] = useState<boolean | null>(null);
   const [unlinkedQuestions, setUnlinkedQuestions] = useState<QuizQuestion[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
-  const [rawNoteCategories, setRawNoteCategories] = useState<string[] | null>(null);
-  const [rawUnlinkedCategories, setRawUnlinkedCategories] = useState<string[] | null>(null);
+  const [rawNoteTags, setRawNoteTags] = useState<string[] | null>(null);
+  const [rawUnlinkedTags, setRawUnlinkedTags] = useState<string[] | null>(null);
   const [stage, setStage] = useState<"setup" | "quiz">("setup");
   const [sessionTimeLimitMinutes, setSessionTimeLimitMinutes] = useState<number | null>(null);
 
@@ -102,30 +103,30 @@ export function InterleavedPracticeView({
     return rawSelectedNoteIds.filter((id) => validIds.has(id));
   }, [rawSelectedNoteIds, notesWithQuestions, dueNoteIds]);
 
-  const noteCategoryOptions = useMemo(
-    () => buildCategoryFilterOptions(notesWithQuestions, lang),
-    [notesWithQuestions, lang],
+  const noteTagOptions = useMemo(
+    () => buildTagFilterOptions(notesWithQuestions),
+    [notesWithQuestions],
   );
-  const activeNoteCategories = useMemo(
-    () => resolveSelectedCategories(rawNoteCategories, noteCategoryOptions),
-    [rawNoteCategories, noteCategoryOptions],
+  const activeNoteTags = useMemo(
+    () => resolveSelectedTags(rawNoteTags, noteTagOptions),
+    [rawNoteTags, noteTagOptions],
   );
 
-  const unlinkedCategoryOptions = useMemo(
-    () => buildCategoryFilterOptions(unlinkedQuestions, lang),
-    [unlinkedQuestions, lang],
+  const unlinkedTagOptions = useMemo(
+    () => buildTagFilterOptions(unlinkedQuestions),
+    [unlinkedQuestions],
   );
-  const activeUnlinkedCategories = useMemo(
-    () => resolveSelectedCategories(rawUnlinkedCategories, unlinkedCategoryOptions),
-    [rawUnlinkedCategories, unlinkedCategoryOptions],
+  const activeUnlinkedTags = useMemo(
+    () => resolveSelectedTags(rawUnlinkedTags, unlinkedTagOptions),
+    [rawUnlinkedTags, unlinkedTagOptions],
   );
 
   const matchedUnlinkedCount = useMemo(
     () =>
       unlinkedQuestions.filter((q) =>
-        matchesSelectedCategories(q.category, activeUnlinkedCategories),
+        matchesSelectedTags(q.tags, activeUnlinkedTags),
       ).length,
-    [unlinkedQuestions, activeUnlinkedCategories],
+    [unlinkedQuestions, activeUnlinkedTags],
   );
 
   const includeUnlinked =
@@ -145,9 +146,9 @@ export function InterleavedPracticeView({
       rawPoolQuestions.filter(
         (q) =>
           q.owner_note_id != null ||
-          matchesSelectedCategories(q.category, activeUnlinkedCategories),
+          matchesSelectedTags(q.tags, activeUnlinkedTags),
       ),
-    [rawPoolQuestions, activeUnlinkedCategories],
+    [rawPoolQuestions, activeUnlinkedTags],
   );
   const poolMastery = hasSelection ? poolState.mastery : {};
   const poolError = hasSelection && poolState.key === selectionKey ? poolState.error : null;
@@ -193,23 +194,23 @@ export function InterleavedPracticeView({
     };
   }, [hasSelection, selectedNoteIds, includeUnlinked, selectionKey]);
 
-  const isNoteListFiltered = activeNoteCategories !== null || searchQuery.trim().length > 0;
+  const isNoteListFiltered = activeNoteTags !== null || searchQuery.trim().length > 0;
 
   const filteredNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = notesWithQuestions.filter((n) => {
-      if (!matchesSelectedCategories(n.category, activeNoteCategories)) {
+      if (!matchesSelectedTags(n.tags, activeNoteTags)) {
         return false;
       }
       if (!q) return true;
-      return n.title.toLowerCase().includes(q) || n.category.toLowerCase().includes(q);
+      return n.title.toLowerCase().includes(q) || tagSearchText(n.tags, lang).includes(q);
     });
     return [...list].sort((a, b) => {
       const aDue = dueNoteIds.includes(a.id) ? 0 : 1;
       const bDue = dueNoteIds.includes(b.id) ? 0 : 1;
       return aDue - bDue || a.title.localeCompare(b.title);
     });
-  }, [notesWithQuestions, searchQuery, activeNoteCategories, dueNoteIds]);
+  }, [notesWithQuestions, searchQuery, activeNoteTags, dueNoteIds, lang]);
 
   const toggleNoteId = (id: number) => {
     setSelectedNoteIds((prev) => {
@@ -223,7 +224,7 @@ export function InterleavedPracticeView({
       id: 0,
       title: zh ? "綜合強化練習" : "Interleaved Recall",
       content: "",
-      category: "Practice",
+      tags: [],
       type: "practice",
       pattern: "C",
       created_at: "",
@@ -331,11 +332,11 @@ export function InterleavedPracticeView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <CategoryFilterDropdown
-                options={noteCategoryOptions}
-                selectedKeys={activeNoteCategories}
-                onChange={setRawNoteCategories}
-                allLabel={zh ? "筆記分類" : "Note Category"}
+              <TagFilterDropdown
+                options={noteTagOptions}
+                selectedKeys={activeNoteTags}
+                onChange={setRawNoteTags}
+                allLabel={zh ? "筆記標籤" : "Note Tags"}
                 lang={lang}
               />
               <div className="relative flex-1 min-w-[200px]">
@@ -344,7 +345,7 @@ export function InterleavedPracticeView({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={zh ? "搜尋筆記標題或分類..." : "Filter notes by title or category..."}
+                  placeholder={zh ? "搜尋筆記標題或標籤..." : "Filter notes by title or tag..."}
                   className="w-full h-[38px] pl-9 pr-4 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-xs"
                 />
               </div>
@@ -371,7 +372,7 @@ export function InterleavedPracticeView({
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-mono">
                         <span className={includeUnlinked ? "text-zinc-300" : "text-zinc-500"}>
-                          {includeUnlinked && activeUnlinkedCategories !== null
+                          {includeUnlinked && activeUnlinkedTags !== null
                             ? `${matchedUnlinkedCount} / ${unlinkedCount} ${zh ? "題" : "qs"}`
                             : `${unlinkedCount} ${zh ? "題" : "qs"}`}
                         </span>
@@ -395,18 +396,18 @@ export function InterleavedPracticeView({
                     </div>
                   </button>
 
-                  {includeUnlinked && unlinkedCategoryOptions.length > 0 && (
+                  {includeUnlinked && unlinkedTagOptions.length > 0 && (
                     <div className="mt-2.5 pt-2.5 border-t border-white/15 flex items-center justify-between gap-2">
                       <span className="text-[11px] text-zinc-300 font-medium shrink-0">
-                        {zh ? "篩選分類" : "Categories"}
+                        {zh ? "篩選標籤" : "Tags"}
                       </span>
-                      <CategoryFilterDropdown
+                      <TagFilterDropdown
                         variant="on-dark"
                         size="sm"
-                        options={unlinkedCategoryOptions}
-                        selectedKeys={activeUnlinkedCategories}
-                        onChange={setRawUnlinkedCategories}
-                        allLabel={zh ? "全部分類" : "All Categories"}
+                        options={unlinkedTagOptions}
+                        selectedKeys={activeUnlinkedTags}
+                        onChange={setRawUnlinkedTags}
+                        allLabel={zh ? "全部標籤" : "All Tags"}
                         lang={lang}
                       />
                     </div>
@@ -440,8 +441,8 @@ export function InterleavedPracticeView({
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="text-xs font-semibold truncate">{note.title}</div>
                       <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-mono">
-                        <span className={picked ? "text-zinc-300" : "text-zinc-500"} title={note.category}>
-                          {getCategorySuffix(note.category)} · {qCount} {zh ? "題" : "qs"}
+                        <span className={picked ? "text-zinc-300" : "text-zinc-500"}>
+                          {tagText(note.tags, lang)}{note.tags.length > 0 && " · "}{qCount} {zh ? "題" : "qs"}
                         </span>
                         <span
                           className={`px-1.5 py-0.5 rounded ${

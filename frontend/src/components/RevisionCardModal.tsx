@@ -29,6 +29,7 @@ import { CustomDatePicker } from "./CustomDatePicker";
 import { ModalShell } from "./ModalShell";
 import { useActionNotify } from "../hooks/useActionNotify";
 import { useDelayedLoading } from "../hooks/useDelayedLoading";
+import { tagLabel, tagText, UNTAGGED_KEY } from "../utils/tags";
 
 interface RevisionCardModalProps {
   task: Task;
@@ -516,7 +517,7 @@ export function RevisionCardModal({
           <div className="space-y-2 min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="px-2 py-0.5 rounded-md bg-zinc-100 border border-zinc-200 text-[11px] font-medium text-zinc-700">
-                {task.note_category || "General"}
+                {tagText(task.note_tags, lang, tagLabel(UNTAGGED_KEY, lang))}
               </span>
               <span className="px-2 py-0.5 rounded-md bg-zinc-950 text-white text-[11px] font-mono">
                 {task.revision_number === 0

@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, BeforeValidator, Field, model_validator
 
+from .tags import TagList
 from backend.app.core.question_variables import check_templates, validate_variable_specs
 
 QuestionSource = Literal["sidecar", "inline_schema", "llm", "bank", "manual"]
@@ -81,7 +82,8 @@ class BaseQuizQuestion(BaseModel):
     status: ReviewStatus = "active"
     note_ids: List[int] = Field(default_factory=list)
     owner_note_id: Optional[int] = None
-    category: Optional[str] = None
+    # Row-owned: the owner note's tags when linked, the question's own tags otherwise.
+    tags: List[str] = Field(default_factory=list)
     source_doc_id: Optional[str] = None
     former_note_title: Optional[str] = None
     former_source_doc_id: Optional[str] = None
@@ -268,7 +270,8 @@ class QuizGenerateRequest(BaseModel):
     related_concepts: List[RelatedConceptContext] = Field(default_factory=list)
     avoid_duplicates: bool = True
     save_standalone: bool = False
-    category: Optional[str] = None
+    # Own tags; ignored while the question is linked to a note.
+    tags: Optional[TagList] = None
 
 
 class QuizResponse(BaseModel):
@@ -338,7 +341,8 @@ class QuizParseRequest(BaseModel):
     text: str
     save: bool = False
     standalone: bool = False
-    category: Optional[str] = None
+    # Own tags; ignored while the question is linked to a note.
+    tags: Optional[TagList] = None
 
 
 class QuizParseIssue(BaseModel):
@@ -365,14 +369,16 @@ class UnlinkedDeleteRequest(BaseModel):
 class QuizPoolRequest(BaseModel):
     note_ids: List[int] = Field(default_factory=list)
     include_unlinked: bool = False
-    categories: List[str] = Field(default_factory=list)
+    # Matches questions with any of these tags ("__untagged__" = no tags).
+    tags: List[str] = Field(default_factory=list)
     # When non-empty, the pool is exactly these questions (Question Bank "practice selected").
     question_ids: List[str] = Field(default_factory=list)
 
 
 class QuestionLinksUpdateRequest(BaseModel):
     note_ids: List[int] = Field(default_factory=list)
-    category: Optional[str] = None
+    # Own tags; ignored while the question is linked to a note.
+    tags: Optional[TagList] = None
 
 
 class QuestionPayloadBase(BaseModel):
@@ -394,7 +400,8 @@ class QuestionPayloadBase(BaseModel):
 class ManualQuestionRequest(QuestionPayloadBase):
     note_id: Optional[int] = None
     note_ids: List[int] = Field(default_factory=list)
-    category: Optional[str] = None
+    # Own tags; ignored while the question is linked to a note.
+    tags: Optional[TagList] = None
 
 
 class QuestionAttemptRequest(BaseModel):
@@ -454,12 +461,11 @@ QuestionBankStatusFilter = Literal["all", "active", "archived"]
 class QuestionBankLinkedNote(BaseModel):
     id: int
     title: str
-    category: Optional[str] = None
+    tags: List[str] = Field(default_factory=list)
 
 
 class QuestionBankEntry(BaseModel):
     question: QuizQuestionItem
-    effective_category: str
     linked_notes: List[QuestionBankLinkedNote] = Field(default_factory=list)
     mastery_score: Optional[int] = None
     attempts: int = 0
@@ -482,7 +488,8 @@ class QuestionBankNoteFacet(BaseModel):
 
 
 class QuestionBankFacets(BaseModel):
-    categories: List[QuestionBankFacetCount] = Field(default_factory=list)
+    # A question counts once per tag; "__untagged__" counts questions without tags.
+    tags: List[QuestionBankFacetCount] = Field(default_factory=list)
     notes: List[QuestionBankNoteFacet] = Field(default_factory=list)
     types: List[QuestionBankFacetCount] = Field(default_factory=list)
     unlinked_count: int = 0
@@ -497,19 +504,21 @@ class QuestionBankListResponse(BaseModel):
 
 
 class QuestionContentUpdateRequest(QuestionPayloadBase):
-    category: Optional[str] = None
+    # Own tags; ignored while the question is linked to a note.
+    tags: Optional[TagList] = None
 
 
 class QuestionBatchUpdateRequest(BaseModel):
     question_ids: List[str] = Field(..., min_length=1)
-    category: Optional[str] = None
+    # Own tags; ignored while the question is linked to a note.
+    tags: Optional[TagList] = None
     note_ids: Optional[List[int]] = None
     link_mode: Literal["set", "add", "remove"] = "set"
 
     @model_validator(mode="after")
     def require_change(self) -> "QuestionBatchUpdateRequest":
-        if self.note_ids is None and not (self.category and self.category.strip()):
-            raise ValueError("Provide a category and/or note_ids to update")
+        if self.note_ids is None and self.tags is None:
+            raise ValueError("Provide tags and/or note_ids to update")
         return self
 
 
@@ -524,5 +533,7 @@ class QuestionBatchDeleteRequest(BaseModel):
 
 class QuestionBatchResponse(BaseModel):
     ok: bool = True
+    # Tag updates skip linked questions: they show their owner note's tags.
+    tags_skipped_count: int = 0
     updated_count: int = 0
     deleted_count: int = 0

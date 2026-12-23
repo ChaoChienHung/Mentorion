@@ -11,7 +11,7 @@ from backend.app.tests.test_task_scheduling import _make_test_client
 def _create_note_with_question(client, title: str, source_doc_id: str | None = None):
     res = client.post(
         "/api/notes",
-        json={"title": title, "type": "new", "category": "AI / RL", "first_date": "2026-12-14"},
+        json={"title": title, "type": "new", "tags": ["rl"], "first_date": "2026-12-14"},
     )
     assert res.status_code == 201
     note_id = res.json()["id"]
@@ -75,7 +75,7 @@ def test_reassign_unlinked_questions_migrates_mastery_and_attempts():
         old_id, q_id = _create_note_with_question(client, "Merged Source")
         target_res = client.post(
             "/api/notes",
-            json={"title": "Canonical Synthesis", "type": "new", "category": "AI / RL", "first_date": "2026-12-14"},
+            json={"title": "Canonical Synthesis", "type": "new", "tags": ["rl"], "first_date": "2026-12-14"},
         )
         target_id = target_res.json()["id"]
 
@@ -166,21 +166,21 @@ def test_first_class_standalone_and_multi_note_question_lifecycle():
     try:
         n1_res = client.post(
             "/api/notes",
-            json={"title": "Policy Gradient", "type": "new", "category": "AI / RL", "first_date": "2026-12-15"},
+            json={"title": "Policy Gradient", "type": "new", "tags": ["rl"], "first_date": "2026-12-15"},
         )
         n2_res = client.post(
             "/api/notes",
-            json={"title": "Game Theory", "type": "new", "category": "AI / Math", "first_date": "2026-12-15"},
+            json={"title": "Game Theory", "type": "new", "tags": ["math"], "first_date": "2026-12-15"},
         )
         n1_id = n1_res.json()["id"]
         n2_id = n2_res.json()["id"]
 
-        # 1. Create a standalone question (0 linked notes) with fallback category
+        # 1. Create a standalone question (0 linked notes) with its own tags
         standalone_res = client.post(
             "/api/questions/manual",
             json={
                 "note_ids": [],
-                "category": "Systems",
+                "tags": ["systems"],
                 "type": "true_false",
                 "difficulty": 3,
                 "prompt": "Standalone systems question?",
@@ -193,7 +193,7 @@ def test_first_class_standalone_and_multi_note_question_lifecycle():
         sq_id = sq["id"]
         assert sq["note_ids"] == []
         assert sq["owner_note_id"] is None
-        assert sq["category"] == "Systems"
+        assert sq["tags"] == ["systems"]
 
         # Standalone question can be practiced via /api/quiz/pool(include_unlinked=True) and /api/questions/attempt
         pool_unlinked = client.post(
@@ -205,7 +205,7 @@ def test_first_class_standalone_and_multi_note_question_lifecycle():
         assert pool_data["total"] == 1
         assert pool_data["questions"][0]["id"] == sq_id
         assert pool_data["questions"][0]["owner_note_id"] is None
-        assert pool_data["questions"][0]["owner_note_category"] == "Systems"
+        assert pool_data["questions"][0]["tags"] == ["systems"]
 
         att = client.post(
             "/api/questions/attempt",
@@ -250,14 +250,14 @@ def test_first_class_standalone_and_multi_note_question_lifecycle():
         assert n2_qs[0]["owner_note_id"] == n2_id
         assert client.get("/api/questions/unlinked").json()["count"] == 0
 
-        # 4. Delete n2 -> last link removed, falls back to unlinked pool preserving mastery & category
+        # 4. Delete n2 -> last link removed, falls back to unlinked pool preserving mastery & tags
         del_n2 = client.delete(f"/api/notes/{n2_id}")
         assert del_n2.status_code == 200
         assert del_n2.json()["unlinked_questions"] == 1
         unlinked = client.get("/api/questions/unlinked").json()
         assert unlinked["count"] == 1
         assert unlinked["questions"][0]["id"] == sq_id
-        assert unlinked["questions"][0]["category"] == "Systems"
+        assert unlinked["questions"][0]["tags"] == ["math"]  # keeps the tags it showed
         assert unlinked["questions"][0]["mastery_score"] == 2
         assert unlinked["questions"][0]["former_note_title"] == "Game Theory"
 

@@ -25,14 +25,15 @@ import {
   type DifficultyStar,
 } from "../utils/questionMeta";
 import { CustomSelect } from "./CustomSelect";
-import { CategoryCombobox, type CategoryOption } from "./CategoryCombobox";
+import { TagPicker } from "./TagPicker";
+import { tagLabel, tagText, UNTAGGED_KEY } from "../utils/tags";
 import { DifficultyPicker } from "./DifficultyPicker";
 
 type AiQuestionType = QuizQuestion["type"];
 
 export interface StructuredNoteDraft {
   title: string;
-  category: string;
+  tags: string[];
   content: string;
   questions: QuizQuestion[];
   warnings?: string[];
@@ -41,9 +42,8 @@ export interface StructuredNoteDraft {
 interface AiNoteComposerPanelProps {
   lang: MentorionLang;
   llmAvailable: boolean;
-  existingCategories?: CategoryOption[];
   initialTitleHint?: string;
-  initialCategoryHint?: string;
+  initialTagsHint?: string[];
   savingNote: boolean;
   onSaveDirect: (draft: StructuredNoteDraft) => Promise<void>;
   onLoadIntoEditor: (draft: StructuredNoteDraft) => void;
@@ -56,9 +56,8 @@ const inputClass =
 export function AiNoteComposerPanel({
   lang,
   llmAvailable,
-  existingCategories = [],
   initialTitleHint = "",
-  initialCategoryHint = "",
+  initialTagsHint,
   savingNote,
   onSaveDirect,
   onLoadIntoEditor,
@@ -72,7 +71,7 @@ export function AiNoteComposerPanel({
   const [attachSourceInPrompt, setAttachSourceInPrompt] = useState(false);
 
   const [titleHint, setTitleHint] = useState(initialTitleHint);
-  const [categoryHint, setCategoryHint] = useState(initialCategoryHint);
+  const [tagsHint, setTagsHint] = useState<string[]>(initialTagsHint ?? []);
   const [customInstructions, setCustomInstructions] = useState("");
   const [sourceMaterial, setSourceMaterial] = useState("");
   const [noteLang, setNoteLang] = useState<MentorionLang>(lang);
@@ -113,7 +112,7 @@ export function AiNoteComposerPanel({
       JSON.stringify([
         workflowMode,
         titleHint.trim(),
-        categoryHint.trim(),
+        tagsHint,
         customInstructions.trim(),
         noteLang,
         promptLang,
@@ -128,7 +127,7 @@ export function AiNoteComposerPanel({
     [
       workflowMode,
       titleHint,
-      categoryHint,
+      tagsHint,
       customInstructions,
       noteLang,
       promptLang,
@@ -180,7 +179,7 @@ export function AiNoteComposerPanel({
       const { ok, data } = await post("/api/library/notes/ai-generate", {
         source_material: sourceMaterial,
         title_hint: titleHint.trim() || undefined,
-        category_hint: categoryHint.trim() || undefined,
+        tags_hint: tagsHint,
         custom_instructions: customInstructions.trim() || undefined,
         include_questions: includeQuestions,
         question_count: clampedCount,
@@ -221,7 +220,7 @@ export function AiNoteComposerPanel({
       const { ok, data } = await post("/api/library/notes/ai-prompt", {
         source_material: attachSourceInPrompt ? sourceMaterial : "",
         title_hint: titleHint.trim() || undefined,
-        category_hint: categoryHint.trim() || undefined,
+        tags_hint: tagsHint,
         custom_instructions: customInstructions.trim() || undefined,
         include_questions: includeQuestions,
         question_count: parsedQuestionCount,
@@ -276,7 +275,7 @@ export function AiNoteComposerPanel({
       const { ok, data } = await post("/api/library/notes/ai-parse", {
         text: reply,
         fallback_title: titleHint.trim() || undefined,
-        fallback_category: categoryHint.trim() || undefined,
+        fallback_tags: tagsHint,
       });
       if (!ok) {
         const detail = readApiError(data, zh ? "解析失敗" : "Parsing failed");
@@ -356,7 +355,7 @@ export function AiNoteComposerPanel({
         </span>
       </div>
 
-      {/* Shared Hints: Title & Category + Optional Extra Instructions */}
+      {/* Shared Hints: Title & Tags + Optional Extra Instructions */}
       <div className="space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
@@ -373,18 +372,9 @@ export function AiNoteComposerPanel({
           </div>
           <div>
             <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
-              {zh ? "分類路徑提示（選填）" : "Category Path Hint (Optional)"}
+              {zh ? "建議標籤（選填）" : "Suggested Tags (Optional)"}
             </label>
-            <CategoryCombobox
-              allowEmpty
-              value={categoryHint}
-              onChange={setCategoryHint}
-              categories={existingCategories}
-              lang={lang}
-              placeholder="AI / Deep Learning"
-              ariaLabel={zh ? "分類路徑提示（選填）" : "Category Path Hint (Optional)"}
-              inputClassName={inputClass}
-            />
+            <TagPicker value={tagsHint} onChange={setTagsHint} lang={lang} />
           </div>
         </div>
 
@@ -740,7 +730,7 @@ export function AiNoteComposerPanel({
                 setReply(e.target.value);
                 setPreview(null);
               }}
-              placeholder={'````markdown\n---\ntitle: "..."\ncategory: "..."\n---\n\n# ...\n````'}
+              placeholder={'````markdown\n---\ntitle: "..."\ntags:\n  - ...\n---\n\n# ...\n````'}
               className={`${inputClass} bg-white font-mono text-xs`}
             />
             <button
@@ -808,7 +798,7 @@ export function AiNoteComposerPanel({
             <div className="space-y-1 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="px-2 py-0.5 rounded-md bg-zinc-200/70 text-zinc-800 text-[11px] font-medium">
-                  {preview.category}
+                  {tagText(preview.tags, lang, tagLabel(UNTAGGED_KEY, lang))}
                 </span>
                 <span className="px-2 py-0.5 rounded-md bg-zinc-900 text-white text-[11px] font-medium">
                   {preview.questions.length > 0

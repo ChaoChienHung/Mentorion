@@ -2,15 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Search } from "lucide-react";
 import type { MentorionLang } from "../i18n";
-import {
-  type CategoryFilterOption,
-  getCategoryDisplayLabel,
-  getCategorySuffix,
-  UNCATEGORIZED_CATEGORY_KEY,
-} from "../utils/category";
+import { tagLabel, type TagFilterOption, UNTAGGED_KEY } from "../utils/tags";
 
-export interface CategoryFilterDropdownProps {
-  options: CategoryFilterOption[];
+export interface TagFilterDropdownProps {
+  options: TagFilterOption[];
   selectedKeys: string[] | null;
   onChange: (nextKeys: string[] | null) => void;
   lang: MentorionLang;
@@ -21,21 +16,7 @@ export interface CategoryFilterDropdownProps {
   ariaLabel?: string;
 }
 
-function splitHierarchy(label: string): { parent: string | null; leaf: string } {
-  const parts = label
-    .split(/[\\/]/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  if (parts.length <= 1) {
-    return { parent: null, leaf: parts[0] || label };
-  }
-  return {
-    parent: parts.slice(0, -1).join(" / "),
-    leaf: parts[parts.length - 1],
-  };
-}
-
-export function CategoryFilterDropdown({
+export function TagFilterDropdown({
   options,
   selectedKeys,
   onChange,
@@ -45,9 +26,9 @@ export function CategoryFilterDropdown({
   allLabel,
   className = "",
   ariaLabel,
-}: CategoryFilterDropdownProps) {
+}: TagFilterDropdownProps) {
   const zh = lang === "zh-Hant";
-  const resolvedAllLabel = allLabel ?? (zh ? "全部分類" : "All Categories");
+  const resolvedAllLabel = allLabel ?? (zh ? "全部標籤" : "All Tags");
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -168,11 +149,9 @@ export function CategoryFilterDropdown({
     const q = query.trim().toLowerCase();
     if (!q) return options;
     return options.filter((opt) => {
-      const label = opt.label.toLowerCase();
-      const suffix = opt.isUncategorized ? label : getCategorySuffix(opt.label).toLowerCase();
-      return label.includes(q) || suffix.includes(q);
+      return `${opt.key} ${tagLabel(opt.key, lang)}`.toLowerCase().includes(q);
     });
-  }, [options, query]);
+  }, [options, query, lang]);
 
   const toggleOption = (key: string) => {
     const currentSet = new Set(effectiveSelected);
@@ -190,18 +169,13 @@ export function CategoryFilterDropdown({
 
   let triggerLabel: string;
   if (disabled) {
-    triggerLabel = zh ? "尚無分類" : "No categories";
+    triggerLabel = zh ? "尚無標籤" : "No tags";
   } else if (allSelected) {
     triggerLabel = `${resolvedAllLabel} (${options.length})`;
   } else if (effectiveSelected.length === 0) {
     triggerLabel = zh ? "未選擇 (0)" : "None (0)";
   } else if (effectiveSelected.length === 1) {
-    const onlyKey = effectiveSelected[0];
-    const shortName =
-      onlyKey === UNCATEGORIZED_CATEGORY_KEY
-        ? getCategoryDisplayLabel(onlyKey, lang)
-        : getCategorySuffix(onlyKey);
-    triggerLabel = `${shortName} (1/${options.length})`;
+    triggerLabel = `${tagLabel(effectiveSelected[0], lang)} (1/${options.length})`;
   } else {
     triggerLabel = zh
       ? `已選 ${effectiveSelected.length}/${options.length}`
@@ -305,7 +279,7 @@ export function CategoryFilterDropdown({
               </button>
             </div>
 
-            {/* Category search */}
+            {/* Tag search */}
             <div className="relative shrink-0">
               <Search
                 size={13}
@@ -316,8 +290,8 @@ export function CategoryFilterDropdown({
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={zh ? "搜尋分類..." : "Search categories..."}
-                aria-label={zh ? "搜尋分類" : "Search categories"}
+                placeholder={zh ? "搜尋標籤..." : "Search tags..."}
+                aria-label={zh ? "搜尋標籤" : "Search tags"}
                 className="w-full pl-8 pr-2.5 py-1.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-xs text-zinc-900"
               />
             </div>
@@ -326,14 +300,12 @@ export function CategoryFilterDropdown({
             <div className="flex-1 min-h-0 max-h-[216px] overflow-y-auto overscroll-contain mentorion-scroll-list space-y-0.5 pr-1">
               {visibleOptions.length === 0 ? (
                 <p className="py-4 text-center text-xs text-zinc-400">
-                  {zh ? "沒有符合的分類" : "No matching categories."}
+                  {zh ? "沒有符合的標籤" : "No matching tags."}
                 </p>
               ) : (
                 visibleOptions.map((opt) => {
                   const checked = effectiveSelected.includes(opt.key);
-                  const { parent, leaf } = opt.isUncategorized
-                    ? { parent: null, leaf: opt.label }
-                    : splitHierarchy(opt.label);
+                  const label = tagLabel(opt.key, lang);
                   return (
                     <button
                       key={opt.key}
@@ -356,20 +328,15 @@ export function CategoryFilterDropdown({
                           {checked && <Check size={11} strokeWidth={2.5} />}
                         </span>
                         <div className="min-w-0 flex-1">
-                          {parent && (
-                            <div className="text-[10px] text-zinc-400 truncate leading-tight">
-                              {parent}
-                            </div>
-                          )}
                           <div
                             className={`text-xs truncate ${
-                              opt.isUncategorized
+                              opt.key === UNTAGGED_KEY
                                 ? "italic text-zinc-500 font-medium"
                                 : "text-zinc-800 font-medium"
                             }`}
-                            title={opt.label}
+                            title={label}
                           >
-                            {leaf}
+                            {label}
                           </div>
                         </div>
                       </div>

@@ -57,7 +57,7 @@ def _seed_note_and_task(SessionLocal, scheduled_date: str = "2026-11-20"):
             user_id=user.id,
             title="Anchor Date Test Note",
             content="Spaced repetition scheduling test.",
-            category="AI",
+            tags=["ai"],
             type="new",
             pattern="C",
             first_date=scheduled_date,
@@ -765,7 +765,7 @@ def test_uncomplete_rolls_back_pattern_a_and_fsrs_state():
         app.dependency_overrides.clear()
 
 
-def test_stats_completed_series_and_multi_genre_filter():
+def test_stats_completed_series_and_multi_tag_filter():
     client, SessionLocal = _make_test_client()
     try:
         db = SessionLocal()
@@ -785,7 +785,7 @@ def test_stats_completed_series_and_multi_genre_filter():
                 user_id=user.id,
                 title="ViT Architecture",
                 content="Vision Transformer.",
-                category="Artificial Intelligence / Computer Vision",
+                tags=["computer-vision"],
                 type="new",
                 pattern="A",
                 created_at="2026-12-01T00:00:00Z",
@@ -798,7 +798,7 @@ def test_stats_completed_series_and_multi_genre_filter():
                 user_id=user.id,
                 title="RoPE Positional Encoding",
                 content="Rotary embeddings.",
-                category="Artificial Intelligence / NLP",
+                tags=["nlp"],
                 type="new",
                 pattern="A",
                 created_at="2026-12-01T00:00:00Z",
@@ -811,7 +811,7 @@ def test_stats_completed_series_and_multi_genre_filter():
                 user_id=user.id,
                 title="HTTP Caching",
                 content="ETag and max-age.",
-                category="Systems / Caching",
+                tags=["caching"],
                 type="new",
                 pattern="B",
                 created_at="2026-12-01T00:00:00Z",
@@ -887,32 +887,32 @@ def test_stats_completed_series_and_multi_genre_filter():
         # All mode
         all_stats = client.get("/api/stats").json()
         assert all_stats["completedSeries"] == 2
-        assert all_stats["availableGenres"] == ["Caching", "Computer Vision", "NLP"]
-        assert all_stats["selectedGenres"] == []
+        assert all_stats["availableTags"] == ["caching", "computer-vision", "nlp"]
+        assert all_stats["selectedTags"] == []
         assert all_stats["totalNotes"] == 3
         assert all_stats["totalQuestionsAnswered"] == 3
         assert all_stats["todayDueRevisionsCompleted"] == 0
         assert all_stats["todayDueRevisionsTotal"] == 0
 
-        # Single genre filter
-        cv_stats = client.get("/api/stats", params={"genres": ["Computer Vision"]}).json()
+        # Single tag filter
+        cv_stats = client.get("/api/stats", params={"tags": ["computer-vision"]}).json()
         assert cv_stats["completedSeries"] == 1
         assert cv_stats["totalNotes"] == 1
         assert cv_stats["totalQuestionsAnswered"] == 1
-        assert cv_stats["selectedGenres"] == ["Computer Vision"]
-        assert cv_stats["availableGenres"] == ["Caching", "Computer Vision", "NLP"]
+        assert cv_stats["selectedTags"] == ["computer-vision"]
+        assert cv_stats["availableTags"] == ["caching", "computer-vision", "nlp"]
 
-        # Multi-genre filter (toggle multiple)
+        # Multi-tag filter (toggle multiple)
         multi_stats = client.get(
-            "/api/stats", params=[("genres", "Computer Vision"), ("genres", "Caching")]
+            "/api/stats", params=[("tags", "computer-vision"), ("tags", "caching")]
         ).json()
         assert multi_stats["completedSeries"] == 2
         assert multi_stats["totalNotes"] == 2
         assert multi_stats["totalQuestionsAnswered"] == 1
-        assert multi_stats["selectedGenres"] == ["Caching", "Computer Vision"]
-        assert len(multi_stats["genreStats"]) == 2
-        assert all(isinstance(row["completedRevision"], int) for row in multi_stats["genreStats"])
-        assert sum(row["completedRevision"] for row in all_stats["genreStats"]) == all_stats["totalCompletedRevision"]
+        assert multi_stats["selectedTags"] == ["caching", "computer-vision"]
+        assert len(multi_stats["tagStats"]) == 2
+        assert all(isinstance(row["completedRevision"], int) for row in multi_stats["tagStats"])
+        assert sum(row["completedRevision"] for row in all_stats["tagStats"]) == all_stats["totalCompletedRevision"]
     finally:
         app.dependency_overrides.clear()
 
@@ -976,11 +976,11 @@ def test_schema_sync_terminates_uncompleted_tasks_for_deleted_external_file(tmp_
         doc_a.parent.mkdir(parents=True, exist_ok=True)
         doc_b.parent.mkdir(parents=True, exist_ok=True)
         doc_a.write_text(
-            "---\nid: doc.cache\ntitle: Cache\ncategory: Systems / Cache\nreview: fresh\n---\nCache body.\n",
+            "---\nid: doc.cache\ntitle: Cache\ntags: [cache]\nreview: fresh\n---\nCache body.\n",
             encoding="utf-8",
         )
         doc_b.write_text(
-            "---\nid: doc.wal\ntitle: WAL\ncategory: Systems / WAL\nreview: fresh\n---\nWAL body.\n",
+            "---\nid: doc.wal\ntitle: WAL\ntags: [wal]\nreview: fresh\n---\nWAL body.\n",
             encoding="utf-8",
         )
 

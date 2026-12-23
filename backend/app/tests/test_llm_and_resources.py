@@ -174,7 +174,7 @@ def test_record_review_by_source_sm2_and_custom_date():
                 file_path="/vault/wiki/AI/attention/index.md",
                 title="Attention Mechanism",
                 content="Scaled dot-product attention.",
-                category="AI",
+                tags=["ai"],
                 type="new",
                 pattern="C",
                 created_at="2026-11-27T00:00:00",

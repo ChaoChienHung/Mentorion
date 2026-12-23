@@ -3,7 +3,7 @@ import { Loader2, PlusCircle, Sparkles } from "lucide-react";
 import { useActionNotify } from "../hooks/useActionNotify";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
 import type { Note, Task } from "../types";
-import { getCategorySuffix } from "../utils/category";
+import { tagText } from "../utils/tags";
 import { CustomDatePicker } from "./CustomDatePicker";
 import { CustomSelect } from "./CustomSelect";
 
@@ -217,7 +217,7 @@ export function NewTaskView({
               onChange={setSelectedLibraryNoteId}
               options={notes.map((n) => ({
                 value: String(n.id),
-                label: `${n.title} · ${getCategorySuffix(n.category)}`,
+                label: [n.title, tagText(n.tags, lang)].filter(Boolean).join(" · "),
               }))}
             />
           </div>

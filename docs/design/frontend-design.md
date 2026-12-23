@@ -80,7 +80,7 @@
 
 ## 2026-12 UI/UX 與效能架構取捨（Tradeoffs）
 
-- **自研 Monochrome Portal 元件（`CustomDatePicker` / `CustomSelect` / `GenreFilterDropdown`）vs. 原生控制項／重型 UI 庫**：
+- **自研 Monochrome Portal 元件（`CustomDatePicker` / `CustomSelect` / `TagFilterDropdown`）vs. 原生控制項／重型 UI 庫**：
   - **取捨**：原生 `<input type="date">` 與 `<select>` 在 macOS / Chrome 會呈現難以統一的系統藍高亮且與 Studio Minimal 視覺衝突；引入完整 UI 框架又會增加打包體積與樣式覆蓋成本。因此自研輕量 monochrome React Portal 元件並做視窗邊界防裁切定位，同時徹底卸載未使用的 `bootstrap` 依賴，並將全局介面微調為 Soft Studio Minimal（`rounded-2xl`、柔和 `zinc-200/75` 邊框與極細陰影）。
 - **`App.tsx` 視圖拆解與 Code Splitting（`React.lazy` + 動態 `firebase` import）**：
   - **取捨**：原 `App.tsx` 高達 2,482 行且靜態綁定 `recharts` 與 `firebase`，導致首屏主 bundle 達 `1,229.27 kB`（gzip `350.88 kB`）。拆出 `OverviewView`、`CalendarScheduleView`、`NewTaskView`、`StatsView` 並將 8 個頁籤視圖與 `RevisionCardModal` 改為 `React.lazy()` + `<Suspense>`；因 Google Calendar OAuth 仍需 `firebase/auth`，決定保留 `firebase` 依賴但於使用者點擊連接時才動態 `import()`。此舉換得主 JS chunk 降至 **`264.36 kB`（gzip `81.57 kB`，-78.5%）**，代價僅為首次切換懶加載分頁時顯示短暫 spinner。
@@ -90,8 +90,10 @@
   - **取捨**：舊版 ESLint 僅檢查 `.js`/`.jsx`，使 TypeScript 專案長期累積 22+ 死碼卻零警告。現已引入 `typescript-eslint` 檢查 `**/*.{ts,tsx}` 並強制 `@typescript-eslint/no-unused-vars` error；為避免中斷既有開發流程，將跨元件已存在的 3 處 `react-hooks/set-state-in-effect` 暫設為 `warn` 留待後續清理。同時抽離 `src/utils/apiError.ts` 與 `src/utils/questionMeta.ts` 消除跨面板重複邏輯。
 - **雙重捲動容器同步歸零與建立筆記原子化切換（`resetWorkspaceScroll` + `await onNoteCreated()`）**：
   - **取捨**：桌機版主工作區實際捲動於 `<main>` 內層 `div#app-workspace-scroll`（`overflow-y-auto`），手機版捲動於 `window` 且全域 `html` 設有 `scroll-behavior: smooth`。建立完長篇筆記（尤其是含多題測驗預覽的 AI Composer）時，舊版未等 `fetchData()` 完成就切換 `selectedId`，加上未重設內層容器捲動軸與 `scroll-behavior: smooth`／瀏覽器 scroll anchoring 的延遲拉扯，會造成頁面先閃回列表頁並卡在舊捲動位置的體感卡頓。因此採三層修正：① `EditorialReaderView` 改用 `await onNoteCreated()` 等 `notes` 更新後再原子化切換到新筆記；② 在 `useLayoutEffect` 透過 `frontend/src/utils/scroll.ts` 繪製前同步歸零桌機容器 `scrollTop` 並以 `window.scrollTo({ behavior: "instant" })` 繞過平滑捲動動畫；③ 在工作區容器加上 `[overflow-anchor:none]` 並為解析題目清單加入 `max-h-[360px] overflow-y-auto`。
-- **既有分類智慧推薦（`CategoryCombobox`）與 Prompt Bridge 預設收合素材欄**：
-  - **取捨**：手寫分類或 AI 生成筆記若缺乏既有分類上下文，容易出現同義或大小寫差異造成統計分散；但若改用封閉式 `<select>` 又會失去新增子分類的彈性。因此打造 Portal `CategoryCombobox`：聚焦即列出依筆數排序的既有分類供一鍵沿用，輸入時同時比對完整路徑與 `getCategorySuffix` 葉節點並顯示「使用新分類」列，並保持自由輸入。另一方面，外部 LLM（Prompt Bridge）維持預設收合原始素材欄以保留「單一貼上框」簡潔流程，僅於需要開啟全新外部對話整理草稿時才點擊展開共用同一份 `sourceMaterial`。
+- **標籤選擇器（`TagPicker`）取代可自由輸入的分類欄**：
+  - **取捨**：自由輸入的分類路徑會累積同義與大小寫不同的寫法，統計因此分散。改成從固定清單點選 1–3 個（`GET /api/tags`，前端共用 `utils/tags.ts` 的一份快取），代價是新主題要先到來源（Nexus）的標籤清單新增。沒有清單的使用者仍可輸入新標籤。
+- **Prompt Bridge 預設收合素材欄**：
+  - **取捨**：外部 LLM 流程預設只露出「單一貼上框」，需要開新對話整理草稿時才展開共用同一份 `sourceMaterial` 的素材欄。
 
 - **測驗文字共用 `MathText` 行內 KaTeX 與作答回饋綠紅語意色**：
   - **取捨**：題目、選項、解析原本以純文字輸出，題庫中的 `C_1 = U_1 × I_1` 等公式無法排版。改由 `frontend/src/components/MathText.tsx` 共用 `utils/markdown.ts` 的 `renderInlineMarkdown`（行內 `$...$` → KaTeX），不另起渲染管線；出題規則（`quiz_engine._question_rules` 的 `math`）同步要求 LLM 以 `$...$` 撰寫公式。作答回饋是 Studio Minimal 黑白灰色系的刻意例外：只有「答對＝emerald、答錯＝rose」兩種語意色（`QuizPanel` 的 `RESULT_CORRECT`／`RESULT_WRONG`，與熟練度圓點一致），並附 ✓／✗ 圖示，不靠顏色單獨傳達；題庫中是非題正解顯示為在地化的「正確／錯誤」。`QuestionBankManagerModal` 改以 Portal 掛到 `<body>`，避免從 `RevisionCardModal` 開啟時被外層容器裁切。

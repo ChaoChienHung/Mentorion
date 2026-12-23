@@ -18,6 +18,7 @@ import { AiQuestionPanel } from "./AiQuestionPanel";
 import { ConfirmDialog } from "./FeedbackOverlay";
 import { ModalShell } from "./ModalShell";
 import { QuestionContentViewer } from "./QuestionContentViewer";
+import { tagSearchText } from "../utils/tags";
 
 interface QuestionBankManagerModalProps {
   note: Note;
@@ -300,7 +301,6 @@ export function QuestionBankManagerModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           note_ids: linkDraftIds,
-          category: q.category ?? note.category,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -707,7 +707,7 @@ export function QuestionBankManagerModal({
                                   return (
                                     !f ||
                                     n.title.toLowerCase().includes(f) ||
-                                    n.category.toLowerCase().includes(f)
+                                    tagSearchText(n.tags, lang).includes(f)
                                   );
                                 })
                                 .map((n) => {

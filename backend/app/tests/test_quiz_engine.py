@@ -259,7 +259,7 @@ def _isolated_quiz_client(tmp_path, monkeypatch):
             source_doc_id="mentorion.dedup_test_1",
             title="Dedup Note",
             content="# Dedup\n\nSome content.",
-            category="AI / ML",
+            tags=["ml"],
             type="new",
             pattern="C",
             created_at="2026-12-15T00:00:00Z",

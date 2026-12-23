@@ -1,7 +1,8 @@
 ---
 id: demo.spaced_repetition
 title: Spaced Repetition & Interleaved Recall
-category: Learning Science
+tags:
+  - thinking-methods
 summary: Why spaced intervals and interleaved topic switching outperform blocked cramming, plus SM-2 and exponential stage scheduling.
 review: fresh
 ---

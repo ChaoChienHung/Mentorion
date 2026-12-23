@@ -4,12 +4,13 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
 from .quiz import QuestionDifficulty, QuestionType, QuizQuestionItem
+from .tags import TagList
 
 
 class LibraryNoteCreate(BaseModel):
     title: str
     content: str = ""
-    category: str = "General"
+    tags: TagList = Field(default_factory=list)
     questions: List[QuizQuestionItem] = Field(default_factory=list)
 
 
@@ -18,7 +19,7 @@ class NoteAiPromptRequest(BaseModel):
 
     source_material: str = ""
     title_hint: Optional[str] = None
-    category_hint: Optional[str] = None
+    tags_hint: TagList = Field(default_factory=list)
     include_questions: bool = False
     question_count: int = Field(default=5, ge=1, le=100)
     question_types: List[QuestionType] = Field(
@@ -43,7 +44,7 @@ class NoteAiGenerateRequest(BaseModel):
 
     source_material: str
     title_hint: Optional[str] = None
-    category_hint: Optional[str] = None
+    tags_hint: TagList = Field(default_factory=list)
     include_questions: bool = False
     question_count: int = Field(default=5, ge=1, le=50)
     question_types: List[QuestionType] = Field(
@@ -63,12 +64,12 @@ class NoteAiParseRequest(BaseModel):
 
     text: str
     fallback_title: Optional[str] = None
-    fallback_category: Optional[str] = None
+    fallback_tags: TagList = Field(default_factory=list)
 
 
 class NoteAiStructuredResult(BaseModel):
     title: str = Field(..., min_length=1)
-    category: str = "General"
+    tags: TagList = Field(default_factory=list)
     content: str = Field(..., min_length=1)
     questions: List[QuizQuestionItem] = Field(default_factory=list)
     warnings: List[str] = Field(default_factory=list)

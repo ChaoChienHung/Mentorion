@@ -95,7 +95,7 @@ def test_api_stores_template_and_serves_fresh_numbers():
     client, _ = _make_test_client()
     try:
         body = {k: v for k, v in SPEED_MCQ.items()}
-        res = client.post("/api/questions/manual", json={**body, "category": "Physics"})
+        res = client.post("/api/questions/manual", json={**body, "tags": ["physics"]})
         assert res.status_code == 201, res.text
         qid = res.json()["question"]["id"]
 

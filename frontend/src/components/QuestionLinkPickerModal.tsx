@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Check, Loader2, Search, X } from "lucide-react";
 import type { MentorionLang } from "../i18n";
 import type { Note } from "../types";
-import { getCategorySuffix } from "../utils/category";
+import { tagSearchText, tagText } from "../utils/tags";
 import { ModalShell } from "./ModalShell";
 
 export type LinkMode = "set" | "add" | "remove";
@@ -41,14 +41,14 @@ export function QuestionLinkPickerModal({
   const visibleNotes = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = q
-      ? notes.filter((n) => n.title.toLowerCase().includes(q) || (n.category || "").toLowerCase().includes(q))
+      ? notes.filter((n) => n.title.toLowerCase().includes(q) || tagSearchText(n.tags, lang).includes(q))
       : notes;
     return [...list].sort((a, b) => {
       const ap = picked.includes(a.id) ? 0 : 1;
       const bp = picked.includes(b.id) ? 0 : 1;
       return ap - bp || a.title.localeCompare(b.title);
     });
-  }, [notes, query, picked]);
+  }, [notes, query, picked, lang]);
 
   const toggle = (id: number) =>
     setPicked((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -109,7 +109,7 @@ export function QuestionLinkPickerModal({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={zh ? "搜尋筆記標題或分類..." : "Search notes..."}
+              placeholder={zh ? "搜尋筆記標題或標籤..." : "Search notes..."}
               className="w-full h-[38px] pl-9 pr-4 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-xs"
             />
           </div>
@@ -133,8 +133,8 @@ export function QuestionLinkPickerModal({
                 >
                   <div className="min-w-0">
                     <div className="text-xs font-semibold truncate">{n.title}</div>
-                    <div className={`text-[10.5px] font-mono truncate ${on ? "text-zinc-300" : "text-zinc-500"}`} title={n.category}>
-                      {getCategorySuffix(n.category)}
+                    <div className={`text-[10.5px] font-mono truncate ${on ? "text-zinc-300" : "text-zinc-500"}`}>
+                      {tagText(n.tags, lang)}
                     </div>
                   </div>
                   <span

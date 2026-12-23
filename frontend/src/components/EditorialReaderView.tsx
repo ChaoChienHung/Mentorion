@@ -25,19 +25,22 @@ import type { Note, QuestionBankInitialFilter, QuizQuestion, Task } from "../typ
 import { QuizPanel } from "./QuizPanel";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { AiNoteComposerPanel, type StructuredNoteDraft } from "./AiNoteComposerPanel";
-import { CategoryCombobox, type CategoryOption } from "./CategoryCombobox";
-import { CategoryFilterDropdown } from "./CategoryFilterDropdown";
+import { TagPicker } from "./TagPicker";
+import { TagFilterDropdown } from "./TagFilterDropdown";
 import { ConfirmDialog } from "./FeedbackOverlay";
 import { ModalShell } from "./ModalShell";
 import { useActionNotify } from "../hooks/useActionNotify";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
 import { getMasteryDotMeta } from "../utils/questionMeta";
 import {
-  buildCategoryFilterOptions,
-  getCategorySuffix,
-  matchesSelectedCategories,
-  resolveSelectedCategories,
-} from "../utils/category";
+  buildTagFilterOptions,
+  matchesSelectedTags,
+  resolveSelectedTags,
+  tagLabel,
+  tagSearchText,
+  tagText,
+  UNTAGGED_KEY,
+} from "../utils/tags";
 import { toLocalDateStr } from "../utils/date";
 import { readApiError } from "../utils/apiError";
 import { renderMentorionMarkdown } from "../utils/markdown";
@@ -75,7 +78,7 @@ export function EditorialReaderView({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>("");
-  const [rawSelectedCategories, setRawSelectedCategories] = useState<string[] | null>(null);
+  const [rawSelectedTags, setRawSelectedTags] = useState<string[] | null>(null);
   const [quizOpen, setQuizOpen] = useState(false);
   const [questionManagerOpen, setQuestionManagerOpen] = useState(false);
   const [unlinkedCount, setUnlinkedCount] = useState(0);
@@ -97,7 +100,7 @@ export function EditorialReaderView({
   const [creatingNote, setCreatingNote] = useState(false);
   const [composerMode, setComposerMode] = useState<"manual" | "ai">("manual");
   const [draftTitle, setDraftTitle] = useState("");
-  const [draftCategory, setDraftCategory] = useState("General");
+  const [draftTags, setDraftTags] = useState<string[]>([]);
   const [draftContent, setDraftContent] = useState("");
   const [draftQuestions, setDraftQuestions] = useState<QuizQuestion[]>([]);
   const [savingNote, setSavingNote] = useState(false);
@@ -106,7 +109,7 @@ export function EditorialReaderView({
   const [deletingNote, setDeletingNote] = useState(false);
   const [editingNote, setEditingNote] = useState(false);
   const [editTitle, setEditTitle] = useState("");
-  const [editCategory, setEditCategory] = useState("General");
+  const [editTags, setEditTags] = useState<string[]>([]);
   const [editContent, setEditContent] = useState("");
   const [editPreview, setEditPreview] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -134,53 +137,25 @@ export function EditorialReaderView({
     return map;
   }, [tasks, notes]);
 
-  const existingCategories = useMemo<CategoryOption[]>(() => {
-    const groups = new Map<string, { label: string; count: number; variants: Map<string, number> }>();
-    for (const n of notes) {
-      const cat = (n.category || "").trim();
-      if (!cat) continue;
-      const key = cat.toLowerCase();
-      let entry = groups.get(key);
-      if (!entry) {
-        entry = { label: cat, count: 0, variants: new Map() };
-        groups.set(key, entry);
-      }
-      entry.count += 1;
-      const nextVarCount = (entry.variants.get(cat) ?? 0) + 1;
-      entry.variants.set(cat, nextVarCount);
-      if (nextVarCount > (entry.variants.get(entry.label) ?? 0)) {
-        entry.label = cat;
-      }
-    }
-    return Array.from(groups.values())
-      .map((g) => ({ name: g.label, count: g.count }))
-      .sort((a, b) => {
-        const aGen = a.name.toLowerCase() === "general";
-        const bGen = b.name.toLowerCase() === "general";
-        if (aGen !== bGen) return aGen ? 1 : -1;
-        return b.count - a.count || a.name.localeCompare(b.name);
-      });
-  }, [notes]);
-
-  const noteCategoryOptions = useMemo(
-    () => buildCategoryFilterOptions(notes, lang),
-    [notes, lang],
+  const noteTagOptions = useMemo(
+    () => buildTagFilterOptions(notes),
+    [notes],
   );
-  const activeCategories = useMemo(
-    () => resolveSelectedCategories(rawSelectedCategories, noteCategoryOptions),
-    [rawSelectedCategories, noteCategoryOptions],
+  const activeTags = useMemo(
+    () => resolveSelectedTags(rawSelectedTags, noteTagOptions),
+    [rawSelectedTags, noteTagOptions],
   );
 
   const sortedNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const filtered = notes.filter((n) => {
-      if (!matchesSelectedCategories(n.category, activeCategories)) {
+      if (!matchesSelectedTags(n.tags, activeTags)) {
         return false;
       }
       if (!q) return true;
       return (
         n.title.toLowerCase().includes(q) ||
-        n.category.toLowerCase().includes(q) ||
+        tagSearchText(n.tags, lang).includes(q) ||
         (n.content || "").toLowerCase().includes(q)
       );
     });
@@ -201,7 +176,7 @@ export function EditorialReaderView({
       if (db) return 1;
       return a.title.localeCompare(b.title);
     });
-  }, [notes, searchQuery, activeCategories, sortBy, nextReviewDateByNote]);
+  }, [notes, searchQuery, activeTags, sortBy, nextReviewDateByNote, lang]);
 
   // Priority pending review tasks due today or earlier (Revision/New only, sorted earliest first)
   const todayStr = toLocalDateStr();
@@ -268,7 +243,7 @@ export function EditorialReaderView({
   const startEditingNote = (note: Note) => {
     if (!note.is_editable) return;
     setEditTitle(note.title);
-    setEditCategory(note.category || "General");
+    setEditTags(note.tags);
     setEditContent(note.content || "");
     setEditPreview(false);
     setEditError(null);
@@ -296,7 +271,7 @@ export function EditorialReaderView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: cleanTitle,
-          category: editCategory.trim() || "General",
+          tags: editTags,
           content: editContent,
         }),
       });
@@ -402,7 +377,7 @@ export function EditorialReaderView({
 
   const saveLibraryNote = async (draft: {
     title: string;
-    category: string;
+    tags: string[];
     content: string;
     questions: QuizQuestion[];
   }) => {
@@ -415,7 +390,7 @@ export function EditorialReaderView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: draft.title.trim(),
-          category: draft.category.trim() || "General",
+          tags: draft.tags,
           content: draft.content,
           questions: draft.questions,
         }),
@@ -434,7 +409,7 @@ export function EditorialReaderView({
       const createdTitle = draft.title.trim();
       await onNoteCreated();
       setDraftTitle("");
-      setDraftCategory("General");
+      setDraftTags([]);
       setDraftContent("");
       setDraftQuestions([]);
       setComposerMode("manual");
@@ -456,7 +431,7 @@ export function EditorialReaderView({
     e.preventDefault();
     await saveLibraryNote({
       title: draftTitle,
-      category: draftCategory,
+      tags: draftTags,
       content: draftContent,
       questions: draftQuestions,
     });
@@ -464,7 +439,7 @@ export function EditorialReaderView({
 
   const handleLoadAiDraftIntoEditor = (draft: StructuredNoteDraft) => {
     setDraftTitle(draft.title);
-    setDraftCategory(draft.category || "General");
+    setDraftTags(draft.tags);
     setDraftContent(draft.content);
     setDraftQuestions(draft.questions || []);
     setNoteSaveError(null);
@@ -513,9 +488,8 @@ export function EditorialReaderView({
           <AiNoteComposerPanel
             lang={lang}
             llmAvailable={llmAvailable}
-            existingCategories={existingCategories}
             initialTitleHint={draftTitle}
-            initialCategoryHint={draftCategory === "General" ? "" : draftCategory}
+            initialTagsHint={draftTags}
             savingNote={savingNote}
             onSaveDirect={(draft) => saveLibraryNote(draft)}
             onLoadIntoEditor={handleLoadAiDraftIntoEditor}
@@ -539,17 +513,9 @@ export function EditorialReaderView({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
-                  {lang === "zh-Hant" ? "分類路徑" : "Category Path"}
+                  {lang === "zh-Hant" ? "標籤" : "Tags"}
                 </label>
-                <CategoryCombobox
-                  value={draftCategory}
-                  onChange={setDraftCategory}
-                  categories={existingCategories}
-                  lang={lang}
-                  placeholder="AI / Deep Learning"
-                  ariaLabel={lang === "zh-Hant" ? "分類路徑" : "Category Path"}
-                  inputClassName="w-full px-4 py-2.5 rounded-xl border border-zinc-200/90 bg-zinc-50/70 focus:bg-white focus:border-zinc-400 focus:outline-none text-sm"
-                />
+                <TagPicker value={draftTags} onChange={setDraftTags} lang={lang} />
               </div>
             </div>
             <div>
@@ -652,14 +618,14 @@ export function EditorialReaderView({
           </div>
         </div>
 
-        {/* Category Filter + Search filter + Simple Sort Toggle */}
+        {/* Tag Filter + Search filter + Simple Sort Toggle */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
-            <CategoryFilterDropdown
-              options={noteCategoryOptions}
-              selectedKeys={activeCategories}
-              onChange={setRawSelectedCategories}
-              allLabel={lang === "zh-Hant" ? "全部分類" : "All Categories"}
+            <TagFilterDropdown
+              options={noteTagOptions}
+              selectedKeys={activeTags}
+              onChange={setRawSelectedTags}
+              allLabel={lang === "zh-Hant" ? "全部標籤" : "All Tags"}
               lang={lang}
             />
             <div className="relative flex-1 min-w-[200px] max-w-md">
@@ -668,7 +634,7 @@ export function EditorialReaderView({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={lang === "zh-Hant" ? "篩選標題或分類..." : "Filter by title or category..."}
+                placeholder={lang === "zh-Hant" ? "篩選標題或標籤..." : "Filter by title or tag..."}
                 className="w-full h-[38px] pl-9 pr-4 rounded-xl text-xs bg-white border border-zinc-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-zinc-400 focus:outline-none"
               />
             </div>
@@ -710,14 +676,14 @@ export function EditorialReaderView({
           <div className="rounded-2xl border border-dashed border-zinc-200 bg-white px-8 py-14 text-center space-y-3">
             <p className="text-sm font-medium text-zinc-700">
               {lang === "zh-Hant"
-                ? "沒有符合目前搜尋或分類條件的筆記。"
-                : "No notes match the current search or category filters."}
+                ? "沒有符合目前搜尋或標籤條件的筆記。"
+                : "No notes match the current search or tag filters."}
             </p>
             <button
               type="button"
               onClick={() => {
                 setSearchQuery("");
-                setRawSelectedCategories(null);
+                setRawSelectedTags(null);
               }}
               className="inline-flex items-center px-3.5 py-1.5 rounded-xl border border-zinc-200 bg-zinc-50 hover:border-zinc-900 hover:bg-white text-xs font-medium text-zinc-800 cursor-pointer transition-colors"
             >
@@ -745,7 +711,7 @@ export function EditorialReaderView({
                       {note.title}
                     </div>
                     <div className="text-xs font-mono text-zinc-400 flex flex-wrap items-center gap-2">
-                      <span title={note.category || "General"}>{getCategorySuffix(note.category)}</span>
+                      <span>{tagText(note.tags, lang, tagLabel(UNTAGGED_KEY, lang))}</span>
                       <span>·</span>
                       <span>{note.pattern === "A" ? "2ⁿ" : note.pattern === "B" ? "3ⁿ" : "FSRS"} · {note.interval_days}d</span>
                       <span>·</span>
@@ -1163,7 +1129,7 @@ export function EditorialReaderView({
           </h1>
           <div className="text-xs font-mono text-zinc-500 flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-3">
             <span className="px-2 py-0.5 rounded-md bg-zinc-100 border border-zinc-200 text-zinc-700 font-sans font-medium">
-              {activeNote.category || "General"}
+              {tagText(activeNote.tags, lang, tagLabel(UNTAGGED_KEY, lang))}
             </span>
             {activeRevisionForNote && (
               <button
@@ -1230,17 +1196,9 @@ export function EditorialReaderView({
               </div>
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider">
-                  {lang === "zh-Hant" ? "分類路徑" : "Category"}
+                  {lang === "zh-Hant" ? "標籤" : "Tags"}
                 </label>
-                <CategoryCombobox
-                  value={editCategory}
-                  onChange={setEditCategory}
-                  categories={existingCategories}
-                  lang={lang}
-                  placeholder="AI / Deep Learning"
-                  ariaLabel={lang === "zh-Hant" ? "分類路徑" : "Category"}
-                  inputClassName="w-full px-4 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm"
-                />
+                <TagPicker value={editTags} onChange={setEditTags} lang={lang} />
               </div>
             </div>
 

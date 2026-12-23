@@ -34,6 +34,7 @@ from ....domain.schema_source import (
     SCHEMAS_DIR,
     DocumentSchemaMapping,
     FailedSourceDocument,
+    ParsedSourceDocument,
     build_mentorion_note_id,
     is_mentorion_native_note,
     is_note_editable,
@@ -43,6 +44,7 @@ from ....domain.schema_source import (
     parse_simple_yaml_frontmatter,
     scan_markdown_source_with_report,
 )
+from ....domain.tags import list_tags, resolve_tags, sync_tag_definitions, tag_prompt_options
 from ....schemas.library import (
     LibraryNoteUpdate,
     MarkReviewedRequest,
@@ -60,6 +62,7 @@ from ....schemas.note_ai import (
     NoteAiStructuredResult,
 )
 from ....schemas.resources import ExternalReviewRecordRequest, ExternalReviewRecordResponse, TrackedSourceItem
+from ....schemas.tags import TagListResponse
 from ..dependencies import get_current_user_optional
 from ....domain.fsrs import MAX_INTERVAL_DAYS, grade_from_sm2
 from .helpers import (
@@ -70,9 +73,32 @@ from .helpers import (
     _sync_study_completions_for_user,
     _utc_now_iso,
     add_days,
+    tags_or_422,
 )
 
 router = APIRouter()
+
+
+def _tags_frontmatter(tags: List[str]) -> List[str]:
+    return ["tags:", *(f"  - {t}" for t in tags)] if tags else ["tags: []"]
+
+
+def _with_listed_tags(db: Session, result: NoteAiStructuredResult) -> NoteAiStructuredResult:
+    """Keeps only tags from the tag list; an LLM's invented tags are reported, not fatal."""
+    tags, unknown = resolve_tags(db, result.tags)
+    warnings = list(result.warnings)
+    if unknown:
+        warnings.append(f"Ignored tags outside the tag list: {', '.join(unknown)}")
+    return result.model_copy(update={"tags": tags, "warnings": warnings})
+
+
+@router.get("/tags", response_model=TagListResponse)
+def get_tags(
+    db: Session = Depends(get_db),
+    current_user: Optional[DBUser] = Depends(get_current_user_optional),
+):
+    """Tag list for pickers and filters: the synced source's fixed list, or the tags in use without one."""
+    return list_tags(db, current_user.id if current_user else 1)
 
 
 def _build_mapping(req: SchemaMappingRequest) -> DocumentSchemaMapping:
@@ -82,7 +108,7 @@ def _build_mapping(req: SchemaMappingRequest) -> DocumentSchemaMapping:
         id_field=req.id_field.strip() or "id",
         title_field=req.title_field.strip() or "title",
         summary_field=req.summary_field.strip() or "summary",
-        category_field=req.category_field.strip() or "category",
+        tags_field=req.tags_field.strip() or "tags",
         review_field=req.review_field.strip() or "review",
         filename_pattern=req.filename_pattern.strip() or "*.md",
     )
@@ -114,7 +140,7 @@ def preview_schema_sync(payload: SchemaMappingRequest):
                 "source_doc_id": d.source_doc_id,
                 "title": d.title,
                 "summary": d.summary,
-                "category": d.category,
+                "tags": d.tags or [],
                 "review_status": d.review_status,
                 "rel_path": d.rel_path,
             }
@@ -132,13 +158,21 @@ def import_schema_sync(
 ):
     """Import valid notes into Mentorion's Library (without auto-creating tasks unless create_tasks=True)."""
     try:
-        docs, failed = scan_markdown_source_with_report(
-            payload.source_dir,
-            mapping=_build_mapping(payload),
-            only_fresh=payload.only_fresh,
-        )
+        mapping = _build_mapping(payload)
+        # Always scan everything: a reviewed note skipped by `only_fresh` still exists and may have moved.
+        all_docs, failed = scan_markdown_source_with_report(payload.source_dir, mapping=mapping)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    docs = [d for d in all_docs if not payload.only_fresh or d.review_status == "fresh"]
+    skipped_docs = [d for d in all_docs if payload.only_fresh and d.review_status != "fresh"]
+    sync_tag_definitions(db, payload.source_dir, mapping.tags_file)
+    unknown_tags: List[dict] = []
+
+    def doc_tags(doc: ParsedSourceDocument) -> List[str]:
+        tags, unknown = resolve_tags(db, doc.tags)
+        if unknown:
+            unknown_tags.append({"path": doc.rel_path, "tags": unknown})
+        return tags
 
     user_id = current_user.id if current_user else 1
     today_str = datetime.now().strftime("%Y-%m-%d")
@@ -211,7 +245,8 @@ def import_schema_sync(
         if existing:
             existing.title = doc.title
             existing.content = doc.body
-            existing.category = doc.category
+            if doc.tags is not None:
+                existing.tags = doc_tags(doc)
             existing.file_path = doc_abs_path
             if matched_source_id and not doc_in_library_dir and existing.source_id is None:
                 existing.source_id = matched_source_id
@@ -224,7 +259,7 @@ def import_schema_sync(
                 file_path=doc_abs_path,
                 title=doc.title,
                 content=doc.body,
-                category=doc.category,
+                tags=doc_tags(doc),
                 type="new",
                 pattern="C",
                 created_at=now_iso,
@@ -241,6 +276,20 @@ def import_schema_sync(
                 )
                 db.add(task)
             created_count += 1
+
+    # Reviewed notes keep their content, but follow moves and tag changes.
+    for doc in skipped_docs:
+        existing = (
+            db.query(DBNote)
+            .filter(DBNote.user_id == user_id, DBNote.source_doc_id == doc.source_doc_id)
+            .first()
+        )
+        if existing is None or is_mentorion_native_note(existing.source_doc_id, existing.file_path, library_dir):
+            continue
+        existing.file_path = doc.abs_path or doc.rel_path
+        if doc.tags is not None:
+            existing.tags = doc_tags(doc)
+    db.flush()
 
     terminated_missing_tasks = 0
     root_dir = Path(payload.source_dir).expanduser().resolve()
@@ -278,6 +327,7 @@ def import_schema_sync(
         "created": created_count,
         "updated": updated_count,
         "terminated_missing_tasks": terminated_missing_tasks,
+        "unknown_tags": unknown_tags,
         "total": len(docs),
         "failed_count": len(failed),
         "failed": [{"path": f.path, "reason": f.reason} for f in failed],
@@ -301,7 +351,7 @@ def create_library_note(
     clean_title = payload.title.strip()
     if not clean_title:
         raise HTTPException(status_code=400, detail="Note title cannot be empty.")
-    clean_category = payload.category.strip() or "General"
+    clean_tags = tags_or_422(db, payload.tags)
 
     lib_dir = Path(settings.LIBRARY_DIR)
     lib_dir.mkdir(parents=True, exist_ok=True)
@@ -319,7 +369,7 @@ def create_library_note(
         "---",
         f"id: {doc_id}",
         f'title: "{clean_title.replace(chr(34), chr(39))}"',
-        f'category: "{clean_category.replace(chr(34), chr(39))}"',
+        *_tags_frontmatter(clean_tags),
         f"created: {today_str}",
         f"updated: {today_str}",
         "---",
@@ -334,7 +384,7 @@ def create_library_note(
         file_path=str(md_path.resolve()),
         title=clean_title,
         content=payload.content,
-        category=clean_category,
+        tags=clean_tags,
         type="new",
         pattern="C",
         created_at=now_iso,
@@ -354,36 +404,13 @@ def create_library_note(
     return {
         "id": note.id,
         "title": note.title,
-        "category": note.category,
+        "tags": note.tags,
         "file_path": note.file_path,
         "source_doc_id": note.source_doc_id,
         "is_editable": True,
         "questions_added": questions_added,
         "questions_skipped": questions_skipped,
     }
-
-
-def _get_existing_note_categories(db: Session, user_id: int, limit: int = 50) -> List[str]:
-    """Return distinct non-General note categories for user ordered by frequency desc, then alpha."""
-    rows = db.query(DBNote.category).filter(DBNote.user_id == user_id).all()
-    counts: dict[str, int] = {}
-    variant_counts: dict[str, dict[str, int]] = {}
-    for (raw_cat,) in rows:
-        cat = (raw_cat or "").strip()
-        if not cat or cat.casefold() == "general":
-            continue
-        key = cat.casefold()
-        counts[key] = counts.get(key, 0) + 1
-        variants = variant_counts.setdefault(key, {})
-        variants[cat] = variants.get(cat, 0) + 1
-
-    ordered_keys = sorted(counts.keys(), key=lambda k: (-counts[k], k))
-    result: List[str] = []
-    for key in ordered_keys[:limit]:
-        # Pick the most common casing variant (tie-broken alphabetically)
-        best_label = min(variant_counts[key].items(), key=lambda kv: (-kv[1], kv[0]))[0]
-        result.append(best_label)
-    return result
 
 
 @router.post("/library/notes/ai-prompt", response_model=NoteAiPromptResponse)
@@ -394,13 +421,14 @@ def build_library_note_ai_prompt(
 ):
     """Prompt Bridge: builds a copyable note-structuring prompt (+ optional quiz questions) for any external LLM."""
     user_id = current_user.id if current_user else 1
-    existing_categories = _get_existing_note_categories(db, user_id)
+    available_tags, fixed_tags = tag_prompt_options(db, user_id)
     return NoteAiPromptResponse(
         prompt=build_note_bridge_prompt(
             source_material=payload.source_material,
             title_hint=payload.title_hint,
-            category_hint=payload.category_hint,
-            existing_categories=existing_categories,
+            tags_hint=payload.tags_hint,
+            available_tags=available_tags,
+            fixed_tags=fixed_tags,
             include_questions=payload.include_questions,
             question_count=payload.question_count,
             question_types=payload.question_types,
@@ -416,19 +444,19 @@ def build_library_note_ai_prompt(
 
 
 @router.post("/library/notes/ai-parse", response_model=NoteAiStructuredResult)
-def parse_library_note_ai_reply(payload: NoteAiParseRequest):
+def parse_library_note_ai_reply(payload: NoteAiParseRequest, db: Session = Depends(get_db)):
     """Prompt Bridge: validates and parses a pasted external LLM reply into a structured note (+ optional questions)."""
     result, issues = parse_pasted_note(
         payload.text,
         fallback_title=payload.fallback_title,
-        fallback_category=payload.fallback_category,
+        fallback_tags=payload.fallback_tags,
     )
     if issues or result is None:
         raise HTTPException(
             status_code=422,
             detail={"message": "Reply validation failed.", "issues": issues},
         )
-    return result
+    return _with_listed_tags(db, result)
 
 
 @router.post("/library/notes/ai-generate", response_model=NoteAiStructuredResult)
@@ -441,13 +469,14 @@ def generate_library_note_ai(
     if not payload.source_material.strip():
         raise HTTPException(status_code=400, detail="Source material cannot be empty.")
     user_id = current_user.id if current_user else 1
-    existing_categories = _get_existing_note_categories(db, user_id)
+    available_tags, fixed_tags = tag_prompt_options(db, user_id)
     try:
-        return generate_structured_note_via_llm(
+        result = generate_structured_note_via_llm(
             source_material=payload.source_material,
             title_hint=payload.title_hint,
-            category_hint=payload.category_hint,
-            existing_categories=existing_categories,
+            tags_hint=payload.tags_hint,
+            available_tags=available_tags,
+            fixed_tags=fixed_tags,
             include_questions=payload.include_questions,
             question_count=payload.question_count,
             question_types=payload.question_types,
@@ -462,6 +491,7 @@ def generate_library_note_ai(
         raise HTTPException(status_code=503, detail=str(exc))
     except ValidationError as exc:
         raise HTTPException(status_code=502, detail=f"LLM returned invalid structured note: {exc}")
+    return _with_listed_tags(db, result)
 
 
 @router.post("/schema-sync/mark-reviewed")
@@ -655,7 +685,7 @@ def update_library_note(
     current_user: Optional[DBUser] = Depends(get_current_user_optional),
 ):
     """
-    Updates a Mentorion-native note's title, category, and/or content in SQLite
+    Updates a Mentorion-native note's title, tags, and/or content in SQLite
     and its paired file inside `LIBRARY_DIR`, while keeping external vaults read-only.
     """
     user_id = current_user.id if current_user else 1
@@ -682,8 +712,8 @@ def update_library_note(
         if not clean_title:
             raise HTTPException(status_code=400, detail="Note title cannot be empty.")
         note.title = clean_title
-    if payload.category is not None:
-        note.category = payload.category.strip() or "General"
+    if payload.tags is not None:
+        note.tags = tags_or_422(db, payload.tags)
     if payload.content is not None:
         note.content = payload.content
 
@@ -699,7 +729,7 @@ def update_library_note(
             "---",
             f"id: {fm_id}",
             f'title: "{note.title.replace(chr(34), chr(39))}"',
-            f'category: "{note.category.replace(chr(34), chr(39))}"',
+            *_tags_frontmatter(note.tags or []),
             f"created: {fm_created}",
             f"updated: {today_str}",
             "---",
@@ -714,7 +744,7 @@ def update_library_note(
     return {
         "id": note.id,
         "title": note.title,
-        "category": note.category,
+        "tags": note.tags,
         "content": note.content,
         "file_path": note.file_path,
         "source_doc_id": note.source_doc_id,

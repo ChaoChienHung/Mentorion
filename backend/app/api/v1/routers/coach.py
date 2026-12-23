@@ -233,7 +233,7 @@ def coach_weekly_diagnosis(db: Session = Depends(get_db)):
         {
             "id": n.id,
             "title": n.title,
-            "category": n.category,
+            "tags": n.tags or [],
             "pattern": n.pattern,
             "difficulty": n.difficulty,
             "mastery_level": note_mastery(n),

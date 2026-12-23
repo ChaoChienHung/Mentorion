@@ -34,11 +34,11 @@ import type {
 import { useActionNotify } from "../hooks/useActionNotify";
 import { useDelayedLoading } from "../hooks/useDelayedLoading";
 import { readApiError } from "../utils/apiError";
-import { getCategorySuffix } from "../utils/category";
+import { tagLabel, tagText, UNTAGGED_KEY } from "../utils/tags";
 import { toLocalDateStr } from "../utils/date";
 import { getMasteryDotMeta, getQuestionTypeLabel } from "../utils/questionMeta";
-import { CategoryCombobox, type CategoryOption } from "./CategoryCombobox";
-import { CategoryFilterDropdown } from "./CategoryFilterDropdown";
+import { TagPicker } from "./TagPicker";
+import { TagFilterDropdown } from "./TagFilterDropdown";
 import { CustomSelect } from "./CustomSelect";
 import { ManualQuestionComposer } from "./ManualQuestionComposer";
 import { MathText } from "./MathText";
@@ -56,7 +56,7 @@ interface QuestionBankViewProps {
 }
 
 interface Filters {
-  categories: string[] | null;
+  tags: string[] | null;
   noteId: string;
   link: QuestionBankLinkFilter;
   type: string;
@@ -66,7 +66,7 @@ interface Filters {
 }
 
 const DEFAULT_FILTERS: Filters = {
-  categories: null,
+  tags: null,
   noteId: "",
   link: "all",
   type: "",
@@ -80,13 +80,13 @@ const PAGE_SIZE = 10;
 
 type PendingAction =
   | { kind: "links"; ids: string[]; initial: number[]; batch: boolean }
-  | { kind: "category"; ids: string[] }
+  | { kind: "tags"; ids: string[] }
   | { kind: "delete"; ids: string[] }
   | null;
 
 function buildQuery(filters: Filters, search: string): string {
   const params = new URLSearchParams();
-  for (const c of filters.categories ?? []) params.append("category", c);
+  for (const c of filters.tags ?? []) params.append("tag", c);
   if (filters.noteId) params.append("note_id", filters.noteId);
   if (filters.link !== "all") params.set("link", filters.link);
   if (filters.type) params.append("type", filters.type);
@@ -128,7 +128,7 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [composer, setComposer] = useState<{ editing: QuizQuestion | null } | null>(null);
   const [pending, setPending] = useState<PendingAction>(null);
-  const [batchCategory, setBatchCategory] = useState("");
+  const [batchTags, setBatchTags] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [practice, setPractice] = useState<{
     stage: "setup" | "quiz";
@@ -204,22 +204,10 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
   const selectedIds = useMemo(() => [...selected], [selected]);
 
-  const categoryOptions = useMemo(
-    () =>
-      (data?.facets.categories ?? []).map((c) => ({ key: c.value, label: c.value, count: c.count })),
+  const tagOptions = useMemo(
+    () => (data?.facets.tags ?? []).map((t) => ({ key: t.value, count: t.count })),
     [data],
   );
-  const composerCategories = useMemo<CategoryOption[]>(() => {
-    const counts = new Map<string, number>();
-    for (const c of data?.facets.categories ?? []) counts.set(c.value, c.count);
-    for (const n of notes) {
-      const cat = (n.category || "").trim();
-      if (cat && !counts.has(cat)) counts.set(cat, 0);
-    }
-    return [...counts.entries()]
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .map(([name, count]) => ({ name, count }));
-  }, [data, notes]);
 
   const noteOptions = useMemo(
     () => [
@@ -346,10 +334,13 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
       return zh ? `已更新 ${res.updated_count} 題的筆記連結` : `Updated links on ${res.updated_count} question(s)`;
     });
 
-  const submitCategory = (ids: string[], category: string) =>
+  const submitTags = (ids: string[], tags: string[]) =>
     runAction(async () => {
-      const res = await postJson("/api/questions/batch/update", { question_ids: ids, category });
-      return zh ? `已將 ${res.updated_count} 題移到「${category}」` : `Moved ${res.updated_count} to "${category}"`;
+      const res = await postJson("/api/questions/batch/update", { question_ids: ids, tags });
+      const skipped = res.tags_skipped_count ?? 0;
+      const changed = res.updated_count - skipped;
+      if (zh) return `已更新 ${changed} 題的標籤${skipped ? `；${skipped} 題有連結筆記，標籤跟著筆記，未更改` : ""}`;
+      return `Updated tags on ${changed} question(s)${skipped ? `; ${skipped} linked question(s) follow their note` : ""}`;
     });
 
   const submitStatus = (ids: string[], status: ReviewStatus) =>
@@ -403,7 +394,7 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
       id: 0,
       title: zh ? "題庫練習" : "Question Bank Practice",
       content: "",
-      category: "Practice",
+      tags: [],
       type: "practice",
       pattern: "C",
       created_at: "",
@@ -478,8 +469,8 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
             </h2>
             <p className="text-xs text-zinc-500 mt-1">
               {zh
-                ? "統一管理所有題目：編輯內容、搬移分類與筆記連結、挑題練習。"
-                : "Manage every question: edit content, move categories and note links, practice a selection."}
+                ? "統一管理所有題目：編輯內容、改標籤與筆記連結、挑題練習。"
+                : "Manage every question: edit content, change tags and note links, practice a selection."}
             </p>
             {data && (
               <p className="text-[11px] font-mono text-zinc-400 mt-2">
@@ -518,11 +509,11 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
         </div>
         <div className="flex flex-wrap gap-2">
           <div className="grow basis-[8rem] min-w-0">
-            <CategoryFilterDropdown
-              options={categoryOptions}
-              selectedKeys={filters.categories}
-              onChange={(next) => patchFilters({ categories: next && next.length > 0 ? next : null })}
-              allLabel={zh ? "全部分類" : "All categories"}
+            <TagFilterDropdown
+              options={tagOptions}
+              selectedKeys={filters.tags}
+              onChange={(next) => patchFilters({ tags: next && next.length > 0 ? next : null })}
+              allLabel={zh ? "全部標籤" : "All tags"}
               lang={lang}
               className="w-full"
             />
@@ -691,10 +682,10 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
             />
             <BatchButton
               icon={<Tag size={13} />}
-              label={zh ? "改分類" : "Category"}
+              label={zh ? "改標籤" : "Tags"}
               onClick={() => {
-                setBatchCategory("");
-                setPending({ kind: "category", ids: selectedIds });
+                setBatchTags([]);
+                setPending({ kind: "tags", ids: selectedIds });
               }}
             />
             <BatchButton
@@ -734,8 +725,7 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
           key={composer.editing?.id ?? "new"}
           note={null}
           lang={lang}
-          existingCategories={composerCategories}
-          defaultCategory={filters.categories?.length === 1 ? filters.categories[0] : ""}
+          defaultTags={filters.tags?.length === 1 && filters.tags[0] !== UNTAGGED_KEY ? filters.tags : undefined}
           editingQuestion={composer.editing}
           onCreated={() => void afterMutation()}
           onSaved={() => {
@@ -759,24 +749,18 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
         />
       )}
 
-      {pending?.kind === "category" && (
+      {pending?.kind === "tags" && (
         <ModalShell open onClose={() => setPending(null)} tier="nested" dismissDisabled={saving}>
           <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-5 shadow-2xl space-y-4">
             <div>
-              <h3 className="text-base font-bold font-display text-zinc-950">{zh ? "改分類" : "Change Category"}</h3>
+              <h3 className="text-base font-bold font-display text-zinc-950">{zh ? "改標籤" : "Change Tags"}</h3>
               <p className="text-[11px] text-zinc-500 mt-0.5">
                 {zh
-                  ? `套用到 ${pending.ids.length} 題（題目自身的分類，不會改動筆記）`
-                  : `Applies to ${pending.ids.length} question(s); notes are not changed`}
+                  ? `套用到 ${pending.ids.length} 題中沒有連結筆記的題目；有連結的跟著筆記`
+                  : `Applies to ${pending.ids.length} question(s); linked ones follow their note`}
               </p>
             </div>
-            <CategoryCombobox
-              value={batchCategory}
-              onChange={setBatchCategory}
-              categories={composerCategories}
-              lang={lang}
-              placeholder={zh ? "選擇既有分類或輸入新分類" : "Pick or enter a category"}
-            />
+            <TagPicker value={batchTags} onChange={setBatchTags} lang={lang} />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -788,8 +772,8 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
               </button>
               <button
                 type="button"
-                disabled={saving || !batchCategory.trim()}
-                onClick={() => void submitCategory(pending.ids, batchCategory.trim())}
+                disabled={saving || batchTags.length === 0}
+                onClick={() => void submitTags(pending.ids, batchTags)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
               >
                 {saving && <Loader2 size={13} className="animate-spin" />}
@@ -973,8 +957,8 @@ const QuestionRow = memo(function QuestionRow({
             <span className="px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-700 font-medium">
               {getQuestionTypeLabel(q.type, lang)}
             </span>
-            <span className="px-1.5 py-0.5 rounded border border-zinc-200 text-zinc-600 font-mono" title={entry.effective_category}>
-              {getCategorySuffix(entry.effective_category)}
+            <span className="px-1.5 py-0.5 rounded border border-zinc-200 text-zinc-600 font-mono">
+              {tagText(q.tags, lang, tagLabel(UNTAGGED_KEY, lang))}
             </span>
             {q.variables && Object.keys(q.variables).length > 0 && (
               <span

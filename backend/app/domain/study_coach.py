@@ -471,7 +471,7 @@ def diagnose_study_health_via_fc(
 ) -> WeeklyDiagnosisResponse:
     today = today_str or datetime.now().strftime("%Y-%m-%d")
     note_lines = "\n".join(
-        f"- note_id={n['id']} | title={n['title']} | category={n['category']} | pattern={n['pattern']} | difficulty={n['difficulty'] if n['difficulty'] is not None else 'n/a'} | mastery={n['mastery_level']}/6 | reps={n['repetitions']} | interval={n['interval_days']}d"
+        f"- note_id={n['id']} | title={n['title']} | tags={', '.join(n['tags']) or '-'} | pattern={n['pattern']} | difficulty={n['difficulty'] if n['difficulty'] is not None else 'n/a'} | mastery={n['mastery_level']}/6 | reps={n['repetitions']} | interval={n['interval_days']}d"
         for n in notes_summary
     )
     prompt = (

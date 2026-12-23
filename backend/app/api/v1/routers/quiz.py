@@ -95,7 +95,8 @@ from ....schemas.quiz import (
     UnlinkedReassignRequest,
 )
 from ..dependencies import get_current_user_optional
-from .helpers import INTERLEAVED_SYSTEM_DOC_ID, _utc_now_iso
+from ....schemas.tags import UNTAGGED
+from .helpers import INTERLEAVED_SYSTEM_DOC_ID, _utc_now_iso, tags_or_422
 
 router = APIRouter()
 
@@ -193,7 +194,6 @@ def load_multi_note_quiz_pool(
             q_dict["linked_note_titles"] = linked_titles
             q_dict["owner_note_id"] = note.id
             q_dict["owner_note_title"] = note.title
-            q_dict["owner_note_category"] = q.category or note.category
             q_dict["owner_note_pattern"] = eff_pattern
             q_dict["owner_has_revision"] = has_rev
             items.append(q_dict)
@@ -211,7 +211,6 @@ def load_multi_note_quiz_pool(
             q_dict["linked_note_titles"] = [notes_by_id[nid].title for nid in linked_ids]
             q_dict["owner_note_id"] = owner.id if owner else None
             q_dict["owner_note_title"] = owner.title if owner else q.former_note_title
-            q_dict["owner_note_category"] = q.category or (owner.category if owner else "General")
             q_dict["owner_note_pattern"] = "C"
             q_dict["owner_has_revision"] = False
             items.append(q_dict)
@@ -227,7 +226,6 @@ def load_multi_note_quiz_pool(
             q_dict["linked_note_titles"] = []
             q_dict["owner_note_id"] = None
             q_dict["owner_note_title"] = q.former_note_title
-            q_dict["owner_note_category"] = q.category or "General"
             q_dict["owner_note_pattern"] = "C"
             q_dict["owner_has_revision"] = False
             items.append(q_dict)
@@ -235,10 +233,9 @@ def load_multi_note_quiz_pool(
     # Archived questions (封存) never enter a quiz pool.
     items = [it for it in items if it.get("status") != "archived"]
 
-    if payload.categories:
-        allowed_cats = {c.strip() for c in payload.categories if c.strip()}
-        if allowed_cats:
-            items = [it for it in items if (it.get("owner_note_category") or "") in allowed_cats]
+    wanted_tags = {t.strip() for t in payload.tags if t.strip()}
+    if wanted_tags:
+        items = [it for it in items if not wanted_tags.isdisjoint(it.get("tags") or [UNTAGGED])]
 
     mastery_rows = (
         db.query(DBQuestionMastery)
@@ -336,6 +333,7 @@ def generate_quiz_questions(
     """Invokes Gemini Function Calling (`submit_quiz_questions`) with dedup & persists to centralized question bank."""
     if not payload.content.strip():
         raise HTTPException(status_code=400, detail="Note content cannot be empty.")
+    own_tags = tags_or_422(db, payload.tags or [])
 
     db_note: Optional[DBNote] = None
     existing_prompts: list[str] = []
@@ -367,7 +365,7 @@ def generate_quiz_questions(
         return QuizResponse(questions=[serve_question(q) for q in (added or all_for_note)], sources_used=["llm"])
 
     if payload.save_standalone:
-        added, _ = append_standalone_questions(db, llm_qs, category=payload.category)
+        added, _ = append_standalone_questions(db, llm_qs, tags=own_tags)
         return QuizResponse(questions=[serve_question(q) for q in added], sources_used=["llm"])
 
     return QuizResponse(questions=[serve_question(q) for q in llm_qs], sources_used=["llm"])
@@ -483,7 +481,7 @@ def parse_quiz_reply(
         return QuizParseResponse(questions=questions)
     if payload.note_id is None:
         if payload.standalone:
-            added, skipped = append_standalone_questions(db, questions, category=payload.category)
+            added, skipped = append_standalone_questions(db, questions, tags=tags_or_422(db, payload.tags or []))
             return QuizParseResponse(questions=added, added=len(added), skipped=skipped)
         raise HTTPException(status_code=400, detail="note_id is required to save questions.")
     note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
@@ -603,6 +601,7 @@ def create_manual_question(
             raise HTTPException(status_code=404, detail="Note not found")
         target_notes = [by_id[nid] for nid in requested_ids]
 
+    own_tags = tags_or_422(db, payload.tags or [])
     raw_item = _build_raw_question_item(payload, "manual")
 
     try:
@@ -611,7 +610,7 @@ def create_manual_question(
         raise HTTPException(status_code=422, detail=f"Invalid question payload: {exc}")
 
     added, is_dup = append_first_class_question(
-        db, target_notes, validated[0], category=payload.category
+        db, target_notes, validated[0], tags=own_tags
     )
     if is_dup or added is None:
         raise HTTPException(status_code=409, detail="A very similar question already exists.")
@@ -631,7 +630,7 @@ def update_question_links_endpoint(
     db: Session = Depends(get_db),
     current_user: DBUser = Depends(get_current_user_optional),
 ):
-    """Updates the 0..N notes linked to a question and its fallback category."""
+    """Updates the 0..N notes linked to a question and the tags it keeps when no note is left."""
     requested_ids: list[int] = []
     for nid in payload.note_ids:
         if nid not in requested_ids:
@@ -650,7 +649,7 @@ def update_question_links_endpoint(
             raise HTTPException(status_code=404, detail="Target note not found")
         target_notes = [by_id[nid] for nid in requested_ids]
 
-    updated = update_question_links(db, question_id, target_notes, category=payload.category)
+    updated = update_question_links(db, question_id, target_notes, tags=None if payload.tags is None else tags_or_422(db, payload.tags))
     if updated is None:
         raise HTTPException(status_code=404, detail="Question not found")
 
@@ -1083,7 +1082,7 @@ def get_question_mastery(
 
 @router.get("/questions", response_model=QuestionBankListResponse)
 def list_question_bank(
-    category: list[str] = Query(default_factory=list),
+    tag: list[str] = Query(default_factory=list),
     note_id: list[int] = Query(default_factory=list),
     link: QuestionBankLinkFilter = "all",
     type: list[str] = Query(default_factory=list),
@@ -1095,11 +1094,11 @@ def list_question_bank(
     db: Session = Depends(get_db),
     current_user: DBUser = Depends(get_current_user_optional),
 ):
-    """Lists the whole question bank with filters (category, note, link state, type, difficulty, mastery, status, text)."""
+    """Lists the whole question bank with filters (tag, note, link state, type, difficulty, mastery, status, text)."""
     return query_question_bank(
         db,
         current_user.id,
-        categories=category,
+        tags=tag,
         note_ids=note_id,
         link=link,
         types=type,
@@ -1146,7 +1145,7 @@ def batch_update_question_bank(
     db: Session = Depends(get_db),
     current_user: DBUser = Depends(get_current_user_optional),
 ):
-    """Moves many questions at once: set a category and/or set/add/remove linked notes."""
+    """Moves many questions at once: set tags (unlinked questions only) and/or set/add/remove linked notes."""
     target_notes: Optional[list[DBNote]] = None
     if payload.note_ids is not None:
         requested = list(dict.fromkeys(payload.note_ids))
@@ -1164,14 +1163,16 @@ def batch_update_question_bank(
         if payload.link_mode != "set" and not target_notes:
             raise HTTPException(status_code=422, detail="note_ids is required for add/remove")
 
+    tags = None if payload.tags is None else tags_or_422(db, payload.tags)
     updated = batch_update_questions(
         db,
         payload.question_ids,
-        category=payload.category,
+        tags=tags,
         target_notes=target_notes,
         link_mode=payload.link_mode,
     )
-    return QuestionBatchResponse(updated_count=len(updated))
+    skipped = sum(1 for q in updated if q.note_ids) if tags is not None else 0
+    return QuestionBatchResponse(updated_count=len(updated), tags_skipped_count=skipped)
 
 
 @router.post("/questions/batch/status", response_model=QuestionBatchResponse)
@@ -1216,7 +1217,7 @@ def update_bank_question(
         validated = validate_questions([raw_item], existing.source)
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Invalid question payload: {exc}")
-    updated = update_question_content(db, question_id, validated[0], category=payload.category)
+    updated = update_question_content(db, question_id, validated[0], tags=None if payload.tags is None else tags_or_422(db, payload.tags))
     if updated is None:
         raise HTTPException(status_code=404, detail="Question not found")
     return {"ok": True, "question": updated.model_dump(mode="json")}

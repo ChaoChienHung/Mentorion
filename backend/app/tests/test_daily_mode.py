@@ -138,7 +138,7 @@ def _seed_tasks(SessionLocal, specs):
                 user_id=user.id,
                 title=f"Note {i}",
                 content="",
-                category="AI",
+                tags=["ai"],
                 type="new",
                 pattern="C",
                 first_date=sched,
@@ -406,7 +406,7 @@ def test_stats_today_study_load_weights_and_actual_completion_date(api):
             user_id=1,
             title="Study Load Seed",
             content="Body",
-            category="CS",
+            tags=["cs"],
             type="new",
             pattern="C",
             created_at="2026-12-10T00:00:00",
@@ -428,7 +428,7 @@ def test_stats_today_study_load_weights_and_actual_completion_date(api):
                 task_type="new",
                 scheduled_date="2026-12-10",
                 completed_at="2026-12-13T09:00:00",
-                category="CS",
+                tags=["cs"],
                 duration_minutes=45,
             ),
             DBStudyCompletion(
@@ -437,7 +437,7 @@ def test_stats_today_study_load_weights_and_actual_completion_date(api):
                 task_type="revision",
                 scheduled_date="2026-12-11",
                 completed_at="2026-12-13T10:00:00",
-                category="CS",
+                tags=["cs"],
                 duration_minutes=20,
             ),
             DBStudyCompletion(
@@ -446,7 +446,7 @@ def test_stats_today_study_load_weights_and_actual_completion_date(api):
                 task_type="practice",
                 scheduled_date="2026-12-13",
                 completed_at="2026-12-13T11:00:00",
-                category="CS",
+                tags=["cs"],
                 duration_minutes=30,
             ),
             DBStudyCompletion(
@@ -455,7 +455,7 @@ def test_stats_today_study_load_weights_and_actual_completion_date(api):
                 task_type="new",
                 scheduled_date="2026-12-12",
                 completed_at="2026-12-12T18:00:00",
-                category="CS",
+                tags=["cs"],
                 duration_minutes=45,
             ),
         ])

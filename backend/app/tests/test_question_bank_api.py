@@ -12,34 +12,34 @@ def _setup():
     return _make_test_client()
 
 
-def _note(client, title, category):
+def _note(client, title, tags):
     res = client.post(
         "/api/notes",
-        json={"title": title, "type": "new", "category": category, "first_date": "2026-12-16"},
+        json={"title": title, "type": "new", "tags": tags, "first_date": "2026-12-16"},
     )
     assert res.status_code == 201
     return res.json()["id"]
 
 
-def _question(client, prompt, note_ids=(), category=None, qtype="true_false", **extra):
+def _question(client, prompt, note_ids=(), tags=None, qtype="true_false", **extra):
     body = {"note_ids": list(note_ids), "type": qtype, "prompt": prompt, "difficulty": 3, **extra}
     if qtype == "true_false" and "answer" not in extra:
         body["answer"] = True
-    if category:
-        body["category"] = category
+    if tags:
+        body["tags"] = tags
     res = client.post("/api/questions/manual", json=body)
     assert res.status_code == 201, res.text
     return res.json()["question"]["id"]
 
 
-def test_list_filters_facets_and_effective_category():
+def test_list_filters_facets_and_tags():
     client, _ = _setup()
     try:
-        rl = _note(client, "Policy Gradient", "AI / RL")
-        ml = _note(client, "Clustering", "AI / ML")
+        rl = _note(client, "Policy Gradient", ["rl", "ai"])
+        ml = _note(client, "Clustering", ["ml"])
         q_rl = _question(client, "What does REINFORCE estimate?", [rl])
         q_both = _question(client, "Is exploration needed in both settings?", [rl, ml])
-        q_free = _question(client, "Is SQLite transactional?", category="Systems")
+        q_free = _question(client, "Is SQLite transactional?", tags=["systems"])
         q_bare = _question(
             client,
             "Pick the prime number",
@@ -52,13 +52,15 @@ def test_list_filters_facets_and_effective_category():
         assert body["total"] == 4 and body["count"] == 4
         # Newest first by default
         assert [e["question"]["id"] for e in body["items"]] == [q_bare, q_free, q_both, q_rl]
-        cats = {e["question"]["id"]: e["effective_category"] for e in body["items"]}
-        assert cats == {q_rl: "AI / RL", q_both: "AI / RL", q_free: "Systems", q_bare: "General"}
+        # Linked questions show the owner note's tags
+        shown = {e["question"]["id"]: e["question"]["tags"] for e in body["items"]}
+        assert shown == {q_rl: ["rl", "ai"], q_both: ["rl", "ai"], q_free: ["systems"], q_bare: []}
         facets = body["facets"]
-        assert {f["value"]: f["count"] for f in facets["categories"]} == {
-            "AI / RL": 2,
-            "General": 1,
-            "Systems": 1,
+        assert {f["value"]: f["count"] for f in facets["tags"]} == {
+            "rl": 2,
+            "ai": 2,
+            "systems": 1,
+            "__untagged__": 1,
         }
         assert {f["id"]: f["count"] for f in facets["notes"]} == {rl: 2, ml: 1}
         assert facets["unlinked_count"] == 2
@@ -71,7 +73,8 @@ def test_list_filters_facets_and_effective_category():
         assert ids(link="unlinked") == {q_free, q_bare}
         assert ids(link="linked") == {q_rl, q_both}
         assert ids(note_id=ml) == {q_both}
-        assert ids(category=["Systems", "General"]) == {q_free, q_bare}
+        assert ids(tag=["systems", "__untagged__"]) == {q_free, q_bare}
+        assert ids(tag="ai") == {q_rl, q_both}
         assert ids(type="mcq") == {q_bare}
         assert ids(q="reinforce") == {q_rl}
         assert ids(q="7") == {q_bare}  # option text is searchable
@@ -88,7 +91,7 @@ def test_list_filters_facets_and_effective_category():
 def test_edit_and_delete_unlinked_question():
     client, SessionLocal = _setup()
     try:
-        qid = _question(client, "Old prompt?", category="Systems")
+        qid = _question(client, "Old prompt?", tags=["systems"])
         client.post("/api/questions/attempt", json={"question_id": qid, "is_correct": True})
 
         res = client.put(
@@ -105,7 +108,7 @@ def test_edit_and_delete_unlinked_question():
         q = res.json()["question"]
         assert q["id"] == qid
         assert q["type"] == "mcq" and q["answer"] == "B"
-        assert q["category"] == "Systems"  # kept when not provided
+        assert q["tags"] == ["systems"]  # kept when not provided
         assert q["source"] == "manual"  # source is preserved
         assert q["note_ids"] == []
 
@@ -131,35 +134,37 @@ def test_edit_and_delete_unlinked_question():
 def test_edit_linked_question_keeps_links():
     client, _ = _setup()
     try:
-        n1 = _note(client, "A", "Cat A")
-        n2 = _note(client, "B", "Cat B")
+        n1 = _note(client, "A", ["cat-a"])
+        n2 = _note(client, "B", ["cat-b"])
         qid = _question(client, "Linked prompt?", [n1, n2])
         res = client.put(
             f"/api/questions/{qid}",
-            json={"type": "true_false", "prompt": "Edited linked prompt?", "answer": False, "category": "Moved"},
+            json={"type": "true_false", "prompt": "Edited linked prompt?", "answer": False, "tags": ["moved"]},
         )
         assert res.status_code == 200
         q = res.json()["question"]
         assert q["note_ids"] == [n1, n2] and q["owner_note_id"] == n1
-        assert q["category"] == "Moved"
+        assert q["tags"] == ["cat-a"]  # the owner note decides, not the payload
         assert client.get(f"/api/notes/{n2}/questions").json()["questions"][0]["prompt"] == "Edited linked prompt?"
     finally:
         app.dependency_overrides.clear()
 
 
-def test_batch_update_category_and_links():
+def test_batch_update_tags_and_links():
     client, SessionLocal = _setup()
     try:
-        n1 = _note(client, "One", "Cat One")
-        n2 = _note(client, "Two", "Cat Two")
+        n1 = _note(client, "One", ["cat-one"])
+        n2 = _note(client, "Two", ["cat-two"])
         a = _question(client, "Alpha question?")
         b = _question(client, "Beta question?", [n1])
         client.post("/api/questions/attempt", json={"question_id": a, "is_correct": True})
 
-        # Category only
-        res = client.post("/api/questions/batch/update", json={"question_ids": [a, b], "category": "Bulk"})
+        # Tags only: the linked question is skipped
+        res = client.post("/api/questions/batch/update", json={"question_ids": [a, b], "tags": ["bulk"]})
         assert res.status_code == 200 and res.json()["updated_count"] == 2
-        assert {e["effective_category"] for e in client.get("/api/questions").json()["items"]} == {"Bulk"}
+        assert res.json()["tags_skipped_count"] == 1
+        assert client.get(f"/api/questions/{a}").json()["question"]["tags"] == ["bulk"]
+        assert client.get(f"/api/questions/{b}").json()["question"]["tags"] == ["cat-one"]
 
         # Add n2 to both -> a gets [n2], b gets [n1, n2]; mastery follows the new owner
         res = client.post(
@@ -206,14 +211,14 @@ def test_batch_delete_and_practice_selected_pool():
     try:
         n1 = _note(client, "Linked", "Cat")
         a = _question(client, "Linked one?", [n1])
-        b = _question(client, "Free one?", category="Free")
-        c = _question(client, "Free two?", category="Free")
+        b = _question(client, "Free one?", tags=["free"])
+        c = _question(client, "Free two?", tags=["free"])
 
         pool = client.post("/api/quiz/pool", json={"question_ids": [b, a]}).json()
         assert [q["id"] for q in pool["questions"]] == [b, a]
         by_id = {q["id"]: q for q in pool["questions"]}
         assert by_id[a]["owner_note_title"] == "Linked"
-        assert by_id[b]["owner_note_id"] is None and by_id[b]["owner_note_category"] == "Free"
+        assert by_id[b]["owner_note_id"] is None and by_id[b]["tags"] == ["free"]
 
         res = client.post("/api/questions/batch/delete", json={"question_ids": [a, c, "missing"]})
         assert res.json()["deleted_count"] == 2
@@ -226,7 +231,7 @@ def test_batch_delete_and_practice_selected_pool():
 def test_export_whole_bank_as_json():
     client, _ = _setup()
     try:
-        qid = _question(client, "Exported?", category="Backup")
+        qid = _question(client, "Exported?", tags=["backup"])
         res = client.get("/api/questions/export", params={"format": "json"})
         assert res.status_code == 200
         assert "attachment" in res.headers["content-disposition"]

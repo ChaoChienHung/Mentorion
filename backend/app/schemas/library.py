@@ -3,6 +3,8 @@ from __future__ import annotations
 from typing import Optional
 from pydantic import BaseModel, Field
 
+from .tags import TagList
+
 
 class SchemaMappingRequest(BaseModel):
     source_dir: str
@@ -10,7 +12,7 @@ class SchemaMappingRequest(BaseModel):
     id_field: str = "id"
     title_field: str = "title"
     summary_field: str = "summary"
-    category_field: str = "category"
+    tags_field: str = "tags"
     review_field: str = "review"
     filename_pattern: str = "*.md"
     only_fresh: bool = True
@@ -60,5 +62,5 @@ class PickPathRequest(BaseModel):
 
 class LibraryNoteUpdate(BaseModel):
     title: Optional[str] = None
-    category: Optional[str] = None
+    tags: Optional[TagList] = None
     content: Optional[str] = None

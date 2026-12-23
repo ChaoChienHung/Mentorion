@@ -148,7 +148,7 @@ def test_diagnose_study_health_via_fc():
     )
     res = diagnose_study_health_via_fc(
         notes_summary=[
-            {"id": 1, "title": "Clustering Foundations", "category": "AI", "pattern": "C", "difficulty": 8.9, "mastery_level": 1, "repetitions": 1, "interval_days": 1}
+            {"id": 1, "title": "Clustering Foundations", "tags": ["ai"], "pattern": "C", "difficulty": 8.9, "mastery_level": 1, "repetitions": 1, "interval_days": 1}
         ],
         overdue_count=2,
         deficit_points=2.0,

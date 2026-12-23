@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from .tags import raw_tag_values
+
 SCHEMAS_DIR = Path(__file__).resolve().parents[3] / "schemas"
 MENTORION_NATIVE_ID_PREFIX = "mentorion."
 
@@ -72,7 +74,8 @@ class DocumentSchemaMapping:
     id_field: str = "id"
     title_field: str = "title"
     summary_field: str = "summary"
-    category_field: str = "category"
+    tags_field: str = "tags"
+    tags_file: str = "data/ontology/tags.json"  # optional tag list inside the source (see domain/tags.py)
     review_field: str = "review"
     fresh_values: Tuple[str, ...] = ("fresh", "", "unread", "new")
     reviewed_values: Tuple[str, ...] = ("reviewed", "done")
@@ -105,7 +108,7 @@ def list_available_schemas(schemas_dir: Path = SCHEMAS_DIR) -> List[Dict[str, An
                     "id_field": str(data.get("id_field") or "id"),
                     "title_field": str(data.get("title_field") or "title"),
                     "summary_field": str(data.get("summary_field") or "summary"),
-                    "category_field": str(data.get("category_field") or "category"),
+                    "tags_field": str(data.get("tags_field") or "tags"),
                     "review_field": str(data.get("review_field") or "review"),
                     "questions_sidecar": str(data.get("questions_sidecar") or "questions.json"),
                 }
@@ -126,7 +129,8 @@ def load_schema_by_name(name: str, schemas_dir: Path = SCHEMAS_DIR) -> DocumentS
         id_field=str(data.get("id_field") or "id"),
         title_field=str(data.get("title_field") or "title"),
         summary_field=str(data.get("summary_field") or "summary"),
-        category_field=str(data.get("category_field") or "category"),
+        tags_field=str(data.get("tags_field") or "tags"),
+        tags_file=str(data.get("tags_file") or "data/ontology/tags.json"),
         review_field=str(data.get("review_field") or "review"),
         fresh_values=tuple(data.get("fresh_values") or ("fresh", "", "unread", "new")),
         reviewed_values=tuple(data.get("reviewed_values") or ("reviewed", "done")),
@@ -141,7 +145,7 @@ class ParsedSourceDocument:
     source_doc_id: str
     title: str
     summary: str
-    category: str
+    tags: Optional[List[str]]  # raw names; None = the note has no tags field
     review_status: str  # "fresh" | "reviewed"
     body: str
     rel_path: str
@@ -266,8 +270,6 @@ def scan_markdown_source_with_report(
             )
             continue
 
-        rel_parts = (md_path.name,) if target.is_file() else md_path.relative_to(scan_root).parts
-
         # Resolve stable source_doc_id
         raw_id = fm.get(cfg.id_field)
         if isinstance(raw_id, str) and raw_id.strip():
@@ -292,16 +294,8 @@ def scan_markdown_source_with_report(
         raw_summary = fm.get(cfg.summary_field)
         summary = raw_summary.strip() if isinstance(raw_summary, str) else ""
 
-        # Resolve category (frontmatter override -> parent folder path -> "General")
-        raw_cat = fm.get(cfg.category_field)
-        if isinstance(raw_cat, str) and raw_cat.strip():
-            category = raw_cat.strip()
-        elif md_path.name == "index.md" and len(rel_parts) >= 3:
-            category = " / ".join(rel_parts[:-2])
-        elif len(rel_parts) >= 2:
-            category = " / ".join(rel_parts[:-1])
-        else:
-            category = "General"
+        # Tags come from frontmatter only; folders carry no meaning
+        tags = raw_tag_values(fm[cfg.tags_field]) if cfg.tags_field in fm else None
 
         # Resolve review status
         raw_review = fm.get(cfg.review_field)
@@ -319,7 +313,7 @@ def scan_markdown_source_with_report(
                 source_doc_id=doc_id,
                 title=title,
                 summary=summary,
-                category=category,
+                tags=tags,
                 review_status=review_status,
                 body=body,
                 rel_path=rel_display,

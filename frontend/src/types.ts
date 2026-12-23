@@ -2,7 +2,7 @@ export interface Note {
   id: number;
   title: string;
   content: string;
-  category: string;
+  tags: string[];
   type: "new" | "practice";
   pattern: "A" | "B" | "C";
   created_at: string;
@@ -35,7 +35,7 @@ export interface Task {
   note_id: number;
   note_title: string;
   note_content: string;
-  note_category: string;
+  note_tags: string[];
   note_type: "new" | "practice";
   note_pattern: "A" | "B" | "C";
   note_first_date: string;
@@ -71,8 +71,8 @@ export interface JournalEvent {
   created_at: string;
 }
 
-export interface CategoryStat {
-  category: string;
+export interface TagTimeStat {
+  tag: string;
   completed: number;
   uncompleted: number;
   total: number;
@@ -123,11 +123,11 @@ export interface QuizQuestion {
   variable_values?: Record<string, number> | null;
   source: "sidecar" | "inline_schema" | "llm" | "bank" | "manual";
   note_ids?: number[];
-  category?: string | null;
+  /** The owner note's tags when linked, the question's own otherwise. */
+  tags?: string[];
   linked_note_titles?: string[];
   owner_note_id?: number | null;
   owner_note_title?: string | null;
-  owner_note_category?: string;
   owner_note_pattern?: "A" | "B" | "C";
   owner_has_revision?: boolean;
   former_note_title?: string | null;
@@ -141,12 +141,11 @@ export interface QuizQuestion {
 export interface QuestionBankLinkedNote {
   id: number;
   title: string;
-  category?: string | null;
+  tags: string[];
 }
 
 export interface QuestionBankEntry {
   question: QuizQuestion;
-  effective_category: string;
   linked_notes: QuestionBankLinkedNote[];
   mastery_score: number | null;
   attempts: number;
@@ -167,7 +166,7 @@ export interface QuestionBankListResponse {
   count: number;
   items: QuestionBankEntry[];
   facets: {
-    categories: QuestionBankFacetCount[];
+    tags: QuestionBankFacetCount[];
     notes: { id: number; title: string; count: number }[];
     types: QuestionBankFacetCount[];
     unlinked_count: number;
@@ -203,8 +202,8 @@ export interface ActivityHeatmapDay {
   total: number;
 }
 
-export interface GenreStat {
-  genre: string;
+export interface TagStat {
+  tag: string;
   totalNotes: number;
   completedSeries: number;
   completedNew?: number;
@@ -232,16 +231,16 @@ export interface StatsResponse {
   totalCompletedPractice: number;
   totalNotes: number;
   completedSeries?: number;
-  availableGenres?: string[];
-  selectedGenres?: string[];
-  genreStats?: GenreStat[];
+  availableTags?: string[];
+  selectedTags?: string[];
+  tagStats?: TagStat[];
   totalQuestionsAnswered?: number;
   questionsByDifficulty?: Record<string, number>;
   activityHeatmap?: Record<string, ActivityHeatmapDay>;
   activeDays?: number;
   currentStreak?: number;
   maxStreak?: number;
-  categories: CategoryStat[];
+  timeByTag: TagTimeStat[];
   overdueCount: number;
   todayDueRevisionsCompleted?: number;
   todayDueRevisionsTotal?: number;
