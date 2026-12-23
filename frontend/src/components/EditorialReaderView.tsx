@@ -4,6 +4,7 @@ import {
   ArchiveRestore,
   ArrowLeft,
   BookOpen,
+  CalendarPlus,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -29,6 +30,7 @@ import { TagPicker } from "./TagPicker";
 import { TagFilterDropdown } from "./TagFilterDropdown";
 import { ConfirmDialog } from "./FeedbackOverlay";
 import { ModalShell } from "./ModalShell";
+import { ScheduleNoteModal } from "./ScheduleNoteModal";
 import { useActionNotify } from "../hooks/useActionNotify";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
 import { getMasteryDotMeta } from "../utils/questionMeta";
@@ -80,6 +82,7 @@ export function EditorialReaderView({
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [rawSelectedTags, setRawSelectedTags] = useState<string[] | null>(null);
   const [quizOpen, setQuizOpen] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
   const [questionManagerOpen, setQuestionManagerOpen] = useState(false);
   const [unlinkedCount, setUnlinkedCount] = useState(0);
 
@@ -1098,30 +1101,42 @@ export function EditorialReaderView({
               <span>{lang === "zh-Hant" ? "返回筆記庫" : "Back to Library"}</span>
             </button>
 
-            {activeNote.is_editable ? (
-              !editingNote && (
+            <div className="flex flex-wrap items-center gap-2">
+              {!editingNote && (
                 <button
                   type="button"
-                  onClick={() => startEditingNote(activeNote)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 hover:border-zinc-400 text-xs font-medium text-zinc-800 transition-colors cursor-pointer"
+                  onClick={() => setScheduleOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-xs font-medium text-white transition-colors cursor-pointer"
                 >
-                  <Pencil size={12} />
-                  <span>{lang === "zh-Hant" ? "編輯筆記" : "Edit Note"}</span>
+                  <CalendarPlus size={12} />
+                  <span>{lang === "zh-Hant" ? "加入任務" : "Add Task"}</span>
                 </button>
-              )
-            ) : (
-              <span
-                title={
-                  lang === "zh-Hant"
-                    ? "此筆記來自外部唯讀資料庫（如 Nexus）；請於原系統修改後再同步更新"
-                    : "Read-only external vault note; edit in its source vault and re-sync"
-                }
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-100 border border-zinc-200/80 text-[11px] font-medium text-zinc-500"
-              >
-                <Lock size={11} />
-                <span>{lang === "zh-Hant" ? "唯讀（外部來源）" : "Read-only (External)"}</span>
-              </span>
-            )}
+              )}
+              {activeNote.is_editable ? (
+                !editingNote && (
+                  <button
+                    type="button"
+                    onClick={() => startEditingNote(activeNote)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 hover:border-zinc-400 text-xs font-medium text-zinc-800 transition-colors cursor-pointer"
+                  >
+                    <Pencil size={12} />
+                    <span>{lang === "zh-Hant" ? "編輯筆記" : "Edit Note"}</span>
+                  </button>
+                )
+              ) : (
+                <span
+                  title={
+                    lang === "zh-Hant"
+                      ? "此筆記來自外部唯讀資料庫（如 Nexus）；請於原系統修改後再同步更新"
+                      : "Read-only external vault note; edit in its source vault and re-sync"
+                  }
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-100 border border-zinc-200/80 text-[11px] font-medium text-zinc-500"
+                >
+                  <Lock size={11} />
+                  <span>{lang === "zh-Hant" ? "唯讀（外部來源）" : "Read-only (External)"}</span>
+                </span>
+              )}
+            </div>
           </div>
 
           <h1 className="text-3xl md:text-4xl font-bold font-display tracking-tight text-zinc-950">
@@ -1319,6 +1334,16 @@ export function EditorialReaderView({
           />
         </div>
       </ModalShell>
+
+      {scheduleOpen && (
+        <ScheduleNoteModal
+          note={activeNote}
+          tasks={tasks}
+          lang={lang}
+          onScheduled={onNoteCreated}
+          onClose={() => setScheduleOpen(false)}
+        />
+      )}
 
       {questionManagerOpen && (
         <QuestionBankManagerModal

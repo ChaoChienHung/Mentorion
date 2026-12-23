@@ -43,11 +43,11 @@ def test_help_ask_prompt_embeds_full_doc_and_question():
     assert body["question"] == q
     assert "=== Mentorion 使用手冊（SSOT） ===" in body["prompt"]
     assert q in body["prompt"]
-    assert "必修／鞏固學分" in body["prompt"]
+    assert "必修／推進學分" in body["prompt"]
 
 
 def test_help_ask_uses_cloud_or_local_provider(monkeypatch):
-    dummy = _DummyProvider("local", "llama3.1", "單次完成 >= 25 題的 Practice 可獲得 1 pt 選修推進學分。")
+    dummy = _DummyProvider("local", "llama3.1", "單次完成 >= 25 題的 Practice 可獲得 1 pt 必修推進學分。")
     monkeypatch.setattr(help_assistant, "get_active_provider", lambda provider_override=None: dummy)
 
     res = client.post(

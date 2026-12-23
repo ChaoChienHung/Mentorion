@@ -1,12 +1,12 @@
 """Daily Study Mode (每日學習模式) schemas.
 
-The mode tracks elective/advancement credits (選修／推進學分) while it is on:
+The mode tracks core/advancement credits (必修／推進學分) while it is on:
 every day from ``start_date`` to ``end_date`` (open-ended when ``None``) expects
 ``daily_target`` points (default 10 pt).
 - Completed ``new`` task: +2 pt
 - Completed ``practice`` session with ``questions_answered >= 25``: +1 pt
-- Revisions and short practice (< 25 questions) belong to Core/Maintenance credits
-  (必修／鞏固學分) and never count toward Daily Study Mode.
+- Revisions and short practice (< 25 questions) belong to Elective/Maintenance credits
+  (選修／鞏固學分) and never count toward Daily Study Mode.
 
 A completion counts toward its ``scheduled_date`` day. Each past day's shortfall
 is debt (in points); extra work on one day does not offset another day, but a

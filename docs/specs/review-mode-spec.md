@@ -49,6 +49,8 @@
 - **單一待辦 Revision**：每篇筆記同時最多僅能有一筆未完成、未封存的非 `practice` 任務（重複透過 `/api/tasks/from-note` 建立將回傳 `409 Conflict`）。
 - **獨立 Practice**：同一筆記可擁有多筆 `practice` 任務（單次 `+1 pt`），完成 `practice` 絕不衍生下一筆 `revision`。
 - **Note 綁定生命週期與不可變完成帳本（`study_completions`）**：啟用 SQLite `PRAGMA foreign_keys=ON`，刪除筆記（`DELETE /api/notes/{id}` 或 `DELETE /api/library/notes/{note_id}`）或刪除任務（`DELETE /api/tasks/{id}`）會連帶清除待辦與行事曆 `tasks` 列，但已完成紀錄已獨立保存於 `study_completions` 帳本（`task_id`、`note_id` 採 `ondelete="SET NULL"`）；「清除已完成（`POST /api/tasks/clear-completed`）」亦直接硬刪除已完成的 `tasks` 列，**統計數據、熱力圖與每日學習模式欠債一律維持不變**。只有明確執行「取消完成（`POST /api/tasks/{id}/uncomplete`）」才會撤銷對應的 `study_completions` 紀錄並扣回統計。手動執行 `POST /api/schema-sync/import` 同步資料來源時，若偵測到該目錄下先前匯入的外部檔案已被刪除，會同步終止該筆記未完成的 `Revision` 任務並清空 `next_review_date`（保留已完成統計）。
+- **加入任務的兩個入口**：「新增任務」頁（輸入標題或標籤、依標籤篩選來選筆記）與閱讀頁的「加入任務」視窗（加完留在原筆記）。兩者共用欄位與 `POST /api/tasks/from-note`；已有待辦 Revision 或封存中的筆記，視窗預設改為 `practice`。
+- **測驗計時**：所有題目都有作答結果時停止計時，不必等按下「完成本次測驗」；這個時間用來算作答節奏與建議評分。
 - **重新排程**：沒有待辦 Revision 的筆記可透過 `POST /api/tasks/from-note` 再排一筆；既有的 A/B 階級或 FSRS 記憶狀態沿用，不歸零。封存中的筆記回 `409`（先取消封存）。
 - **閱讀頁側欄整合**：閱讀頁側欄區分「優先複習任務（跨筆記所有待辦 Revision）」與「此筆記相關任務與練習（點擊直開 `RevisionCardModal`）」，並於筆記標題列與側欄拉柄標註待辦 Revision。
 
@@ -115,6 +117,7 @@
 ### 4.4 雙軌目標、完成系列統計與標籤篩選
 
 - **今日學習量（Study Load）＋ 雙軌紀律**：左側卡片分為三個明確無衝突的欄位——「今日學習量（Study Load）」（由後端 `study_completions` 依**實際完成日 `completed_at`** 計算：`New +2 pt`、`Revision +1 pt`、`Practice +1 pt`，無寫死上限與假進度條，僅顯示總 `pt` 與 `X New · Y Rev · Z Prac` 構成）、「今日到期複習」（`todayDueRevisionsCompleted / todayDueRevisionsTotal`）與「累積欠債（Daily Study Mode 跨日 `new` 缺額）」；`/api/stats` 的 `deficitPoints` 仍保留在 API，但 UI 不再顯示。
+- **必修與選修學分**：`corePoints`（必修／推進）＝ `New` 加上單次 `>= 25` 題的 `Practice`，就是每日學習模式要求達標的分數；`electivePoints`（選修／鞏固）＝ `Revision` 加上 `< 25` 題的 `Practice`。兩者相加等於 `points`。規則說明見 [../guide/user-guide.md](../guide/user-guide.md) §2。
 - **已熟練筆記（`completedSeries`）**：目前熟練度 `6` 的筆記數，加上舊版 `DBReviewLog` 畢業紀錄保留的歷史數（見 §2.2）。
 - **標籤多選篩選**：`GET /api/stats?tags=...` 只看符合任一所選標籤的筆記；「標籤分佈」展開各標籤對照表。每篇只算在一個標籤下（所選的第一個，沒選時是主要標籤），所以各列加總等於總數。完成紀錄用筆記目前的標籤，筆記已刪除時才用當時存的。
 

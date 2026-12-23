@@ -740,8 +740,8 @@ export default function App() {
               className="space-y-1.5"
               title={
                 lang === "zh-Hant"
-                  ? "今日總學習量 = 必修鞏固（Rev +1 / Prac<25 +1）+ 選修推進（New +2 / Prac≥25 +1）"
-                  : "Total Study Load = Core (Rev +1, Prac<25 +1) + Elective (New +2, Prac≥25 +1)"
+                  ? "今日總學習量 = 必修推進（New +2 / Prac≥25 +1）+ 選修鞏固（Rev +1 / Prac<25 +1）"
+                  : "Total Study Load = Core (New +2, Prac≥25 +1) + Elective (Rev +1, Prac<25 +1)"
               }
             >
               <div className="flex items-baseline justify-between gap-2 text-zinc-300">
@@ -755,7 +755,7 @@ export default function App() {
                   {lang === "zh-Hant" ? "必修" : "Core"} {stats?.todayStudyLoad?.corePoints ?? 0} pt
                 </span>
                 <span>
-                  {lang === "zh-Hant" ? "推進" : "Elective"} {stats?.todayStudyLoad?.electivePoints ?? 0} pt
+                  {lang === "zh-Hant" ? "選修" : "Elective"} {stats?.todayStudyLoad?.electivePoints ?? 0} pt
                 </span>
               </div>
               <div className="text-[11px] font-mono text-zinc-500 tabular-nums">

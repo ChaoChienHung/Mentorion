@@ -3,7 +3,8 @@
 ## 快照（Snapshot）
 
 - Updated: 2026-12-23. Branch: `main`.
-- 最新完成（2026-12-23）：筆記與題目改用標籤取代分類，契約見 `docs/specs/review-mode-spec.md` §4.6，驗證見 `REVIEW.md` 最上面一筆。真實 Vault 已轉換（2026-12-23，前後內容雜湊相同）。尚未 commit。
+- 最新完成（2026-12-23）：筆記內加入任務、新增任務的筆記搜尋、測驗自動停止計時、必修與選修對調，驗證見 `REVIEW.md` 最上面一筆。
+- 前一項（2026-12-23）：筆記與題目改用標籤取代分類，契約見 `docs/specs/review-mode-spec.md` §4.6，驗證見 `REVIEW.md`。真實 Vault 已轉換（2026-12-23，前後內容雜湊相同）。
 - 前一項（2026-12-22）：快速筆記彈出視窗，契約見 `docs/api.md`（快速筆記），驗證見 `REVIEW.md`。
 - 前一項：複習排程統一到 FSRS-5（`domain/fsrs.py`、`note_schedule.py`、`question_schedule.py`、啟動換算 `fsrs_migration.py`），四級評分，最長 180 天不畢業，題目與筆記可封存。契約：`docs/specs/review-mode-spec.md`；細節、舊資料影響與驗證見 `REVIEW.md`。
 - 前一項驗證：`pytest` 229 passed、`tsc`、`lint`、`build`、`check_docs` 通過；瀏覽器用 Vault 副本看過評分、封存、熟練度標籤（桌面＋375px）。

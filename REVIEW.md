@@ -2,6 +2,11 @@
 
 ## Awaiting review
 
+- [ ] 2026-12-23 筆記內加入任務、筆記搜尋、測驗自動停止計時、必修與選修對調
+  - **Delivered:** 閱讀頁「加入任務」視窗（`ScheduleNoteModal.tsx`）；「新增任務」可輸入標題或標籤並依標籤篩選（`NotePicker.tsx`），不再預選第一篇；最後一題作答後停止計時；必修＝New 與 `>= 25` 題 Practice、選修＝Revision 與 `< 25` 題 Practice，分數與每日學習模式規則不變（`/api/stats` 的 `corePoints`／`electivePoints`、`corePracticeCount`／`electivePracticeCount` 意義對調，下方舊項目以此為準）。刪除沒有程式讀取的範例檔 `data/questions.json`。
+  - **Evidence:** `pytest` 240 passed、`tsc`、`lint`、`build`、`check_docs.py` 通過。瀏覽器用 Vault 副本看過搜尋、鍵盤選取、加入任務與計時停止（1211px）；加入任務與筆記搜尋也看過 375px。沒有測限時測驗與綜合練習頁的計時（共用同一段計時程式）。
+  - **Review focus:** 「對調」解讀為兩邊名稱互換，不改計分。
+
 - [ ] 2026-12-23 筆記與題目改用標籤（取代階層式分類）
   - **Delivered:** `tags` 1–3 個、第一個為主，清單來自同步來源（`GET /api/tags`）；有連結的題目跟著筆記；題庫、筆記庫、綜合練習、統計的篩選與兩條 AI 軌道都改用標籤；啟動時轉換一次（`domain/tag_migration.py`，舊欄位保留）。修正：已複習的筆記搬動檔案後，重新同步會把任務當成來源已刪而結束。契約：`docs/specs/review-mode-spec.md` §4.6、`docs/api.md`（標籤）。
   - **Evidence:** `pytest` 240 passed（新增 `test_tags.py`）、`tsc`、`lint`、`build`、`check_docs.py` 通過。Vault 副本：啟動轉換與重新同步前後，任務、題目連結、熟練度的內容雜湊相同。瀏覽器看過筆記庫篩選、統計、題庫批次改標籤（1211px）與筆記編輯的標籤選擇（375px）。**沒有**用真的 LLM 測出題與整理。

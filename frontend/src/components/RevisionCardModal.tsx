@@ -687,7 +687,11 @@ export function RevisionCardModal({
                           : "border-zinc-200 bg-white text-zinc-700"
                     }`}
                     title={
-                      quizHud.timeLimitSeconds !== null
+                      quizHud.totalCount > 0 && quizHud.answeredCount >= quizHud.totalCount
+                        ? zh
+                          ? "已全部作答，停止計時"
+                          : "All answered; timer stopped"
+                        : quizHud.timeLimitSeconds !== null
                         ? zh
                           ? "剩餘時間"
                           : "Time remaining"

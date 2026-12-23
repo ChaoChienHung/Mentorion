@@ -1007,9 +1007,9 @@ def get_stats(
             if act_date == today_str:
                 today_load_practice += 1
                 if int(getattr(c, "questions_answered", 0) or 0) >= DAILY_PRACTICE_MIN_QUESTIONS:
-                    today_load_practice_elective += 1
-                else:
                     today_load_practice_core += 1
+                else:
+                    today_load_practice_elective += 1
             if c.note_id is not None:
                 completed_practice_by_note[c.note_id] = (
                     completed_practice_by_note.get(c.note_id, 0) + 1
@@ -1160,9 +1160,9 @@ def get_stats(
             "points": today_load_new * study_load_points("new")
             + today_load_revision * study_load_points("revision")
             + today_load_practice * study_load_points("practice"),
-            "corePoints": today_load_revision * study_load_points("revision")
+            "corePoints": today_load_new * study_load_points("new")
             + today_load_practice_core * study_load_points("practice"),
-            "electivePoints": today_load_new * study_load_points("new")
+            "electivePoints": today_load_revision * study_load_points("revision")
             + today_load_practice_elective * study_load_points("practice"),
             "newCount": today_load_new,
             "revisionCount": today_load_revision,

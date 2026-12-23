@@ -186,6 +186,8 @@ export function QuizPanel({
   const timeLimitSeconds = effectiveTimeLimitMinutes ? effectiveTimeLimitMinutes * 60 : null;
   const answeredCount = Object.keys(pendingOutcomes).length;
   const totalCount = displayedQuestions.length;
+  // The clock stops once every question has an answer, before the session is submitted.
+  const allAnswered = totalCount > 0 && answeredCount >= totalCount;
 
   const hudQuestions = useMemo<QuizProgressItem[]>(
     () =>
@@ -222,12 +224,12 @@ export function QuizPanel({
   }, []);
 
   useEffect(() => {
-    if (stage !== "quiz" || sessionSubmitted || timerPaused || totalCount === 0) return;
+    if (stage !== "quiz" || sessionSubmitted || timerPaused || totalCount === 0 || allAnswered) return;
     const id = window.setInterval(() => {
       setElapsedSeconds((prev) => prev + 1);
     }, 1000);
     return () => window.clearInterval(id);
-  }, [stage, sessionSubmitted, timerPaused, totalCount]);
+  }, [stage, sessionSubmitted, timerPaused, totalCount, allAnswered]);
 
   useEffect(() => {
     if (
@@ -915,7 +917,11 @@ export function QuizPanel({
                             : "border-zinc-200 bg-white text-zinc-700"
                       }`}
                       title={
-                        timeLimitSeconds !== null
+                        allAnswered
+                          ? zh
+                            ? "已全部作答，停止計時"
+                            : "All answered; timer stopped"
+                          : timeLimitSeconds !== null
                           ? zh
                             ? "剩餘時間"
                             : "Time remaining"

@@ -16,11 +16,11 @@ from ..schemas.daily_mode import (
 
 
 def daily_mode_points_for_completion(task_type: str, questions_answered: int = 0) -> int:
-    """Elective/advancement credit points contributed by one StudyCompletion row.
+    """Core/advancement credit points contributed by one StudyCompletion row.
 
     - ``new`` task -> +2 pt
     - ``practice`` session with ``questions_answered >= 25`` -> +1 pt
-    - ``revision`` and short ``practice`` (< 25 questions) -> 0 pt (Core/Maintenance credit)
+    - ``revision`` and short ``practice`` (< 25 questions) -> 0 pt (Elective/Maintenance credit)
     """
     if task_type == "new":
         return DAILY_NEW_POINTS
@@ -30,7 +30,7 @@ def daily_mode_points_for_completion(task_type: str, questions_answered: int = 0
 
 
 def counting_window(settings: DailyModeSettings, today: date) -> Optional[Tuple[date, date]]:
-    """Inclusive date range whose completed elective credits matter, or None."""
+    """Inclusive date range whose completed core credits matter, or None."""
     if not settings.enabled or today < settings.start_date:
         return None
     last = today if settings.end_date is None else min(today, settings.end_date)
@@ -45,7 +45,7 @@ def compute_daily_mode_status(
     today_new_count: int = 0,
     today_qualifying_practice_count: int = 0,
 ) -> DailyModeStatus:
-    """Build today's progress and per-day debt (in elective credit points).
+    """Build today's progress and per-day debt (in core credit points).
 
     ``completed_points_by_date`` maps a completion's ``scheduled_date`` to total
     earned Daily Mode points on that day. Days before ``start_date`` and after
