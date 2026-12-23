@@ -1,5 +1,3 @@
-import json
-
 from backend.app.db.models import (
     Note as DBNote,
     QuestionAttempt as DBQuestionAttempt,
@@ -8,13 +6,6 @@ from backend.app.db.models import (
 from backend.app.domain import question_bank as qb_domain
 from backend.app.main import app
 from backend.app.tests.test_task_scheduling import _make_test_client
-
-
-def _setup_api(tmp_path, monkeypatch):
-    bank_path = tmp_path / "questions.json"
-    monkeypatch.setattr(qb_domain, "LEGACY_QUESTION_BANK_PATH", bank_path)
-    client, SessionLocal = _make_test_client()
-    return client, SessionLocal, bank_path
 
 
 def _create_note_with_question(client, title: str, source_doc_id: str | None = None):
@@ -42,8 +33,8 @@ def _create_note_with_question(client, title: str, source_doc_id: str | None = N
     return note_id, qid
 
 
-def test_delete_note_unlinks_questions_and_preserves_mastery_and_consistency(tmp_path, monkeypatch):
-    client, SessionLocal, bank_path = _setup_api(tmp_path, monkeypatch)
+def test_delete_note_unlinks_questions_and_preserves_mastery_and_consistency():
+    client, SessionLocal = _make_test_client()
     try:
         n1_id, q1_id = _create_note_with_question(client, "Old Policy Note")
         n2_id, q2_id = _create_note_with_question(client, "Old Value Note")
@@ -78,8 +69,8 @@ def test_delete_note_unlinks_questions_and_preserves_mastery_and_consistency(tmp
         app.dependency_overrides.clear()
 
 
-def test_reassign_unlinked_questions_migrates_mastery_and_attempts(tmp_path, monkeypatch):
-    client, SessionLocal, bank_path = _setup_api(tmp_path, monkeypatch)
+def test_reassign_unlinked_questions_migrates_mastery_and_attempts():
+    client, SessionLocal = _make_test_client()
     try:
         old_id, q_id = _create_note_with_question(client, "Merged Source")
         target_res = client.post(
@@ -120,8 +111,8 @@ def test_reassign_unlinked_questions_migrates_mastery_and_attempts(tmp_path, mon
         app.dependency_overrides.clear()
 
 
-def test_delete_unlinked_questions_clears_bank_and_mastery(tmp_path, monkeypatch):
-    client, SessionLocal, bank_path = _setup_api(tmp_path, monkeypatch)
+def test_delete_unlinked_questions_clears_bank_and_mastery():
+    client, SessionLocal = _make_test_client()
     try:
         n_id, q_id = _create_note_with_question(client, "Obsolete Note")
         client.post(
@@ -145,59 +136,8 @@ def test_delete_unlinked_questions_clears_bank_and_mastery(tmp_path, monkeypatch
         app.dependency_overrides.clear()
 
 
-def test_legacy_json_import_turns_dangling_owner_into_unlinked(tmp_path, monkeypatch):
-    client, SessionLocal, bank_path = _setup_api(tmp_path, monkeypatch)
-    try:
-        bank_path.write_text(
-            json.dumps(
-                {
-                    "version": 1,
-                    "questions": [
-                        {
-                            "id": "q_999_orphan",
-                            "owner_note_id": 999,
-                            "source_doc_id": "doc.deleted_long_ago",
-                            "difficulty": 3,
-                            "prompt": "Orphaned question?",
-                            "source": "manual",
-                            "type": "true_false",
-                            "answer": True,
-                        }
-                    ],
-                }
-            ),
-            encoding="utf-8",
-        )
-
-        db = SessionLocal()
-        try:
-            assert qb_domain.import_legacy_question_bank(db, bank_path) == 1
-            # Idempotent: the JSON file is renamed and the table is no longer empty.
-            assert qb_domain.import_legacy_question_bank(db, bank_path) == 0
-        finally:
-            db.close()
-        assert not bank_path.exists()
-        assert (tmp_path / "questions.json.migrated").exists()
-
-        res = client.get("/api/questions/unlinked").json()
-        assert res["count"] == 1
-        q = res["questions"][0]
-        assert q["id"] == "q_999_orphan"
-        assert q["owner_note_id"] is None
-        assert q["source_doc_id"] is None
-        assert q["former_source_doc_id"] == "doc.deleted_long_ago"
-
-        db = SessionLocal()
-        try:
-            assert qb_domain.verify_question_links(db) == []
-        finally:
-            db.close()
-    finally:
-        app.dependency_overrides.clear()
-
-
-def test_unlink_single_question_from_note(tmp_path, monkeypatch):
-    client, SessionLocal, bank_path = _setup_api(tmp_path, monkeypatch)
+def test_unlink_single_question_from_note():
+    client, SessionLocal = _make_test_client()
     try:
         n_id, q_id = _create_note_with_question(client, "Split Candidate")
         res = client.post(f"/api/notes/{n_id}/questions/{q_id}/unlink")
@@ -221,8 +161,8 @@ def test_unlink_single_question_from_note(tmp_path, monkeypatch):
         app.dependency_overrides.clear()
 
 
-def test_first_class_standalone_and_multi_note_question_lifecycle(tmp_path, monkeypatch):
-    client, SessionLocal, bank_path = _setup_api(tmp_path, monkeypatch)
+def test_first_class_standalone_and_multi_note_question_lifecycle():
+    client, SessionLocal = _make_test_client()
     try:
         n1_res = client.post(
             "/api/notes",

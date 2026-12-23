@@ -102,7 +102,6 @@ export ANTHROPIC_MODEL="claude-3-5-sonnet-latest"
 Mentorion-Vault/
 ├── .gitignore            # 忽略 *.db-shm / *.db-wal / *.db-journal / .DS_Store（保留 app.db 可 commit）
 ├── app.db                # SQLite 資料庫（筆記中繼資料、FSRS 排程、任務、複習紀錄、題庫 questions / note_questions、note_resources、schema_sources）
-├── questions.json.migrated  # （選填）舊版 JSON 題庫於首次啟動匯入 SQLite 後留下的備份
 └── library/              # Mentorion 原生 Markdown 筆記（<slug>.md）
 ```
 

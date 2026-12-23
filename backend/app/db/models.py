@@ -42,8 +42,8 @@ class Note(Base):
     source_id = Column(Integer, ForeignKey("schema_sources.id", ondelete="SET NULL"), nullable=True)
     source_doc_id = Column(String, nullable=True, index=True)
     file_path = Column(String, nullable=True)
-    # Legacy pre-DB-bank mirror of linked question IDs; read only by the one-time
-    # questions.json import. Links now live in `note_questions` (see `question_ids`).
+    # Unused NOT NULL column kept so existing databases still accept inserts.
+    # Links live in `note_questions` (see `question_ids`).
     legacy_question_ids = Column("question_ids", JSON, nullable=False, default=list)
     title = Column(String, nullable=False, index=True)
     content = Column(String, nullable=False, default="")

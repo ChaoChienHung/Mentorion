@@ -119,7 +119,7 @@ def coach_remediate_weak_spot(
     payload: RemediateRequest,
     db: Session = Depends(get_db),
 ):
-    """Generates targeted weak-spot remediation questions and appends them to data/questions.json."""
+    """Generates targeted weak-spot remediation questions and saves them to the SQLite question bank."""
     note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
     if not note:
         raise HTTPException(status_code=404, detail="Note not found")

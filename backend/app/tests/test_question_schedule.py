@@ -37,8 +37,8 @@ def test_legacy_memory_uses_old_cooldown_days():
     assert [fsrs.mastery_level(legacy_memory(s)) for s in range(1, 7)] == [1, 2, 3, 4, 5, 6]
 
 
-def test_attempts_store_fsrs_state_and_next_review_date(tmp_path, monkeypatch):
-    client, _ = _setup(tmp_path, monkeypatch)
+def test_attempts_store_fsrs_state_and_next_review_date():
+    client, _ = _setup()
     try:
         qid = _question(client, "FSRS?")
 
@@ -69,8 +69,8 @@ def test_attempts_store_fsrs_state_and_next_review_date(tmp_path, monkeypatch):
         app.dependency_overrides.clear()
 
 
-def test_startup_converts_legacy_scores(tmp_path, monkeypatch):
-    client, SessionLocal = _setup(tmp_path, monkeypatch)
+def test_startup_converts_legacy_scores():
+    client, SessionLocal = _setup()
     try:
         db = SessionLocal()
         db.add_all(
@@ -115,8 +115,8 @@ def test_startup_converts_legacy_scores(tmp_path, monkeypatch):
         app.dependency_overrides.clear()
 
 
-def test_learned_filter_reads_mastery_six(tmp_path, monkeypatch):
-    client, SessionLocal = _setup(tmp_path, monkeypatch)
+def test_learned_filter_reads_mastery_six():
+    client, SessionLocal = _setup()
     try:
         qid = _question(client, "Learned?")
         db = SessionLocal()
@@ -133,8 +133,8 @@ def test_learned_filter_reads_mastery_six(tmp_path, monkeypatch):
         app.dependency_overrides.clear()
 
 
-def test_archived_questions_leave_the_pool_and_keep_mastery(tmp_path, monkeypatch):
-    client, _ = _setup(tmp_path, monkeypatch)
+def test_archived_questions_leave_the_pool_and_keep_mastery():
+    client, _ = _setup()
     try:
         a = _question(client, "Keep me")
         b = _question(client, "Archive me")

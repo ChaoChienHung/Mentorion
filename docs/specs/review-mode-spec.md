@@ -109,7 +109,7 @@
 - **題庫頁（主導覽「題庫」，`QuestionBankView`）**：和筆記庫同級的一等入口，以題目而非筆記為單位管理整個題庫（`GET /api/questions`）。可依分類、筆記、連結狀態、題型、熟練度、複習狀態（預設「複習中」，可切到「封存」或全部）與關鍵字篩選並排序；逐題編輯內容（已連結或未連結皆可，`PUT /api/questions/{id}`）、改筆記連結、刪除；逐題或多選後封存／取消封存（`POST /api/questions/batch/status`）；多選後批次改分類、設定／加入／移除筆記連結、刪除，或直接「練習所選」（`POST /api/quiz/pool` 帶 `question_ids`，沿用 `QuizSetupPanel` + `QuizPanel`）。新增題目（含不連結任何筆記的獨立題目）與匯出整個題庫（JSON／CSV／Markdown）也在這裡。
 - **單篇筆記的題目管理（捷徑）**：閱讀頁側欄「題庫管理」與 `RevisionCardModal` 工具列「題庫」開啟 `QuestionBankManagerModal`，只列出這篇筆記的題目；編輯同樣走 `PUT /api/questions/{id}`。
 - **完整 CRUD 與 AI 擴充**：支援依關鍵字與題型篩選現有題目、編輯既有題目（題目敘述、選項、正解、填空挖空、參考要點、補充解析、1–5★ 難度）、刪除題目（同步清理該題 `question_mastery`，保留歷史統計），以及手動新增或依題型 AI 生成題目。
-- **唯讀外部 Vault 保護**：所有題目查詢、修改與刪除只讀寫 Mentorion SQLite 的 `questions` / `note_questions`，絕不寫入外部 Markdown Vault。舊版 `questions.json` 在 `questions` 表為空時於啟動時匯入一次（連結取 `note_ids`、舊 `notes.question_ids` 與 `source_doc_id` 的聯集，只留存在的筆記），成功後改名為 `questions.json.migrated` 備份。
+- **唯讀外部 Vault 保護**：所有題目查詢、修改與刪除只讀寫 Mentorion SQLite 的 `questions` / `note_questions`，絕不寫入外部 Markdown Vault。
 - **未連結題目隔離區（Unlinked Questions）**：當筆記被刪除（`DELETE /api/notes/{id}` 或 `DELETE /api/library/notes/{note_id}`）或單題執行解除連結（`POST /api/notes/{note_id}/questions/{question_id}/unlink`）時，題目不會靜默變成死指標或遺失熟練度，而是主動轉為 `owner_note_id: null`、保留 `former_note_title` / `former_source_doc_id` 並隔離於未連結區（不混入筆記複習測驗）。使用者可從閱讀頁「未連結題目」按鈕直接進入題庫頁並預先篩選「未連結」，在那裡編輯、批次連結到其他筆記（同步遷移 `question_mastery` 與 `question_attempts` 的 `note_id`），或確認過時後永久刪除。
 
 ### 4.4 雙軌目標、完成系列統計與多領域（Genre）篩選

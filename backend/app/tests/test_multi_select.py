@@ -72,7 +72,7 @@ def test_parse_pasted_multi_select():
     assert questions[0].answers == ["b", "c"]
 
 
-def test_manual_multi_select_question(tmp_path, monkeypatch):
+def test_manual_multi_select_question():
     from fastapi.testclient import TestClient
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
@@ -82,11 +82,9 @@ def test_manual_multi_select_question(tmp_path, monkeypatch):
     from backend.app.db.base import Base
     from backend.app.db.dependency import get_db
     from backend.app.db.models import Note as DBNote, User as DBUser
-    from backend.app.domain import question_bank as qb_domain
     from backend.app.main import app
 
     limiter.store.clear()
-    monkeypatch.setattr(qb_domain, "LEGACY_QUESTION_BANK_PATH", tmp_path / "questions.json")
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     Base.metadata.create_all(bind=engine)

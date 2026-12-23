@@ -10,7 +10,6 @@ from backend.app.api.v1.dependencies import limiter
 from backend.app.db.base import Base
 from backend.app.db.dependency import get_db
 from backend.app.db.models import Note as DBNote, User as DBUser
-from backend.app.domain import question_bank as qb_domain
 from backend.app.domain.quiz_engine import (
     build_bridge_prompt,
     extract_json_text,
@@ -183,9 +182,8 @@ def test_unwrap_backtick_math_preserves_inline_code_across_tracks():
         assert qs[2].rubric == [r"提到 $\lambda$"]
 
 
-def _client_with_note(tmp_path, monkeypatch):
+def _client_with_note():
     limiter.store.clear()
-    monkeypatch.setattr(qb_domain, "LEGACY_QUESTION_BANK_PATH", tmp_path / "questions.json")
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     Base.metadata.create_all(bind=engine)
@@ -215,7 +213,7 @@ def _client_with_note(tmp_path, monkeypatch):
 
 
 def test_prompt_and_parse_endpoints(tmp_path, monkeypatch):
-    client, note_id = _client_with_note(tmp_path, monkeypatch)
+    client, note_id = _client_with_note()
     try:
         res = client.post("/api/quiz/prompt", json={"note_id": note_id, "title": "Clustering", "content": "Clustering groups points.", "count": 4, "question_types": ["mcq", "fill_in_blank"], "language": "en"})
         assert res.status_code == 200
@@ -252,7 +250,7 @@ def test_prompt_and_parse_endpoints(tmp_path, monkeypatch):
 
 
 def test_grade_essay_prompt_endpoint_inline_and_note_id_fallback(tmp_path, monkeypatch):
-    client, note_id = _client_with_note(tmp_path, monkeypatch)
+    client, note_id = _client_with_note()
     try:
         # 1. Inline context with reference_answer + reference_points
         res_inline = client.post(
@@ -298,7 +296,7 @@ def test_grade_essay_prompt_endpoint_inline_and_note_id_fallback(tmp_path, monke
 
 
 def test_standalone_prompt_parse_and_generate_save(tmp_path, monkeypatch):
-    client, _note_id = _client_with_note(tmp_path, monkeypatch)
+    client, _note_id = _client_with_note()
     try:
         # 1. Prompt generation works without note_id
         res_prompt = client.post(

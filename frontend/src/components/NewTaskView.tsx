@@ -234,7 +234,7 @@ export function NewTaskView({
           <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-0.5">
               <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
-                {lang === "zh-Hant" ? "題庫狀態（SQLite + questions.json）" : "Question Bank Status"}
+                {lang === "zh-Hant" ? "題庫狀態" : "Question Bank Status"}
               </div>
               <div className="text-sm font-medium text-zinc-900">
                 {checkingQuestions

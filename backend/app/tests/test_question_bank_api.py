@@ -8,8 +8,7 @@ from backend.app.main import app
 from backend.app.tests.test_task_scheduling import _make_test_client
 
 
-def _setup(tmp_path, monkeypatch):
-    monkeypatch.setattr(qb_domain, "LEGACY_QUESTION_BANK_PATH", tmp_path / "questions.json")
+def _setup():
     return _make_test_client()
 
 
@@ -33,8 +32,8 @@ def _question(client, prompt, note_ids=(), category=None, qtype="true_false", **
     return res.json()["question"]["id"]
 
 
-def test_list_filters_facets_and_effective_category(tmp_path, monkeypatch):
-    client, _ = _setup(tmp_path, monkeypatch)
+def test_list_filters_facets_and_effective_category():
+    client, _ = _setup()
     try:
         rl = _note(client, "Policy Gradient", "AI / RL")
         ml = _note(client, "Clustering", "AI / ML")
@@ -86,8 +85,8 @@ def test_list_filters_facets_and_effective_category(tmp_path, monkeypatch):
         app.dependency_overrides.clear()
 
 
-def test_edit_and_delete_unlinked_question(tmp_path, monkeypatch):
-    client, SessionLocal = _setup(tmp_path, monkeypatch)
+def test_edit_and_delete_unlinked_question():
+    client, SessionLocal = _setup()
     try:
         qid = _question(client, "Old prompt?", category="Systems")
         client.post("/api/questions/attempt", json={"question_id": qid, "is_correct": True})
@@ -129,8 +128,8 @@ def test_edit_and_delete_unlinked_question(tmp_path, monkeypatch):
         app.dependency_overrides.clear()
 
 
-def test_edit_linked_question_keeps_links(tmp_path, monkeypatch):
-    client, _ = _setup(tmp_path, monkeypatch)
+def test_edit_linked_question_keeps_links():
+    client, _ = _setup()
     try:
         n1 = _note(client, "A", "Cat A")
         n2 = _note(client, "B", "Cat B")
@@ -148,8 +147,8 @@ def test_edit_linked_question_keeps_links(tmp_path, monkeypatch):
         app.dependency_overrides.clear()
 
 
-def test_batch_update_category_and_links(tmp_path, monkeypatch):
-    client, SessionLocal = _setup(tmp_path, monkeypatch)
+def test_batch_update_category_and_links():
+    client, SessionLocal = _setup()
     try:
         n1 = _note(client, "One", "Cat One")
         n2 = _note(client, "Two", "Cat Two")
@@ -202,8 +201,8 @@ def test_batch_update_category_and_links(tmp_path, monkeypatch):
         app.dependency_overrides.clear()
 
 
-def test_batch_delete_and_practice_selected_pool(tmp_path, monkeypatch):
-    client, _ = _setup(tmp_path, monkeypatch)
+def test_batch_delete_and_practice_selected_pool():
+    client, _ = _setup()
     try:
         n1 = _note(client, "Linked", "Cat")
         a = _question(client, "Linked one?", [n1])
@@ -224,8 +223,8 @@ def test_batch_delete_and_practice_selected_pool(tmp_path, monkeypatch):
         app.dependency_overrides.clear()
 
 
-def test_export_whole_bank_as_json(tmp_path, monkeypatch):
-    client, _ = _setup(tmp_path, monkeypatch)
+def test_export_whole_bank_as_json():
+    client, _ = _setup()
     try:
         qid = _question(client, "Exported?", category="Backup")
         res = client.get("/api/questions/export", params={"format": "json"})

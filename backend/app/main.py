@@ -25,16 +25,6 @@ def _backfill_study_completions():
     finally:
         db.close()
 
-def _import_legacy_question_bank():
-    """One-time move of the legacy questions.json into the SQLite `questions` tables."""
-    from .domain.question_bank import import_legacy_question_bank
-
-    db = SessionLocal()
-    try:
-        import_legacy_question_bank(db)
-    finally:
-        db.close()
-
 def _run_fsrs_migrations():
     """SM-2 era -> FSRS-5 conversions (ratings, question / note memory, graduated notes); idempotent."""
     from .domain.fsrs_migration import run_fsrs_migrations
@@ -107,7 +97,6 @@ async def lifespan(_app: FastAPI):
     # Create all tables in the database and migrate missing columns safely
     Base.metadata.create_all(bind=engine)
     _ensure_sqlite_columns()
-    _import_legacy_question_bank()
     _backfill_study_completions()
     _run_fsrs_migrations()
     from .core.config import settings

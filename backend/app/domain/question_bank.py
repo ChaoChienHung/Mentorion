@@ -6,24 +6,19 @@ Storage SSOT:
   `QuizQuestionItem.note_ids` / `owner_note_id` and `Note.question_ids` are always derived from it.
 
 Every write validates through the Pydantic schemas in `schemas/quiz.py` first.
-`questions.json` is only read once by `import_legacy_question_bank` and then renamed.
 """
 
 from __future__ import annotations
 
-import json
-import logging
 import re
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Dict, Iterable, List, Literal, Optional, Sequence, Tuple
 
 from pydantic import TypeAdapter
 from sqlalchemy import delete, insert, literal_column
 from sqlalchemy.orm import Session
 
-from ..core.config import settings
 from ..db.models import (
     Note as DBNote,
     NoteQuestion as DBNoteQuestion,
@@ -34,11 +29,7 @@ from ..db.models import (
 from ..schemas.quiz import QuizQuestionItem
 from .fsrs import MAX_MASTERY_LEVEL
 
-logger = logging.getLogger(__name__)
-
-LEGACY_QUESTION_BANK_PATH = Path(settings.DATABASE) / "questions.json"
 _ITEM_ADAPTER = TypeAdapter(QuizQuestionItem)
-_QUESTION_LIST_ADAPTER = TypeAdapter(List[QuizQuestionItem])
 # Not stored in the payload: links live in note_questions; `variable_values` only exists on served copies.
 _LINK_FIELDS = {"id", "note_ids", "owner_note_id", "variable_values", "status"}
 _ROWID = literal_column("questions.rowid")
@@ -799,7 +790,7 @@ def delete_unlinked_questions(db: Session, question_ids: Sequence[str]) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Integrity & legacy import
+# Integrity
 # ---------------------------------------------------------------------------
 
 
@@ -819,68 +810,6 @@ def verify_question_links(db: Session) -> List[str]:
             errors.append(f"Question {link.question_id} has duplicate link position {link.position}")
         positions.add(link.position)
     return errors
-
-
-def import_legacy_question_bank(db: Session, json_path: Optional[Path] = None) -> int:
-    """
-    One-time, idempotent import of the legacy `questions.json` into SQLite.
-
-    Runs only while the `questions` table is empty. Note links are the union of each item's
-    `note_ids` / `owner_note_id`, the legacy `notes.question_ids` mirror, and (for items with no
-    link at all) a note sharing its `source_doc_id`; links to missing notes are dropped.
-    On success the JSON file is renamed to `questions.json.migrated` as a backup.
-    Returns the number of imported questions.
-    """
-    path = json_path or LEGACY_QUESTION_BANK_PATH
-    if not path.is_file() or db.query(DBQuestion.id).first() is not None:
-        return 0
-
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    raw_items = raw.get("questions", []) if isinstance(raw, dict) else raw
-    items = _QUESTION_LIST_ADAPTER.validate_python(raw_items)
-
-    notes = db.query(DBNote).all()
-    live_ids = {n.id for n in notes}
-    legacy_links: Dict[str, List[int]] = {}
-    by_doc: Dict[str, int] = {}
-    for n in notes:
-        for qid in n.legacy_question_ids or []:
-            legacy_links.setdefault(qid, []).append(n.id)
-        if n.source_doc_id and n.source_doc_id not in by_doc:
-            by_doc[n.source_doc_id] = n.id
-
-    imported = 0
-    seen: set[str] = set()
-    for q in items:
-        qid = q.id or f"q_standalone_{uuid.uuid4().hex[:8]}"
-        if qid in seen:
-            continue
-        seen.add(qid)
-        linked: List[int] = []
-        for nid in list(q.note_ids) + legacy_links.get(qid, []):
-            if nid in live_ids and nid not in linked:
-                linked.append(nid)
-        if not linked and not q.note_ids and q.source_doc_id in by_doc:
-            linked = [by_doc[q.source_doc_id]]
-        update: Dict[str, object] = {
-            "id": qid,
-            "note_ids": linked,
-            "owner_note_id": linked[0] if linked else None,
-        }
-        if not linked:
-            # Unlinked (or dangling-orphan) item: keep provenance as `former_*` only.
-            update["source_doc_id"] = None
-            update["former_source_doc_id"] = q.former_source_doc_id or q.source_doc_id
-        _save_item(db, q.model_copy(update=update))
-        imported += 1
-
-    db.commit()
-    backup = path.with_name(path.name + ".migrated")
-    if backup.exists():
-        backup = path.with_name(f"{path.name}.migrated-{datetime.now().strftime('%Y%m%d%H%M%S')}")
-    path.rename(backup)
-    logger.info("Imported %d questions from %s into SQLite (backup: %s)", imported, path, backup)
-    return imported
 
 
 # ---------------------------------------------------------------------------

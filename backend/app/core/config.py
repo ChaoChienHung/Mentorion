@@ -24,7 +24,7 @@ def _resolve_vault_dir() -> str:
 class Settings:
     """
     Configuration settings for the application.
-    All user data (app.db, questions.json, library/) lives inside VAULT_DIR,
+    All user data (app.db, library/) lives inside VAULT_DIR,
     which defaults to `<repo>/data` and can be overridden by MENTORION_VAULT_DIR
     (e.g. pointing to a separate private `../Mentorion-Vault` repository).
     """

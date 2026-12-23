@@ -6,7 +6,6 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from backend.app.core.question_variables import TemplateError, evaluate, format_number, instantiate
-from backend.app.domain import question_bank as qb_domain
 from backend.app.domain.quiz_engine import build_bridge_prompt, parse_pasted_questions
 from backend.app.schemas.quiz import QuizQuestionItem
 from backend.app.tests.test_task_scheduling import _make_test_client
@@ -92,8 +91,7 @@ def test_prompt_rules_explain_variables_with_examples_only_for_fitting_types():
     assert not issues and parsed[0].variables and parsed[0].answer == "{{v*t}} km"
 
 
-def test_api_stores_template_and_serves_fresh_numbers(tmp_path, monkeypatch):
-    monkeypatch.setattr(qb_domain, "LEGACY_QUESTION_BANK_PATH", tmp_path / "questions.json")
+def test_api_stores_template_and_serves_fresh_numbers():
     client, _ = _make_test_client()
     try:
         body = {k: v for k, v in SPEED_MCQ.items()}
@@ -128,8 +126,7 @@ def test_api_stores_template_and_serves_fresh_numbers(tmp_path, monkeypatch):
         app.dependency_overrides.clear()
 
 
-def test_blank_accept_does_not_pin_numbers_into_parameterized_blanks(tmp_path, monkeypatch):
-    monkeypatch.setattr(qb_domain, "LEGACY_QUESTION_BANK_PATH", tmp_path / "questions.json")
+def test_blank_accept_does_not_pin_numbers_into_parameterized_blanks():
     client, _ = _make_test_client()
     try:
         res = client.post(

@@ -258,8 +258,8 @@ def load_quiz_questions(
     db: Session = Depends(get_db),
 ):
     """
-    Loads quiz questions across Mentorion's centralized question bank (`questions.json`
-    indexed bidirectionally with `notes.question_ids`), optional read-only sidecars,
+    Loads quiz questions across Mentorion's centralized question bank (SQLite `questions`
+    linked to notes through `note_questions`), optional read-only sidecars,
     inline schema questions, and LLM Function Calling (`submit_quiz_questions`) with dedup.
     """
     questions: list[QuizQuestionItem] = []
@@ -586,7 +586,7 @@ def create_manual_question(
     payload: ManualQuestionRequest,
     db: Session = Depends(get_db),
 ):
-    """Validates and appends a user-authored question (standalone or linked to 1..N notes) to data/questions.json."""
+    """Validates a user-authored question (standalone or linked to 1..N notes) and saves it to the SQLite question bank."""
     requested_ids: list[int] = []
     for nid in payload.note_ids:
         if nid not in requested_ids:
@@ -708,7 +708,7 @@ def update_note_question(
     payload: QuestionPayloadBase,
     db: Session = Depends(get_db),
 ):
-    """Updates an existing question owned by `note_id` in centralized questions.json."""
+    """Updates an existing question owned by `note_id` in the SQLite question bank."""
     note = db.query(DBNote).filter(DBNote.id == note_id).first()
     if not note:
         raise HTTPException(status_code=404, detail="Note not found")
@@ -736,7 +736,7 @@ def delete_note_question(
     question_id: str,
     db: Session = Depends(get_db),
 ):
-    """Deletes a question owned by `note_id` from questions.json and cleans mastery state."""
+    """Deletes a question owned by `note_id` from the SQLite question bank and cleans mastery state."""
     note = db.query(DBNote).filter(DBNote.id == note_id).first()
     if not note:
         raise HTTPException(status_code=404, detail="Note not found")
@@ -842,7 +842,7 @@ def delete_unlinked_questions_endpoint(
     payload: UnlinkedDeleteRequest,
     db: Session = Depends(get_db),
 ):
-    """Permanently deletes selected unlinked questions from questions.json and clears mastery state."""
+    """Permanently deletes selected unlinked questions from the SQLite question bank and clears mastery state."""
     deleted = delete_unlinked_questions(db, payload.question_ids)
     return {
         "ok": True,

@@ -17,7 +17,7 @@ from backend.app.core.llm.base import (
 from backend.app.db.base import Base
 from backend.app.db.dependency import get_db
 from backend.app.db.models import Note as DBNote, User as DBUser
-from backend.app.domain import note_synthesizer, question_bank as qb_domain
+from backend.app.domain import note_synthesizer
 from backend.app.domain.note_synthesizer import (
     build_note_bridge_prompt,
     generate_structured_note_via_llm,
@@ -339,7 +339,6 @@ def _client_with_isolated_storage(tmp_path, monkeypatch):
     lib_dir = tmp_path / "library"
     lib_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(settings, "LIBRARY_DIR", str(lib_dir))
-    monkeypatch.setattr(qb_domain, "LEGACY_QUESTION_BANK_PATH", tmp_path / "questions.json")
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -467,7 +466,7 @@ def test_library_note_ai_endpoints_and_save_with_questions(tmp_path, monkeypatch
         assert gen_ok.json()["title"] == "PCA Overview"
         assert len(gen_ok.json()["questions"]) == 1
 
-        # 4. POST /api/library/notes persists .md file, DBNote, and questions to questions.json
+        # 4. POST /api/library/notes persists .md file, DBNote, and questions to the SQLite question bank
         create_res = client.post(
             "/api/library/notes",
             json={

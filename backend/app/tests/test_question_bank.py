@@ -1,6 +1,3 @@
-import json
-import tempfile
-from pathlib import Path
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
@@ -12,13 +9,11 @@ from backend.app.api.v1.dependencies import limiter
 from backend.app.db.base import Base
 from backend.app.db.dependency import get_db
 from backend.app.db.models import Note as DBNote, User as DBUser
-from backend.app.domain import question_bank as qb_domain
 from backend.app.domain.question_bank import (
     append_questions_for_note,
     delete_question_for_note,
     get_questions_for_note,
     update_question_for_note,
-    import_legacy_question_bank,
     verify_question_links,
 )
 from backend.app.domain import fsrs
@@ -56,67 +51,32 @@ def _create_note(db, title="Clustering Foundations", source_doc_id="doc.clusteri
 def test_bidirectional_question_ownership_and_deduplication():
     db = _make_memory_db()
     note = _create_note(db)
-    with tempfile.TemporaryDirectory() as tmp:
-        bank_path = Path(tmp) / "questions.json"
-        q1 = MCQQuestion(
-            prompt="Which learning paradigm does clustering belong to?",
-            options=["Supervised", "Unsupervised"],
-            answer="Unsupervised",
-            source="llm",
-        )
-        q2 = ShortEssayQuestion(
-            prompt="Explain why distance metrics matter in k-means clustering.",
-            reference_points=["assign points to nearest centroid", "scale sensitivity"],
-            source="llm",
-        )
-        dup_q1 = MCQQuestion(
-            prompt="Which learning paradigm does clustering belong to",
-            options=["Supervised", "Unsupervised"],
-            answer="Unsupervised",
-            source="llm",
-        )
-
-        added, skipped = append_questions_for_note(db, note, [q1, q2, dup_q1])
-        assert len(added) == 2
-        assert skipped == 1
-        assert len(note.question_ids) == 2
-
-        # Verify bidirectional consistency: note.question_ids <-> questions.json.owner_note_id
-        errors = verify_question_links(db)
-        assert errors == []
-
-
-def test_legacy_import_unions_note_ids_legacy_mirror_and_source_doc_fallback(tmp_path):
-    db = _make_memory_db()
-    note = _create_note(db)
-    other = _create_note(db, title="Other", source_doc_id="doc.other")
-    other.legacy_question_ids = ["q_mirror_only"]
-    db.add(other)
-    db.commit()
-
-    bank_path = tmp_path / "questions.json"
-    bank_path.write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "questions": [
-                    {"id": "q_owned", "owner_note_id": note.id, "type": "true_false", "prompt": "Owned?", "answer": True},
-                    {"id": "q_mirror_only", "type": "true_false", "prompt": "Mirror only?", "answer": False},
-                    {"id": "q_by_doc", "source_doc_id": "doc.clustering", "type": "true_false", "prompt": "By doc?", "answer": True},
-                    {"id": "q_free", "category": "Systems", "type": "true_false", "prompt": "Free?", "answer": True},
-                ],
-            }
-        ),
-        encoding="utf-8",
+    q1 = MCQQuestion(
+        prompt="Which learning paradigm does clustering belong to?",
+        options=["Supervised", "Unsupervised"],
+        answer="Unsupervised",
+        source="llm",
+    )
+    q2 = ShortEssayQuestion(
+        prompt="Explain why distance metrics matter in k-means clustering.",
+        reference_points=["assign points to nearest centroid", "scale sensitivity"],
+        source="llm",
+    )
+    dup_q1 = MCQQuestion(
+        prompt="Which learning paradigm does clustering belong to",
+        options=["Supervised", "Unsupervised"],
+        answer="Unsupervised",
+        source="llm",
     )
 
-    assert import_legacy_question_bank(db, bank_path) == 4
-    assert [q.id for q in get_questions_for_note(db, note)] == ["q_owned", "q_by_doc"]
-    assert note.question_ids == ["q_owned", "q_by_doc"]
-    assert other.question_ids == ["q_mirror_only"]
-    assert qb_domain.get_question(db, "q_free").note_ids == []
-    assert verify_question_links(db) == []
-    assert not bank_path.exists()
+    added, skipped = append_questions_for_note(db, note, [q1, q2, dup_q1])
+    assert len(added) == 2
+    assert skipped == 1
+    assert len(note.question_ids) == 2
+
+    # Verify bidirectional consistency: note.question_ids <-> question owner_note_id
+    errors = verify_question_links(db)
+    assert errors == []
 
 
 def test_grade_essay_via_function_calling_mock():
@@ -156,45 +116,42 @@ def test_grade_essay_via_function_calling_mock():
 def test_update_and_delete_question_preserves_bidirectional_consistency():
     db = _make_memory_db()
     note = _create_note(db)
-    with tempfile.TemporaryDirectory() as tmp:
-        bank_path = Path(tmp) / "questions.json"
-        q1 = MCQQuestion(
-            prompt="Which algorithm partitions data into k clusters?",
-            options=["K-means", "PCA", "Naive Bayes"],
-            answer="K-means",
-            difficulty=2,
-            source="manual",
-        )
-        added, _ = append_questions_for_note(db, note, [q1])
-        assert len(added) == 1
-        qid = added[0].id
-        assert qid
+    q1 = MCQQuestion(
+        prompt="Which algorithm partitions data into k clusters?",
+        options=["K-means", "PCA", "Naive Bayes"],
+        answer="K-means",
+        difficulty=2,
+        source="manual",
+    )
+    added, _ = append_questions_for_note(db, note, [q1])
+    assert len(added) == 1
+    qid = added[0].id
+    assert qid
 
-        updated_spec = MCQQuestion(
-            prompt="Which unsupervised algorithm partitions points into k clusters by centroid?",
-            options=["K-means", "PCA", "SVM"],
-            answer="K-means",
-            difficulty=3,
-            explanation="K-means iteratively minimizes within-cluster variance.",
-            source="llm",  # update_question_for_note must preserve original source='manual'
-        )
-        updated = update_question_for_note(db, note, qid, updated_spec)
-        assert updated is not None
-        assert updated.id == qid
-        assert updated.source == "manual"
-        assert updated.difficulty == 3
-        assert updated.options == ["K-means", "PCA", "SVM"]
-        assert verify_question_links(db) == []
+    updated_spec = MCQQuestion(
+        prompt="Which unsupervised algorithm partitions points into k clusters by centroid?",
+        options=["K-means", "PCA", "SVM"],
+        answer="K-means",
+        difficulty=3,
+        explanation="K-means iteratively minimizes within-cluster variance.",
+        source="llm",  # update_question_for_note must preserve original source='manual'
+    )
+    updated = update_question_for_note(db, note, qid, updated_spec)
+    assert updated is not None
+    assert updated.id == qid
+    assert updated.source == "manual"
+    assert updated.difficulty == 3
+    assert updated.options == ["K-means", "PCA", "SVM"]
+    assert verify_question_links(db) == []
 
-        assert delete_question_for_note(db, note, qid) is True
-        assert delete_question_for_note(db, note, qid) is False
-        assert get_questions_for_note(db, note) == []
-        assert verify_question_links(db) == []
+    assert delete_question_for_note(db, note, qid) is True
+    assert delete_question_for_note(db, note, qid) is False
+    assert get_questions_for_note(db, note) == []
+    assert verify_question_links(db) == []
 
 
-def test_note_questions_crud_endpoints(tmp_path, monkeypatch):
+def test_note_questions_crud_endpoints():
     limiter.store.clear()
-    monkeypatch.setattr(qb_domain, "LEGACY_QUESTION_BANK_PATH", tmp_path / "questions.json")
 
     engine = create_engine(
         "sqlite://",
@@ -279,11 +236,10 @@ def test_note_questions_crud_endpoints(tmp_path, monkeypatch):
         app.dependency_overrides.clear()
 
 
-def test_fill_in_blank_accept_adds_alias_and_corrects_mastery(tmp_path, monkeypatch):
+def test_fill_in_blank_accept_adds_alias_and_corrects_mastery():
     from backend.app.db.models import QuestionAttempt as DBQuestionAttempt, QuestionMastery as DBQuestionMastery
 
     limiter.store.clear()
-    monkeypatch.setattr(qb_domain, "LEGACY_QUESTION_BANK_PATH", tmp_path / "questions.json")
 
     engine = create_engine(
         "sqlite://",
