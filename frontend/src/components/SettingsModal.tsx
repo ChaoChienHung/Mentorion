@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronDown, Clock, Database, Eye, EyeOff, KeyRound, Loader2, RotateCcw, X } from "lucide-react";
+import { Check, ChevronDown, Clock, Database, Eye, EyeOff, FolderSync, KeyRound, Loader2, RotateCcw, X } from "lucide-react";
 import { useActionNotify } from "../hooks/useActionNotify";
 import { MENTORION_COPY, MENTORION_LANGUAGES, type MentorionLang } from "../i18n";
 import type { QuizQuestion } from "../types";
@@ -18,6 +18,8 @@ interface SettingsModalProps {
   lang: MentorionLang;
   onChangeLang: (lang: MentorionLang) => void;
   onLlmStatusChanged?: () => void;
+  calendarConnected: boolean;
+  onOpenCalendar: () => void;
   onClose: () => void;
 }
 
@@ -44,6 +46,8 @@ export function SettingsModal({
   lang,
   onChangeLang,
   onLlmStatusChanged,
+  calendarConnected,
+  onOpenCalendar,
   onClose,
 }: SettingsModalProps) {
   const zh = lang === "zh-Hant";
@@ -633,6 +637,26 @@ export function SettingsModal({
                 </div>
               </div>
             )}
+          </div>
+
+          <div className="border-t border-zinc-200" />
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <FolderSync size={16} className="text-zinc-900 shrink-0" />
+              <div>
+                <div className="text-[15px] font-medium text-zinc-950">Google Calendar</div>
+                <div className="text-xs text-zinc-500">
+                  {calendarConnected ? MENTORION_COPY[lang].gcalConnected : MENTORION_COPY[lang].gcalOff}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenCalendar}
+              className="shrink-0 px-3.5 py-2 rounded-xl border border-zinc-200 bg-white hover:border-zinc-900 text-xs font-medium text-zinc-900 cursor-pointer transition-colors"
+            >
+              {calendarConnected ? MENTORION_COPY[lang].syncConsole : MENTORION_COPY[lang].connectCalendar}
+            </button>
           </div>
 
           {vaultStatus && (

@@ -147,3 +147,38 @@ def test_category_conversion_runs_once(tmp_path):
         db.close()
     finally:
         app.dependency_overrides.clear()
+
+
+def test_stats_count_a_note_under_each_of_its_tags():
+    client, SessionLocal = _make_test_client()
+    try:
+        user_id = _ensure_local_user(SessionLocal)
+        with SessionLocal() as db:
+            for i, tags in enumerate((["ml", "design"], ["design"])):
+                note = DBNote(
+                    user_id=user_id, title=f"N{i}", content="", tags=tags, type="new", pattern="C",
+                    created_at="2026-12-01", first_date="2026-12-01",
+                )
+                db.add(note)
+                db.flush()
+                db.add(DBTask(note_id=note.id, type="new", scheduled_date="2026-12-01", revision_number=0))
+                db.add(
+                    DBStudyCompletion(
+                        user_id=user_id, note_id=note.id, tags=tags, task_type="practice",
+                        scheduled_date="2026-12-01", completed_at="2026-12-01T10:00:00", duration_minutes=10,
+                    )
+                )
+            db.commit()
+
+        def rows(**params):
+            stats = client.get("/api/stats", params=params).json()
+            notes = {r["tag"]: r["totalNotes"] for r in stats["tagStats"]}
+            time = {r["tag"]: (r["total"], r["timeSpentMinutes"]) for r in stats["timeByTag"]}
+            return stats["totalNotes"], stats["totalCompletedPractice"], notes, time
+
+        assert rows() == (2, 2, {"ml": 1, "design": 2}, {"ml": (2, 10), "design": (4, 20)})
+        # While filtering, only the selected tags get a row, with the same numbers as without the filter.
+        assert rows(tags="ml") == (1, 1, {"ml": 1}, {"ml": (2, 10)})
+        assert rows(tags="design") == (2, 2, {"design": 2}, {"design": (4, 20)})
+    finally:
+        app.dependency_overrides.clear()

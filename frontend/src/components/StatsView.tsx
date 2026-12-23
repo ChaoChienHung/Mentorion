@@ -1,10 +1,10 @@
 import { BarChart3 } from "lucide-react";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
-import type { StatsResponse } from "../types";
+import type { StatsResponse, TagTimeStat } from "../types";
 import { ActivityHeatmap } from "./ActivityHeatmap";
-import { TagDonutChart } from "./TagDonutChart";
+import { TagBarChart } from "./TagBarChart";
 import { StatsTagFilter } from "./StatsTagFilter";
-import { tagLabel, UNTAGGED_KEY } from "../utils/tags";
+import { tagLabel } from "../utils/tags";
 
 export interface StatsViewProps {
   stats: StatsResponse | null;
@@ -14,42 +14,6 @@ export interface StatsViewProps {
   showTagBreakdown: boolean;
   onToggleTagBreakdown: () => void;
   lang: MentorionLang;
-}
-
-const TAG_PALETTE = [
-  "#2563eb",
-  "#0d9488",
-  "#d97706",
-  "#7c3aed",
-  "#e11d48",
-  "#059669",
-  "#ea580c",
-  "#0284c7",
-  "#c026d3",
-  "#65a30d",
-  "#4f46e5",
-  "#0891b2",
-];
-const NEUTRAL_TAG_COLOR = "#64748b";
-const NEUTRAL_TAGS = new Set([UNTAGGED_KEY, "__practice__"]);
-
-function buildTagColorMap(tags: string[]): Map<string, string> {
-  const colorMap = new Map<string, string>();
-  const uniqueSorted = Array.from(new Set(tags)).sort((a, b) => a.localeCompare(b));
-  let paletteIdx = 0;
-  for (const tag of uniqueSorted) {
-    if (NEUTRAL_TAGS.has(tag)) {
-      colorMap.set(tag, NEUTRAL_TAG_COLOR);
-    } else {
-      const color =
-        paletteIdx < TAG_PALETTE.length
-          ? TAG_PALETTE[paletteIdx]
-          : `hsl(${Math.round((paletteIdx * 137.508) % 360)}, 62%, 46%)`;
-      colorMap.set(tag, color);
-      paletteIdx += 1;
-    }
-  }
-  return colorMap;
 }
 
 export function StatsView({
@@ -64,35 +28,13 @@ export function StatsView({
   const t = MENTORION_COPY[lang];
   const displayStats = selectedTags.length > 0 ? (filteredStats ?? stats) : stats;
 
-  const tagColorMap = buildTagColorMap([
-    ...(stats?.timeByTag || []).map((item) => item.tag),
-    ...(displayStats?.timeByTag || []).map((item) => item.tag),
-  ]);
+  const tagBars = (value: (item: TagTimeStat) => number) =>
+    (displayStats?.timeByTag || []).map((item) => ({ name: tagLabel(item.tag, lang), value: value(item) }));
 
-  const taskData = (displayStats?.timeByTag || [])
-    .map((item) => {
-      const color = tagColorMap.get(item.tag) || NEUTRAL_TAG_COLOR;
-      return {
-        name: tagLabel(item.tag, lang),
-        value: item.total,
-        color,
-        fill: color,
-      };
-    })
-    .filter((d) => d.value > 0);
-
-  const timeData = (displayStats?.timeByTag || [])
-    .map((item) => {
-      const color = tagColorMap.get(item.tag) || NEUTRAL_TAG_COLOR;
-      return {
-        name: tagLabel(item.tag, lang),
-        value: item.timeSpentMinutes || 0,
-        color,
-        fill: color,
-      };
-    })
-    .filter((d) => d.value > 0);
-
+  const overlapNote =
+    lang === "zh-Hant"
+      ? "一篇筆記可有多個標籤，每個標籤都計入，加總會大於總數"
+      : "A note counts under each of its tags, so rows can add up to more than the total";
   const tagStatsList = displayStats?.tagStats || [];
   const diffMap = displayStats?.questionsByDifficulty || { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 };
   const starCounts = [1, 2, 3, 4, 5].map((s) => ({
@@ -211,10 +153,13 @@ export function StatsView({
       {showTagBreakdown && tagStatsList.length > 0 && (
         <div className="bg-white rounded-2xl p-6 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-4 text-left">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-zinc-500">
-              {lang === "zh-Hant" ? "各標籤完整分佈" : "Full Distribution by Tag"}
-            </span>
-            <span className="text-xs font-mono text-zinc-400">
+            <div>
+              <span className="text-xs font-semibold text-zinc-500 block">
+                {lang === "zh-Hant" ? "各標籤完整分佈" : "Full Distribution by Tag"}
+              </span>
+              <span className="text-[11px] text-zinc-400 block mt-0.5">{overlapNote}</span>
+            </div>
+            <span className="text-xs font-mono text-zinc-400 shrink-0">
               {tagStatsList.length} {lang === "zh-Hant" ? "個標籤" : "tags"}
             </span>
           </div>
@@ -306,27 +251,25 @@ export function StatsView({
         </div>
       </div>
 
-      {/* TWO PIE CHARTS FOR TAGS AND TIME SPENT */}
+      {/* Tasks and study time per tag */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <TagDonutChart
-          title={lang === "zh-Hant" ? "各標籤的任務數量" : "Scheduled Tasks by Tag"}
-          subtitle="Each task counts under its main tag"
-          data={taskData}
-          formatValue={(v) => (lang === "zh-Hant" ? `${v} 個任務` : `${v} tasks`)}
+        <TagBarChart
+          title={lang === "zh-Hant" ? "各標籤的任務數量" : "Tasks by Tag"}
+          note={overlapNote}
+          data={tagBars((item) => item.total)}
+          formatValue={(v) => (lang === "zh-Hant" ? `${v} 個` : `${v}`)}
           emptyText={lang === "zh-Hant" ? "尚無任務資料" : "No task data yet"}
-          lang={lang}
         />
-        <TagDonutChart
-          title={lang === "zh-Hant" ? "實際學習時間投入比例" : "Actual Study Time Distribution"}
-          subtitle="Time Investment (Minutes Spent per Tag)"
-          data={timeData}
+        <TagBarChart
+          title={lang === "zh-Hant" ? "各標籤的學習時間" : "Study Time by Tag"}
+          note={overlapNote}
+          data={tagBars((item) => item.timeSpentMinutes || 0)}
           formatValue={(v) => (lang === "zh-Hant" ? `${v} 分鐘` : `${v} min`)}
           emptyText={
             lang === "zh-Hant"
               ? "尚無已完成任務的時間統計"
               : "No completed task time recorded yet"
           }
-          lang={lang}
         />
       </div>
 

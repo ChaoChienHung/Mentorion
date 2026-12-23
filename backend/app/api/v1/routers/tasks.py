@@ -853,10 +853,10 @@ def get_stats(
     def matches(item_tags: Optional[List[str]]) -> bool:
         return not selected_tags or not selected_tags.isdisjoint(item_tags or [UNTAGGED])
 
-    def stat_tag(item_tags: Optional[List[str]]) -> str:
-        """One tag per note so totals add up: the first selected one, otherwise the main tag."""
+    def stat_tags(item_tags: Optional[List[str]]) -> List[str]:
+        """Every tag of the item (only the selected ones while filtering), so per-tag rows can overlap."""
         own = item_tags or [UNTAGGED]
-        return next((t for t in own if t in selected_tags), own[0])
+        return [t for t in own if t in selected_tags] if selected_tags else own
 
     all_user_notes = (
         db.query(DBNote)
@@ -975,13 +975,14 @@ def get_stats(
     overdue_by_note: dict[int, int] = {}
 
     for c in completion_rows:
-        tag_key = MIXED_PRACTICE if c.note_id in mixed_practice_ids else stat_tag(live_tags.get(c.note_id, c.tags))
-        tag_entry = tag_time_agg.setdefault(
-            tag_key, {"completed": 0, "uncompleted": 0, "total": 0, "timeSpentMinutes": 0}
-        )
-        tag_entry["total"] += 1
-        tag_entry["completed"] += 1
-        tag_entry["timeSpentMinutes"] += int(c.duration_minutes or 0)
+        is_mixed = c.note_id in mixed_practice_ids
+        for tag_key in [MIXED_PRACTICE] if is_mixed else stat_tags(live_tags.get(c.note_id, c.tags)):
+            tag_entry = tag_time_agg.setdefault(
+                tag_key, {"completed": 0, "uncompleted": 0, "total": 0, "timeSpentMinutes": 0}
+            )
+            tag_entry["total"] += 1
+            tag_entry["completed"] += 1
+            tag_entry["timeSpentMinutes"] += int(c.duration_minutes or 0)
 
         act_date = str(c.completed_at or "")[:10] or c.scheduled_date
 
@@ -1036,12 +1037,12 @@ def get_stats(
             )
 
     for t, task_tags in pending_task_rows:
-        tag_key = MIXED_PRACTICE if t.note_id in mixed_practice_ids else stat_tag(task_tags)
-        tag_entry = tag_time_agg.setdefault(
-            tag_key, {"completed": 0, "uncompleted": 0, "total": 0, "timeSpentMinutes": 0}
-        )
-        tag_entry["total"] += 1
-        tag_entry["uncompleted"] += 1
+        for tag_key in [MIXED_PRACTICE] if t.note_id in mixed_practice_ids else stat_tags(task_tags):
+            tag_entry = tag_time_agg.setdefault(
+                tag_key, {"completed": 0, "uncompleted": 0, "total": 0, "timeSpentMinutes": 0}
+            )
+            tag_entry["total"] += 1
+            tag_entry["uncompleted"] += 1
         if t.type == "revision":
             if t.scheduled_date < today_str:
                 overdue_count += 1
@@ -1108,29 +1109,29 @@ def get_stats(
 
     tag_agg: dict[str, dict[str, Any]] = {}
     for n in filtered_notes:
-        tag = stat_tag(n.tags)
-        entry = tag_agg.setdefault(
-            tag,
-            {
-                "tag": tag,
-                "totalNotes": 0,
-                "completedSeries": 0,
-                "completedNew": 0,
-                "completedRevision": 0,
-                "completedPractice": 0,
-                "overdueCount": 0,
-                "completedTasks": 0,
-                "questionsAnswered": 0,
-            },
-        )
-        entry["totalNotes"] += 1
-        entry["completedSeries"] += completed_series_by_note.get(n.id, 0)
-        entry["completedNew"] += completed_new_by_note.get(n.id, 0)
-        entry["completedRevision"] += completed_revision_by_note.get(n.id, 0)
-        entry["completedPractice"] += completed_practice_by_note.get(n.id, 0)
-        entry["overdueCount"] += overdue_by_note.get(n.id, 0)
-        entry["completedTasks"] += completed_tasks_by_note.get(n.id, 0)
-        entry["questionsAnswered"] += questions_by_note.get(n.id, 0)
+        for tag in stat_tags(n.tags):
+            entry = tag_agg.setdefault(
+                tag,
+                {
+                    "tag": tag,
+                    "totalNotes": 0,
+                    "completedSeries": 0,
+                    "completedNew": 0,
+                    "completedRevision": 0,
+                    "completedPractice": 0,
+                    "overdueCount": 0,
+                    "completedTasks": 0,
+                    "questionsAnswered": 0,
+                },
+            )
+            entry["totalNotes"] += 1
+            entry["completedSeries"] += completed_series_by_note.get(n.id, 0)
+            entry["completedNew"] += completed_new_by_note.get(n.id, 0)
+            entry["completedRevision"] += completed_revision_by_note.get(n.id, 0)
+            entry["completedPractice"] += completed_practice_by_note.get(n.id, 0)
+            entry["overdueCount"] += overdue_by_note.get(n.id, 0)
+            entry["completedTasks"] += completed_tasks_by_note.get(n.id, 0)
+            entry["questionsAnswered"] += questions_by_note.get(n.id, 0)
 
     tag_stats = sorted(
         tag_agg.values(),

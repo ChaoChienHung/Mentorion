@@ -329,6 +329,13 @@ export default function App() {
     }
   };
 
+  // From Settings: the console shows the connection progress and any error.
+  const openCalendarSync = () => {
+    setSettingsOpen(false);
+    setActiveTab("sync");
+    if (!googleAccessToken) void handleConnectGoogle();
+  };
+
   // Export current schedule tasks directly to Google Calendar
   const handleExportToGcal = async () => {
     if (!googleAccessToken) {
@@ -574,10 +581,10 @@ export default function App() {
         </div>
 
         {/* Navigation Section */}
-        <nav className="p-4 flex-1 space-y-1.5 overflow-y-auto">
+        <nav className="p-4 md:py-3 flex-1 space-y-1.5 md:space-y-1 overflow-y-auto">
           <button
             onClick={() => setActiveTab("cover")}
-            className={`w-full flex items-center gap-3.5 px-4 py-3 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
+            className={`w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
               activeTab === "cover"
                 ? "bg-white text-zinc-900 shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
@@ -589,7 +596,7 @@ export default function App() {
 
           <button
             onClick={() => setActiveTab("reading")}
-            className={`w-full flex items-center gap-3.5 px-4 py-3 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
+            className={`w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
               activeTab === "reading"
                 ? "bg-white text-zinc-900 shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
@@ -600,21 +607,11 @@ export default function App() {
           </button>
 
           <button
-            type="button"
-            onClick={() => setQuickNotesOpen(true)}
-            className="w-full flex items-center gap-3.5 px-4 py-3 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
-          >
-            <NotebookPen size={18} strokeWidth={1.75} />
-            <span className="flex-1">{t.navQuickNotes}</span>
-            <span className="text-xs text-zinc-500">⌘.</span>
-          </button>
-
-          <button
             onClick={() => {
               setBankInitialFilter(null);
               setActiveTab("bank");
             }}
-            className={`w-full flex items-center gap-3.5 px-4 py-3 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
+            className={`w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
               activeTab === "bank"
                 ? "bg-white text-zinc-900 shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
@@ -629,7 +626,7 @@ export default function App() {
               setActiveTab("calendar");
               setSelectedDateStr(toLocalDateStr());
             }}
-            className={`w-full flex items-center justify-between px-4 py-3 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
+            className={`w-full flex items-center justify-between px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
               activeTab === "calendar"
                 ? "bg-white text-zinc-900 shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
@@ -648,7 +645,7 @@ export default function App() {
 
           <button
             onClick={() => setActiveTab("interleaved")}
-            className={`w-full flex items-center gap-3.5 px-4 py-3 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
+            className={`w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
               activeTab === "interleaved"
                 ? "bg-white text-zinc-900 shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
@@ -660,7 +657,7 @@ export default function App() {
 
           <button
             onClick={() => setActiveTab("add_task")}
-            className={`w-full flex items-center gap-3.5 px-4 py-3 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
+            className={`w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
               activeTab === "add_task"
                 ? "bg-white text-zinc-900 shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
@@ -672,7 +669,7 @@ export default function App() {
 
           <button
             onClick={() => setActiveTab("stats")}
-            className={`w-full flex items-center gap-3.5 px-4 py-3 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
+            className={`w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
               activeTab === "stats"
                 ? "bg-white text-zinc-900 shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
@@ -684,7 +681,7 @@ export default function App() {
 
           <button
             onClick={() => setActiveTab("schema")}
-            className={`w-full flex items-center gap-3.5 px-4 py-3 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
+            className={`w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
               activeTab === "schema"
                 ? "bg-white text-zinc-900 shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
@@ -701,7 +698,7 @@ export default function App() {
               onClick={() => {
                 if (llmAvailable) setActiveTab("coach");
               }}
-              className={`w-full flex items-center justify-between gap-3 px-4 py-3 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left ${
+              className={`w-full flex items-center justify-between gap-3 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left ${
                 !llmAvailable
                   ? "text-zinc-500 bg-white/[0.02] cursor-not-allowed opacity-70"
                   : activeTab === "coach"
@@ -734,8 +731,17 @@ export default function App() {
 
           <div className="pt-4 border-t border-zinc-800/80 my-4" />
 
+          <DailyModeSidebarCard
+            status={dailyMode}
+            lang={lang}
+            onOpenSettings={() => setDailyModeOpen(true)}
+          />
+        </nav>
+
+        {/* Sidebar footer: always visible, does not scroll with the navigation */}
+        <div className="p-4 border-t border-zinc-800/80 flex flex-col space-y-2">
           {/* Study Load + Due Revisions widget */}
-          <div className="px-4 py-4 rounded-xl bg-zinc-900/75 border border-zinc-800/80 text-[13px] space-y-3.5">
+          <div className="px-3.5 py-3 rounded-xl bg-zinc-900/75 border border-zinc-800/80 text-[13px] space-y-2.5">
             <div
               className="space-y-1.5"
               title={
@@ -795,7 +801,7 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="pt-2.5 space-y-1.5 border-t border-zinc-800/80 font-mono text-xs text-zinc-400">
+                <div className="pt-2 space-y-1 border-t border-zinc-800/80 font-mono text-xs text-zinc-400">
                   <div className="flex justify-between items-center gap-2">
                     <span>{t.deficit}</span>
                     {dailyMode && dailyMode.phase !== "off" ? (
@@ -820,30 +826,17 @@ export default function App() {
               </>
             )}
           </div>
-
-          <div className="mt-3">
-            <DailyModeSidebarCard
-              status={dailyMode}
-              lang={lang}
-              onOpenSettings={() => setDailyModeOpen(true)}
-            />
-          </div>
-        </nav>
-
-        {/* Sidebar Footer Google Calendar status */}
-        <div className="p-5 border-t border-zinc-800/80 flex flex-col space-y-3">
-          <div className="flex items-center justify-between text-[13px] text-zinc-400">
-            <span>Google Calendar</span>
-            <span className={googleAccessToken ? "text-white font-medium" : "text-zinc-500"}>
-              {googleAccessToken ? t.gcalConnected : t.gcalOff}
-            </span>
-          </div>
           <button
-            onClick={googleAccessToken ? () => setActiveTab("sync") : handleConnectGoogle}
-            className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700/80 text-[13px] font-medium rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            type="button"
+            id="sidebar-quick-notes-btn"
+            onClick={() => setQuickNotesOpen(true)}
+            className="w-full py-2 px-3 bg-zinc-950/60 hover:bg-zinc-900 text-zinc-400 hover:text-zinc-100 border border-zinc-800/80 text-xs font-medium rounded-xl transition-colors flex items-center justify-between gap-2 cursor-pointer"
           >
-            <FolderSync size={15} />
-            <span>{googleAccessToken ? t.syncConsole : t.connectCalendar}</span>
+            <span className="flex items-center gap-2">
+              <NotebookPen size={14} strokeWidth={1.8} />
+              <span>{t.navQuickNotes}</span>
+            </span>
+            <span className="text-[10px] font-mono text-zinc-500">⌘.</span>
           </button>
           <button
             type="button"
@@ -1269,6 +1262,8 @@ export default function App() {
         lang={lang}
         onChangeLang={handleChangeLang}
         onLlmStatusChanged={refreshLlmStatus}
+        calendarConnected={Boolean(googleAccessToken)}
+        onOpenCalendar={openCalendarSync}
         onClose={() => setSettingsOpen(false)}
       />
 

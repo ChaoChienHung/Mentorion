@@ -116,10 +116,10 @@
 
 ### 4.4 雙軌目標、完成系列統計與標籤篩選
 
-- **今日學習量（Study Load）＋ 雙軌紀律**：左側卡片分為三個明確無衝突的欄位——「今日學習量（Study Load）」（由後端 `study_completions` 依**實際完成日 `completed_at`** 計算：`New +2 pt`、`Revision +1 pt`、`Practice +1 pt`，無寫死上限與假進度條，僅顯示總 `pt` 與 `X New · Y Rev · Z Prac` 構成）、「今日到期複習」（`todayDueRevisionsCompleted / todayDueRevisionsTotal`）與「累積欠債（Daily Study Mode 跨日 `new` 缺額）」；`/api/stats` 的 `deficitPoints` 仍保留在 API，但 UI 不再顯示。
+- **今日學習量（Study Load）＋ 雙軌紀律**：側欄底部固定顯示的卡片分為三個明確無衝突的欄位——「今日學習量（Study Load）」（由後端 `study_completions` 依**實際完成日 `completed_at`** 計算：`New +2 pt`、`Revision +1 pt`、`Practice +1 pt`，無寫死上限與假進度條，僅顯示總 `pt` 與 `X New · Y Rev · Z Prac` 構成）、「今日到期複習」（`todayDueRevisionsCompleted / todayDueRevisionsTotal`）與「累積欠債（Daily Study Mode 跨日 `new` 缺額）」；`/api/stats` 的 `deficitPoints` 仍保留在 API，但 UI 不再顯示。
 - **必修與選修學分**：`corePoints`（必修／推進）＝ `New` 加上單次 `>= 25` 題的 `Practice`，就是每日學習模式要求達標的分數；`electivePoints`（選修／鞏固）＝ `Revision` 加上 `< 25` 題的 `Practice`。兩者相加等於 `points`。規則說明見 [../guide/user-guide.md](../guide/user-guide.md) §2。
 - **已熟練筆記（`completedSeries`）**：目前熟練度 `6` 的筆記數，加上舊版 `DBReviewLog` 畢業紀錄保留的歷史數（見 §2.2）。
-- **標籤多選篩選**：`GET /api/stats?tags=...` 只看符合任一所選標籤的筆記；「標籤分佈」展開各標籤對照表。每篇只算在一個標籤下（所選的第一個，沒選時是主要標籤），所以各列加總等於總數。完成紀錄用筆記目前的標籤，筆記已刪除時才用當時存的。
+- **標籤多選篩選**：`GET /api/stats?tags=...` 只看符合任一所選標籤的筆記；「標籤分佈」展開各標籤對照表。每篇（及其任務、時間、答題）計入它的每個標籤，所以標籤數字和標籤篩選一致，各列加總可能大於總數；上方總數仍不重複計算。篩選時只列出所選標籤。統計頁用長條圖顯示數量，不顯示占比。完成紀錄用筆記目前的標籤，筆記已刪除時才用當時存的。
 
 ### 4.5 每日學習模式（Daily Study Mode）
 
