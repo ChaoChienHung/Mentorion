@@ -23,6 +23,7 @@ html {
 }
 
 :root {
+  --mobile-nav-h: 0px;
   --ed-bg-page: #f7f7f8;
   --ed-bg-sidebar: #141518;
   --ed-bg-surface: #f4f4f5;
@@ -38,6 +39,20 @@ html {
   --ed-accent-soft: #f4f4f5;
   --ed-doc-color: #15803d;
   --ed-doc-soft: rgba(21, 128, 61, 0.08);
+}
+
+@media (max-width: 767px) {
+  :root {
+    /* Height of the bottom tab bar (MobileNav) */
+    --mobile-nav-h: calc(3.5rem + 1px + env(safe-area-inset-bottom));
+  }
+
+  /* iOS zooms the page when a focused field is under 16px */
+  input:not([type="checkbox"], [type="radio"], [type="range"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
 }
 
 .editorial-prose {
@@ -123,29 +138,12 @@ html {
   color: var(--ed-text-secondary);
 }
 
-.editorial-prose pre {
-  margin: 16px 0;
-  padding: 14px 16px;
-  border-radius: 10px;
-  background: var(--ed-bg-surface);
-  border: 1px solid var(--ed-border-subtle);
-  overflow-x: auto;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
 .editorial-prose code {
   font-family: var(--font-mono);
   font-size: 0.88em;
   background: var(--ed-bg-surface);
   padding: 1px 5px;
   border-radius: 4px;
-}
-
-.editorial-prose pre code {
-  background: transparent;
-  padding: 0;
 }
 
 /* Inline & compact block Markdown/KaTeX inside questions and quiz answers */
@@ -155,23 +153,6 @@ html {
   background: var(--ed-bg-surface);
   padding: 1px 5px;
   border-radius: 4px;
-}
-
-.math-text pre {
-  margin: 8px 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--ed-bg-surface);
-  border: 1px solid var(--ed-border-subtle);
-  overflow-x: auto;
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  line-height: 1.55;
-}
-
-.math-text pre code {
-  background: transparent;
-  padding: 0;
 }
 
 .math-text-block {
@@ -184,8 +165,7 @@ html {
 
 .math-text-block p:last-child,
 .math-text-block ul:last-child,
-.math-text-block ol:last-child,
-.math-text-block pre:last-child {
+.math-text-block ol:last-child {
   margin-bottom: 0;
 }
 
@@ -205,51 +185,28 @@ html {
   margin-bottom: 3px;
 }
 
-/* Lark-style scrollable table window */
-.editorial-prose .md-table-wrap {
-  width: 100%;
-  overflow-x: auto;
-  margin: 20px 0;
-  border: 1px solid var(--ed-border-subtle);
-  border-radius: 12px;
-  background: var(--ed-bg-elevated);
-  scrollbar-width: thin;
+/* Markdown viewer (src/markdown-viewer/) in Mentorion's colors */
+:root {
+  --mdv-muted: var(--ed-text-muted);
+  --mdv-line: var(--ed-border-subtle);
+  --mdv-surface: var(--ed-bg-surface);
+  --mdv-accent: var(--ed-text-primary);
+  --mdv-mono: var(--font-mono);
 }
 
-.editorial-prose .md-table-wrap table {
-  width: max-content;
-  min-width: 100%;
-  border-collapse: collapse;
-  font-size: 14.5px;
-  line-height: 1.55;
+.math-text .mdv-table,
+.math-text .mdv-code,
+.math-text .mdv-figure {
+  margin: 8px 0;
 }
 
-.editorial-prose .md-table-wrap th,
-.editorial-prose .md-table-wrap td {
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--ed-border-subtle);
-  border-right: 1px solid var(--ed-border-subtle);
-  white-space: nowrap;
-  vertical-align: top;
+:is(.editorial-prose, .math-text) a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
-.editorial-prose .md-table-wrap th:last-child,
-.editorial-prose .md-table-wrap td:last-child {
-  border-right: none;
-}
-
-.editorial-prose .md-table-wrap tbody tr:last-child td {
-  border-bottom: none;
-}
-
-.editorial-prose .md-table-wrap thead th {
-  background: var(--ed-bg-surface);
-  font-weight: 600;
-  color: var(--ed-text-primary);
-}
-
-.editorial-prose .md-table-wrap tbody tr:hover td {
-  background: var(--ed-bg-hover);
+:is(.editorial-prose, .math-text) a.mdv-card {
+  text-decoration: none;
 }
 
 /* Hide clunky native browser number input spinners globally */

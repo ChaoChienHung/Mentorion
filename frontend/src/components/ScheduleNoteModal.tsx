@@ -75,7 +75,7 @@ export function ScheduleNoteModal({ note, tasks, lang, onScheduled, onClose }: S
     <ModalShell open onClose={onClose} dismissDisabled={saving} ariaLabelledBy="schedule-note-title">
       <form
         onSubmit={(e) => void handleSubmit(e)}
-        className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white shadow-2xl p-5 sm:p-6 space-y-5 text-left text-sm"
+        className="w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white shadow-2xl p-5 sm:p-6 space-y-5 text-left text-sm"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">

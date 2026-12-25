@@ -24,6 +24,7 @@ import {
   DailyModeSettingsModal,
   DailyModeSidebarCard,
 } from "./components/DailyModePanel";
+import { MobileNav } from "./components/MobileNav";
 import { HelpModal } from "./components/HelpModal";
 import { QuickNotes } from "./components/QuickNotes";
 import { SettingsModal } from "./components/SettingsModal";
@@ -125,6 +126,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [quickNotesOpen, setQuickNotesOpen] = useState(false);
+  // Below md the sidebar is a full-screen menu opened from the bottom bar.
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Cmd+. / Ctrl+. opens and closes quick notes from any view
   useEffect(() => {
@@ -550,7 +553,17 @@ export default function App() {
   return (
     <div className="min-h-screen md:h-screen md:overflow-hidden bg-[#f7f7f8] text-[#111827] flex flex-col md:flex-row font-sans" id="applet-root">
       {/* LEFT SIDEBAR PANEL */}
-      <aside className="w-full md:w-72 md:h-screen md:sticky md:top-0 z-50 bg-[#141518] text-[#d4d4d8] flex flex-col shrink-0 border-r border-white/[0.07]" id="app-sidebar">
+      <aside
+        id="app-sidebar"
+        onClick={(e) => {
+          if ((e.target as HTMLElement).closest("button:not(:disabled)")) setMobileMenuOpen(false);
+        }}
+        className={`${
+          mobileMenuOpen
+            ? "flex fixed inset-x-0 top-0 bottom-[var(--mobile-nav-h)] overflow-y-auto overscroll-contain"
+            : "hidden"
+        } md:flex md:sticky md:inset-auto md:top-0 md:w-72 md:h-screen md:overflow-visible z-50 bg-[#141518] text-[#d4d4d8] flex-col shrink-0 border-r border-white/[0.07]`}
+      >
         {/* Brand header */}
         <div className="px-5 py-6 border-b border-white/[0.07] flex items-center justify-between gap-2">
           <button
@@ -581,7 +594,7 @@ export default function App() {
         </div>
 
         {/* Navigation Section */}
-        <nav className="p-4 md:py-3 flex-1 space-y-1.5 md:space-y-1 overflow-y-auto">
+        <nav className="p-4 md:py-3 flex-1 space-y-1.5 md:space-y-1 md:overflow-y-auto">
           <button
             onClick={() => setActiveTab("cover")}
             className={`w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
@@ -836,7 +849,7 @@ export default function App() {
               <NotebookPen size={14} strokeWidth={1.8} />
               <span>{t.navQuickNotes}</span>
             </span>
-            <span className="text-[10px] font-mono text-zinc-500">⌘.</span>
+            <span className="hidden md:inline text-[10px] font-mono text-zinc-500">⌘.</span>
           </button>
           <button
             type="button"
@@ -854,8 +867,21 @@ export default function App() {
         </div>
       </aside>
 
+      <MobileNav
+        activeTab={activeTab}
+        menuOpen={mobileMenuOpen}
+        pendingCount={pendingTasksCount}
+        lang={lang}
+        onSelectTab={(tab) => {
+          setMobileMenuOpen(false);
+          if (tab === "calendar") setSelectedDateStr(toLocalDateStr());
+          setActiveTab(tab);
+        }}
+        onToggleMenu={() => setMobileMenuOpen((open) => !open)}
+      />
+
       {/* RIGHT MAIN WORKSPACE */}
-      <main className="flex-1 flex flex-col min-w-0 md:h-screen md:overflow-hidden" id="app-workspace">
+      <main className="flex-1 flex flex-col min-w-0 pb-[var(--mobile-nav-h)] md:h-screen md:overflow-hidden" id="app-workspace">
         <div
           id={WORKSPACE_SCROLL_CONTAINER_ID}
           className="flex-1 overflow-y-auto [overflow-anchor:none]"

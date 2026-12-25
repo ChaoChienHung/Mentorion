@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -48,6 +48,11 @@ const backendTarget =
   readRuntimeApiUrl() ||
   'http://localhost:8000'
 
+// Extra Host names Vite answers to, e.g. the Tailscale name `tailscale serve` forwards.
+// Only exact names pass (`*` and `.ts.net` are ignored), so Vite's DNS rebinding protection stays on.
+const { MENTORION_ALLOWED_HOSTS = '' } = loadEnv('', path.resolve(__dirname, '..'), 'MENTORION_')
+const allowedHosts = MENTORION_ALLOWED_HOSTS.split(',').map((h) => h.trim().toLowerCase()).filter((h) => /^[a-z0-9][a-z0-9.-]*$/.test(h))
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss(), mentorionRuntimeRegistryPlugin()],
@@ -59,6 +64,7 @@ export default defineConfig({
   server: {
     port: Number(process.env.VITE_PORT || 5173),
     strictPort: false,
+    allowedHosts,
     proxy: {
       '/api': {
         target: backendTarget,

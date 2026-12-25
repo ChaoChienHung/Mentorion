@@ -64,7 +64,7 @@ Currently, it returns the full `Note` object, mainly because the `success` flag 
     3. **Local LLM（本地策略）**：同以 `BaseLLMProvider` 作為 Strategy 介面，透過 OpenAI-compatible `base_url`（免雲端 Key）對接本地推論服務；若本地模型不支援原生 tool calling，策略內部可退回結構化 JSON 輸出＋共用解析器（`parse_pasted_questions` / `parse_structured_note_reply`），使上層 Service 與 Frontend 零改動。
   - **目前覆蓋範圍**：已涵蓋 AI 筆記結構化整理（`/api/library/notes/ai-prompt` + `/ai-parse` + `/ai-generate`）、筆記與獨立題庫 AI 出題（`/api/quiz/prompt` + `/api/quiz/parse` + `/api/quiz/generate`）、簡答／開放／申論題 **AI 評比**（`/api/quiz/grade-essay-prompt` + `/api/quiz/grade-essay`）、單題深度解析（`/api/quiz/explain-prompt` + `/api/quiz/explain`）與弱點補強出題（`/api/coach/remediate-prompt` + `/api/coach/remediate`）。
 - **AI 結構化整理（LLM API + 4-backtick Prompt Bridge）與因果推導鏈**：
-  - **背景與問題**：使用者希望以專業且免設定 API Key 也能運作的方式整理學習筆記（含 `->` 因果推導鏈與可選題目），且過去以三反引號包裹 Markdown 時，一旦內文包含程式碼區塊便會提前閉合外框，迫使舊版 Prompt 禁止使用標題、粗體與標準程式碼區塊。
+  - **背景與問題**：使用者希望以專業且免設定 API Key 也能運作的方式整理學習筆記（含因果推導與可選題目；推導在筆記裡寫成完整句子，`->` 只用在對使用者說明），且過去以三反引號包裹 Markdown 時，一旦內文包含程式碼區塊便會提前閉合外框，迫使舊版 Prompt 禁止使用標題、粗體與標準程式碼區塊。
   - **決策與取捨**：實作雙軌流程（`backend/app/schemas/note_ai.py`、`backend/app/domain/note_synthesizer.py`）——有 API Key 時透過 `BaseLLMProvider` 呼叫 `submit_structured_note` tool；無 Key 或慣用瀏覽器端 LLM 時走不呼叫模型的 Prompt Bridge（`POST /api/library/notes/ai-prompt` + `/ai-parse`）。Prompt Bridge 統一改用四反引號（````` ````markdown `````）外框與可選 `<!-- mentorion-questions -->` JSON 區塊，得以完整保留真實 Markdown／LaTeX 語法並向下相容三反引號；題目生成支援獨立 `question_language`，且與出題引擎共用 `quiz_engine._question_rules` 避免規則分叉。
 - **AI 筆記整理的事實查核（Fact-Check）**：
   - **背景與問題**：原始素材（課堂筆記、對話紀錄）可能含錯誤或過時資訊 -> 若 LLM 只做「零遺漏重組」會把錯誤原封不動寫進筆記與題目 -> 間隔重複反而強化錯誤記憶。
@@ -73,6 +73,8 @@ Currently, it returns the full `Note` object, mainly because the `success` flag 
   - **決策**：`user.py` 改用 `ConfigDict(from_attributes=True)`、`main.py` 以 `lifespan` 取代 `@app.on_event("startup")`、`security.py` 與 `dependencies.py` 改用 `datetime.now(timezone.utc)`、`setup.cfg` 明確鎖定 `asyncio_default_fixture_loop_scope = function`，消除版本升級警告。
 - **`dev:lan` 安全邊界取捨**：
   - **決策與權衡**：前端 `npm run dev:lan`（`vite --host`）僅作為單人／受信任區域網路開發測試用途，經 Vite 代理連線至僅監聽 `127.0.0.1` 的 FastAPI 後端；因維持本地免登入牆的單人核心原則，不開放對外公網暴露（跨網路存取建議走 Tailscale 或額外驗證）。
+- **用 Tailscale 從手機連線（`npm run phone`）**：
+  - **決策與權衡**：`tailscale serve` 轉發到只聽本機的 `vite preview`，後端與前端都不對區網開放。Vite 只接受 `MENTORION_ALLOWED_HOSTS` 列出的主機名稱（`*` 與 `.ts.net` 這類萬用寫法會被忽略），保留 DNS rebinding 防護。用打包後的版本而不是開發伺服器，手機要下載的檔案少很多。
 - **原生筆記 `mentorion.*` 命名空間隔離與外部同步防撞守衛**：
   - **背景與問題**：過去 Mentorion 自建筆記使用 `note.<slug>` 作為 `source_doc_id`，且 `POST /api/schema-sync/import` 僅以 `(user_id, source_doc_id)` 查找重疊紀錄。若外部 Vault（如 Nexus）剛好出現同名 ID，重新同步會靜默覆蓋 Mentorion 原生筆記在 SQLite 中的內容與路徑。
   - **決策與取捨**：自建筆記改採保留前綴 `mentorion.<slug>_<8碼隨機 hex>` 隔離命名空間；並在 `schema_source.py` 提供 `is_mentorion_native_note` 同時檢查 `mentorion.*` 與 `file_path` 是否位於 `LIBRARY_DIR`（一併保護既有的舊版 `note.*` 本地筆記）。`import_schema_sync` 遇外部來源冒用 `mentorion.*` 或撞及原生筆記時直接列入 `failed[]` 並略過寫入，外部審核端點（`tracked-sources`、`record-by-source`、`mark-reviewed`）亦完全忽略原生筆記。

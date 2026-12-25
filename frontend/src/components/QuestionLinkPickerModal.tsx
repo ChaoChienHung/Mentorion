@@ -62,7 +62,7 @@ export function QuestionLinkPickerModal({
 
   return (
     <ModalShell open={open} onClose={onClose} tier="nested" dismissDisabled={saving}>
-      <div className="w-full max-w-lg max-h-[85vh] flex flex-col rounded-2xl border border-zinc-200 bg-white shadow-2xl">
+      <div className="w-full max-w-lg max-h-[85dvh] flex flex-col rounded-2xl border border-zinc-200 bg-white shadow-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-zinc-200 px-5 py-4">
           <div>
             <h3 className="text-base font-bold font-display text-zinc-950">

@@ -80,7 +80,7 @@ Mentorion **不依賴自由文本 JSON 解析**，而是強制模型呼叫宣告
 - **支援題型**：`mcq`、`short_answer`、`true_false`、`open`、`short_essay`、`essay`
 - **防重複機制**：呼叫 LLM 前會自動帶入該筆記既有的 `existing_prompts`，要求模型避免生成語意重複題目；回傳後再由 `question_bank.py` 執行正規化與 Jaccard 相似度去重，並寫入 SQLite 題庫（`questions` / `note_questions`）。
 - **選擇題選項品質**：`_question_rules` 在要求 `mcq` / `multi_select` 時加上干擾選項規則：干擾選項與正解考同一個概念（常見誤解、差一點就對、筆記別處成立的敘述）、寫成只錯一個關鍵細節的部分正確敘述、各選項長度與細節程度相近，「以上皆是／皆非」只偶爾在真的能考到概念時使用。三條出題軌道（Prompt Bridge、雲端、本機 LLM）共用這份規則。
-- **填空不放進公式**：`fill_in_blank` 規則要求 `___` 只出現在一般文字，不放進 `$...$`（KaTeX 會把 `_` 當下標而報錯）；前端 `utils/markdown.ts` 的 `mathBlanks` 另外把公式裡殘留的 `___`（含 `\text{___}`）畫成底線空格，舊題目也能正常顯示。
+- **填空不放進公式**：`fill_in_blank` 規則要求 `___` 只出現在一般文字，不放進 `$...$`（KaTeX 會把 `_` 當下標而報錯）；前端 `utils/markdown.ts` 的 `mathBlanks`（公式交給 Viewer 前先處理）另外把公式裡殘留的 `___`（含 `\text{___}`）畫成底線空格，舊題目也能正常顯示。
 - **可變數字**：要求 `mcq`、`multi_select`、`fill_in_blank` 或 `short_answer` 時，規則說明何時加 `variables` 並用 `{{公式}}` 寫數字（計算題、數字本身不是重點），附一個適合與一個不適合（定義、常數、年份、筆記寫明的數值）的例子；Function Calling 宣告以陣列形式提供 `variables`。格式見 [docs/api.md](../api.md)。
 
 ### 3.2 申論題批改：`grade_essay_answer`

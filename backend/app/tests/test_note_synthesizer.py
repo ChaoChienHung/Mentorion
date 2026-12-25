@@ -60,7 +60,7 @@ def test_build_note_bridge_prompt_without_questions_and_empty_material():
         rules_lang="en",
     )
     assert "above discussion" in prompt_en
-    assert "->" in prompt_en
+    assert "Do not replace sentences with `->` arrow chains" in prompt_en
     assert "````markdown" in prompt_en
     assert "Do NOT include quiz questions" in prompt_en
     assert "mentorion-questions" not in prompt_en
@@ -75,7 +75,7 @@ def test_build_note_bridge_prompt_without_questions_and_empty_material():
     )
     assert "原始資料" in prompt_zh
     assert "QKV scaled dot-product attention" in prompt_zh
-    assert "->" in prompt_zh
+    assert "正文不要用 `->` 箭頭串代替句子" in prompt_zh
     assert "````markdown" in prompt_zh
     assert "請勿在回覆中附加測驗題" in prompt_zh
     assert "mentorion-questions" not in prompt_zh

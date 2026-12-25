@@ -669,7 +669,7 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
       {/* Batch bar */}
       {selected.size > 0 && (
         // Below md the window scrolls (fixed); from md up the workspace pane scrolls (sticky keeps it clear of the sidebar).
-        <div className="fixed inset-x-3 bottom-3 z-40 md:sticky md:inset-x-auto md:bottom-5 md:z-30">
+        <div className="fixed inset-x-3 bottom-[calc(var(--mobile-nav-h)+0.75rem)] z-40 md:sticky md:inset-x-auto md:bottom-5 md:z-30">
           <div className="max-w-3xl mx-auto rounded-2xl bg-zinc-950 text-white shadow-2xl px-3 py-2.5 flex flex-wrap items-center gap-1.5">
             <span className="px-2 text-xs font-mono">
               {zh ? `已選 ${selected.size} 題` : `${selected.size} selected`}

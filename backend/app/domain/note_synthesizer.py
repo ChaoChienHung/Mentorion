@@ -239,7 +239,7 @@ def build_note_bridge_prompt(
             + "## 內容整理與推導原則\n"
             "- **消化重組，不逐字照抄**：不要機械式照搬原文或對話先後順序，請消化後依清晰的邏輯脈絡重新組織（概念定義 → 核心機制／公式 → 比較與適用邊界 → 常見誤區）。\n"
             "- **零知識點遺漏**：保留所有重要概念、解釋、推導步驟、公式、邊界條件與實作細節，不捏造不存在的資訊。\n"
-            "- **完整保留因果推導鏈（`->`）**：凡涉及因果推導或設計理由（例如 `事實／限制 -> 為何既有假設或方法會失效 -> 成立的核心不變量（invariant）-> 最終採用方法或結論`），務必用簡潔箭頭 `->` 串出完整不中斷的邏輯鏈。\n"
+            "- **完整保留因果推導**：凡涉及因果推導或設計理由，務必用連貫的完整句子依序寫出：事實或限制、既有假設或方法為何失效、仍然成立的核心不變量（invariant）、最後採用的方法或結論，不跳步。正文不要用 `->` 箭頭串代替句子。\n"
             "- **完整啟用 Mentorion Markdown**：可自由使用標題階層（`#`、`##`、`###`）、`**粗體**` 標示關鍵詞、巢狀清單、比較表格、原生 LaTeX（行內 `$...$`、獨立公式 `$$...$$`；表格內若需直槓符號如絕對值或條件機率，建議優先使用 `\\lvert...\\rvert`、`\\mid` 或 `\\Vert` 以利跨編輯器相容，雖然 Mentorion 亦可安全解析表格內的 `$|...|$` 與 `$\\|...\\|$`），以及標準三反引號程式碼區塊（`` ```python ``、`` ```cpp `` 等，不需改用 `\"\"\"`）。\n"
             + lang_rule
             + hints_block
@@ -276,7 +276,7 @@ def build_note_bridge_prompt(
             + "## Synthesis & Reasoning Guidelines\n"
             "- **Digest and reorganize**: Do not copy verbatim or rigidly follow the original conversation/source order—digest and reorganize the material into a clear, logical flow.\n"
             "- **Zero information loss**: Ensure no knowledge points, reasoning steps, formulas, edge cases, or important details are lost, and never fabricate facts.\n"
-            "- **Explicit causal / derivation chains (`->`)**: Whenever the material builds a causal derivation or design rationale (such as `fact/constraint -> why a prior assumption or method breaks -> the core invariant that holds -> the resulting method or conclusion`), explicitly capture that unbroken logic chain using simple arrows (`->`) so the reasoning stays transparent.\n"
+            "- **Complete causal reasoning**: Whenever the material builds a causal derivation or design rationale, write every step in order as connected sentences: the fact or constraint, why a prior assumption or method breaks, the core invariant that still holds, and the resulting method or conclusion. Do not replace sentences with `->` arrow chains.\n"
             "- **Full Mentorion Markdown enabled**: Freely use Markdown headers (`#`, `##`, `###`), `**bold**` emphasis, nested lists, comparison tables, native LaTeX (`$...$` inline, `$$...$$` display; inside Markdown tables prefer `\\lvert...\\rvert`, `\\mid`, or `\\Vert` for vertical bars to maximize cross-editor portability, though Mentorion also safely parses `$|...|$` and `$\\|...\\|$` in tables), and standard triple-backtick fenced code blocks (`` ```python ``, `` ```cpp ``, etc.—do not replace them with `\"\"\"`).\n"
             + lang_rule
             + hints_block
@@ -576,7 +576,7 @@ def generate_structured_note_via_llm(
         "Synthesize all key points (general concepts, explanations, formulas, and details) from the source material below into a clean, accurate Mentorion Markdown note and submit it via `submit_structured_note`.\n",
         "- Digest and reorganize the material into a clear, logical flow rather than copying verbatim or rigidly following the original order.\n",
         "- Ensure zero knowledge points, reasoning steps, formulas, edge cases, or important details are lost; never fabricate facts.\n",
-        "- Whenever the material builds a causal derivation or design rationale (such as `fact/constraint -> why a prior assumption or method breaks -> core invariant -> resulting method or conclusion`), explicitly capture that unbroken logic chain using simple arrows (`->`).\n",
+        "- Whenever the material builds a causal derivation or design rationale, write every step in order as connected sentences (fact or constraint, why a prior assumption or method breaks, core invariant, resulting method or conclusion). Do not replace sentences with `->` arrow chains.\n",
         "- Use full Markdown: headings (`#`, `##`, `###`), `**bold**` key terms, nested lists, comparison tables where useful, native LaTeX (`$...$` / `$$...$$`; inside Markdown tables prefer `\\lvert...\\rvert`, `\\mid`, or `\\Vert` for vertical bars), and standard fenced code blocks.\n",
         "- Do NOT put YAML frontmatter inside the `content` field.\n",
         lang_instruction,

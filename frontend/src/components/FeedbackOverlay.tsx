@@ -40,7 +40,7 @@ export function ToastBanner({
       role={isError ? "alert" : "status"}
       aria-live={isError ? "assertive" : "polite"}
       aria-hidden={!visible}
-      className={`fixed left-1/2 bottom-[max(1.75rem,env(safe-area-inset-bottom))] -translate-x-1/2 z-[90] w-max max-w-[min(480px,calc(100vw-32px))] transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+      className={`fixed left-1/2 bottom-[calc(var(--mobile-nav-h)+1.25rem)] md:bottom-7 -translate-x-1/2 z-[90] w-max max-w-[min(480px,calc(100vw-32px))] transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
         visible
           ? "opacity-100 translate-y-0 scale-100 pointer-events-auto"
           : "opacity-0 translate-y-3 scale-[0.97] pointer-events-none"

@@ -235,12 +235,12 @@ export function EditorialReaderView({
       : null;
 
   const renderedHtml = useMemo(
-    () => (activeNote ? renderMentorionMarkdown(activeNote.content || "") : ""),
+    () => (activeNote ? renderMentorionMarkdown(activeNote.content || "", activeNote.id) : ""),
     [activeNote],
   );
   const editPreviewHtml = useMemo(
-    () => (editingNote && editPreview ? renderMentorionMarkdown(editContent || "") : ""),
-    [editingNote, editPreview, editContent],
+    () => (editingNote && editPreview ? renderMentorionMarkdown(editContent || "", activeNote?.id) : ""),
+    [editingNote, editPreview, editContent, activeNote?.id],
   );
 
   const startEditingNote = (note: Note) => {
@@ -707,10 +707,10 @@ export function EditorialReaderView({
                     setEditingNote(false);
                     setEditError(null);
                   }}
-                  className="w-full text-left px-6 py-4 hover:bg-zinc-50 transition-colors cursor-pointer flex items-center justify-between gap-4"
+                  className="w-full text-left px-6 py-4 hover:bg-zinc-50 transition-colors cursor-pointer flex flex-col items-start gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
                 >
-                  <div className="min-w-0 space-y-1">
-                    <div className="text-base font-semibold text-zinc-950 truncate">
+                  <div className="min-w-0 max-w-full space-y-1">
+                    <div className="text-base font-semibold text-zinc-950 line-clamp-2 sm:line-clamp-none sm:truncate">
                       {note.title}
                     </div>
                     <div className="text-xs font-mono text-zinc-400 flex flex-wrap items-center gap-2">
@@ -756,7 +756,8 @@ export function EditorialReaderView({
       {/* Subtle Left-Edge Hover Trigger Zone */}
       <div
         onMouseEnter={() => setDrawerOpen(true)}
-        className="fixed left-0 md:left-72 top-0 bottom-0 w-7 z-30 flex items-center justify-start group cursor-pointer"
+        onClick={() => setDrawerOpen(true)}
+        className="fixed left-0 md:left-72 top-0 bottom-[var(--mobile-nav-h)] w-7 z-30 flex items-center justify-start group cursor-pointer"
         title={lang === "zh-Hant" ? "移入開啟複習工具列" : "Hover to open review dock"}
       >
         <div className="relative ml-1.5 px-1 py-4 rounded-r-lg bg-zinc-900/10 group-hover:bg-zinc-900 group-hover:text-white text-zinc-500 transition-all">
@@ -774,10 +775,15 @@ export function EditorialReaderView({
         </div>
       </div>
 
+      {/* Touch screens have no mouse-leave: tap outside to close */}
+      {drawerOpen && (
+        <div aria-hidden="true" onClick={() => setDrawerOpen(false)} className="md:hidden fixed inset-0 z-[35] bg-zinc-950/30" />
+      )}
+
       {/* Left Hover Overlay Drawer (Priority Review Tasks + Note Tasks & Practices + Utilities) */}
       <div
         onMouseLeave={() => setDrawerOpen(false)}
-        className={`fixed left-0 md:left-72 top-0 bottom-0 w-80 z-40 bg-white/95 backdrop-blur-md border-r border-zinc-200 shadow-2xl p-6 flex flex-col justify-between transition-all duration-200 ease-out ${
+        className={`fixed left-0 md:left-72 top-0 bottom-[var(--mobile-nav-h)] w-80 max-w-[88vw] z-40 bg-white/95 backdrop-blur-md border-r border-zinc-200 shadow-2xl p-6 flex flex-col justify-between transition-all duration-200 ease-out ${
           drawerOpen
             ? "opacity-100 translate-x-0 visible"
             : "opacity-0 -translate-x-4 invisible pointer-events-none"
@@ -1321,7 +1327,7 @@ export function EditorialReaderView({
       <ModalShell open={quizOpen} tier="base" onClose={() => setQuizOpen(false)}>
         <div
           onMouseDown={(e) => e.stopPropagation()}
-          className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl"
+          className="w-full max-w-3xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl"
         >
           <QuizPanel
             note={activeNote}

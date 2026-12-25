@@ -307,7 +307,7 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div className="p-6 space-y-6 max-h-[82vh] overflow-y-auto">
+        <div className="p-6 space-y-6 max-h-[82dvh] overflow-y-auto">
           {/* Language */}
           <div className="flex items-center justify-between gap-4">
             <div>

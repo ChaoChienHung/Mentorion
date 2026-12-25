@@ -64,4 +64,4 @@
   - Store the revision record for further spaced repetition revision
   - Add difficulty as the revision level increase
   - Add questions reviewer and answer checker
-- 外出時用手機連本機（Tailscale，之後研究）：熱點同網段的 `dev:lan` 只在電腦旁邊可用。Tailscale 以 WireGuard 建私人點對點網路（tailnet），每台裝置得到固定 `100.x.y.z` IP 與 MagicDNS 名稱，協調伺服器只交換金鑰、資料不經過它，打不通時才經 DERP 中繼（仍加密）。手機與電腦登入同一帳號後，手機用 5G 也能連回家裡的電腦，且外人連不到（不同於 ngrok 公開網址；本 App 沒有登入牆，不應公開到網路）。待確認：Vite `server.allowedHosts` 要加 MagicDNS 名稱；`tailscale serve` 可提供 `https://<機器>.<tailnet>.ts.net` 憑證，讓加入主畫面的 PWA 能用離線快取與推播。
+- 手機離線使用：連線使用已完成（見 `README.md` 的 Tailscale 步驟）。構想：手機先存題目與作答，連上電腦後由後端計算排程，不在前端重寫；AI 批改與出題仍需連線。先看 Noema 離線版的做法再決定。

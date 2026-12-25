@@ -71,3 +71,10 @@
   - `runWithToast(action, { success, error })`：將非同步 API 呼叫與成功／失敗通知綁在同一條執行路徑上，確保關鍵操作回饋一致且不遺漏。
 - **文字要短**：Toast 只說結果（「已新增題目」「已複製 Prompt」「時間到」），不放操作說明或括號補充；需要說明的內容放在畫面上，不放在 Toast。
 - **樣式**：`ToastBanner`（`FeedbackOverlay.tsx`）是底部置中的圓角膠囊（`rounded-[1.75rem]`、半透明深色＋模糊、柔和陰影），14–15px 字、32px 圓形狀態圖示，進出場 300ms 淡入＋微幅位移縮放。
+
+## Markdown 一律經過共用 Viewer
+
+- `frontend/src/markdown-viewer/` 是從 Ludwigia `blueprints/markdown-viewer/` 原樣複製的 Viewer，負責解析、顯示、安全檢查與放大檢視。要修正時先改藍圖並跑案例，再複製過來，不在這裡單獨修改。
+- Mentorion 專屬的部分只放在 `utils/markdown.ts`：公式填空、內部連結，以及把筆記的相對圖檔路徑轉成 `/api/library/notes/{id}/files/`。
+- `main.tsx` 對整個頁面呼叫一次 `attachViewer`，新出現的內容會自動有複製、放大與捲動功能，元件不用各自處理。
+- 顏色由 `index.css` 的 `--mdv-*` 變數決定。

@@ -2,6 +2,16 @@
 
 ## Awaiting review
 
+- [ ] 2026-12-25 共用 Markdown Viewer、離線文件搜尋與因果鏈規則
+  - **Delivered:** 筆記、題目與快速筆記改用共用 Viewer：表格與長公式可左右捲動；圖片、SVG、HTML 圖可點開放大；程式碼有上色、行號與複製；網址縮短或顯示成卡片。新增唯讀端點 `GET /api/library/notes/{id}/files/{path}` 讀取筆記旁的圖檔。新增 `tools/bm25_search.py`。AI 整理筆記的提示詞改為用完整句子寫因果推導，不再要求 `->` 箭頭串。
+  - **Evidence:** `pytest`、`tsc`、`lint`、`build`、`check_docs.py` 通過（新增 `test_note_files.py`）。用新舊版本顯示 10,174 段既有文字，10,161 段相同，其餘是補上顯示的公式與圖片或縮短的網址。瀏覽器用 Vault 副本看過筆記、SVG 圖與題目表格（桌面、375px）。**沒有**用真的手機或真的 LLM 測。
+  - **Review focus:** 從 Nexus 匯入的筆記，表格公式裡的範數 `\|` 仍顯示成單直線，和以前相同。
+
+- [ ] 2026-12-23 手機連電腦使用（第一步，不含離線）
+  - **Delivered:** 手機寬度改用底部導覽（`MobileNav.tsx`），側欄變成「更多」的全螢幕選單；閱讀頁工具列可點開、點外面關閉；筆記庫標題不再被日期截斷；iOS 輸入框不再自動放大；可加到主畫面（`manifest.webmanifest`、`icons/`）；`npm run phone` 與 `MENTORION_ALLOWED_HOSTS` 供 Tailscale 使用，步驟見 `README.md`。
+  - **Evidence:** `tsc`、`lint`、`build`、`check_docs.py` 通過。瀏覽器用 Vault 副本看過 375px 各頁（AI 導師除外）與桌面，沒有左右溢出。用模擬的 Host 測過：列出的名稱可連，其他名稱以及 `*`、`.ts.net` 這類萬用寫法都回 403。**沒有**用真的手機、真的 Tailscale 或主畫面模式測。
+  - **Review focus:** 底部四個常用分頁是否選對。
+
 - [ ] 2026-12-23 標籤統計改成每個標籤都計入，圓餅圖換成長條圖
   - **Delivered:** `/api/stats` 的 `tagStats`、`timeByTag` 把每篇計入它的每個標籤（取代「只算主要標籤」）；統計頁兩張圖改為 `TagBarChart.tsx`，只顯示數量；移除不再使用的 `recharts`。側欄底部改為固定顯示「今日學習量」、「快速筆記」、「使用手冊」，Google Calendar 連線與同步控制台入口移到「設定」。契約：`docs/specs/review-mode-spec.md` §4.4。
   - **Evidence:** 新增 `test_stats_count_a_note_under_each_of_its_tags`；`pytest`、`tsc`、`lint`、`build`、`check_docs.py` 通過；瀏覽器用 Vault 副本看過（桌面、375px）。**沒有**實際登入 Google 測連線。

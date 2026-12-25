@@ -17,6 +17,7 @@ pip install -e '.[dev]'                              # Editable install (must st
 ./venv/bin/python -m pytest backend/app/tests        # Mocked backend API, schema & FSRS tests (no network/keys)
 cd frontend && npm run lint && npm run build         # Frontend lint & production bundle (when frontend changes)
 cd frontend && npx tsc --noEmit                      # Frontend type-check (also run in CI)
+python3 tools/bm25_search.py "question" "phrasing"    # Offline search for the most relevant docs and notes
 ```
 
 ## Boundaries

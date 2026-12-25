@@ -463,7 +463,7 @@ export function ManualQuestionComposer({
       className={
         embedded
           ? "space-y-5"
-          : "w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 space-y-5 shadow-2xl"
+          : "w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 space-y-5 shadow-2xl"
       }
     >
       {!embedded && (

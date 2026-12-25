@@ -86,7 +86,7 @@ export function CalendarScheduleView({
                 onChangeCalendarDate(today);
                 onSelectDateStr(toLocalDateStr(today));
               }}
-              className="px-3 py-1.5 border border-zinc-200/80 hover:bg-zinc-50 rounded-lg text-xs font-semibold transition-all text-zinc-700 cursor-pointer"
+              className="px-3 py-1.5 border border-zinc-200/80 hover:bg-zinc-50 rounded-lg text-xs font-semibold transition-all text-zinc-700 cursor-pointer whitespace-nowrap"
             >
               {lang === "zh-Hant" ? "今天" : "Today"}
             </button>

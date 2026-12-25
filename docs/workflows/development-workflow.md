@@ -19,7 +19,7 @@ npm ci
 npm run dev
 ```
 
-手機測試（同一網路，如手機熱點）：改跑 `npm run dev:lan`，用 Vite 印出的 `Network:` 網址開啟；後端仍只聽本機，見 [README](../../README.md)。
+手機測試（同一網路，如手機熱點）：改跑 `npm run dev:lan`，用 Vite 印出的 `Network:` 網址開啟；後端仍只聽本機。外出連線用 `npm run phone` 加 Tailscale。步驟見 [README](../../README.md)。
 
 ## 2. 任務管理
 

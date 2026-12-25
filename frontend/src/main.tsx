@@ -3,7 +3,18 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import { ToastProvider } from './components/FeedbackOverlay.tsx';
 import { AuthProvider } from './context/AuthContext.tsx';
+import { attachViewer } from './markdown-viewer/viewer.ts';
+import './markdown-viewer/style.css';
 import './index.css';
+
+// Enlarging figures and copying code, for Markdown shown anywhere in the app
+attachViewer(document, {
+  loadText: async (url) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.text();
+  },
+});
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

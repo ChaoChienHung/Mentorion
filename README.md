@@ -44,7 +44,17 @@ npm run dev
 ```
 > 前端將會運行在 `http://localhost:5173`。
 
-**用手機連（同一個網路，例如手機開熱點、電腦連上）**：改用 `npm run dev:lan` 啟動前端，Vite 會多印出一行 `Network: http://<電腦區網 IP>:5173/`，手機瀏覽器開這個網址即可。後端維持只聽 `127.0.0.1`，手機的 `/api` 請求由電腦上的 Vite 轉發，所以不需要 CORS。本機沒有登入牆，同一網路上的人都能操作，只在自己的熱點或信任的網路使用；外出連線（Tailscale）見 `TODO.md` 討論區。
+**用手機連（同一個網路，例如手機開熱點、電腦連上）**：改用 `npm run dev:lan` 啟動前端，Vite 會多印出一行 `Network: http://<電腦區網 IP>:5173/`，手機瀏覽器開這個網址即可。後端維持只聽 `127.0.0.1`，手機的 `/api` 請求由電腦上的 Vite 轉發，所以不需要 CORS。本機沒有登入牆，同一網路上的人都能操作，只在自己的熱點或信任的網路使用；外出連線用下面的 Tailscale。
+
+**出門也能用手機連（Tailscale）**：只有登入你自己 Tailscale 帳號的裝置連得到，電腦要開著且不能睡眠。
+
+1. 電腦和手機都安裝 [Tailscale](https://tailscale.com/download)，登入同一個帳號，並在管理頁開啟 MagicDNS 與 HTTPS。開啟後，電腦名稱會出現在公開的憑證紀錄裡（別人仍連不進來），不想公開就先改名。
+2. 在根目錄的 `.env.local` 加上電腦的 Tailscale 名稱，沒列出的網址一律拒絕：`MENTORION_ALLOWED_HOSTS=<電腦名稱>.<tailnet>.ts.net`。
+3. 後端照常啟動，前端另外執行 `cd frontend && npm run phone`（打包後在 `http://localhost:4173` 提供，比開發伺服器快；改了程式要重跑）。
+4. 執行 `tailscale serve --bg --https=8443 4173`，手機開它印出的 `https://…:8443` 網址。用 8443 是為了把預設網址留給 Noema，兩個 App 可以同時使用。停止用 `tailscale serve reset`（會清掉這台電腦所有的 serve 設定）。
+5. 加到主畫面：iPhone 用 Safari 的「分享 → 加入主畫面」，Android 用 Chrome 選單的「安裝應用程式」。
+
+不要用 `tailscale funnel`，它會公開到網際網路，而本 App 沒有登入牆。目前沒有離線功能；Google Calendar 連線請在電腦上操作。
 
 ---
 
@@ -165,6 +175,7 @@ Mentorion/
 │   └── tsconfig.json           # TypeScript 編譯器配置
 ├── data/                       # 預設本地資料夾 (app.db / library/)；可被 MENTORION_VAULT_DIR 覆蓋
 ├── schemas/                    # 檔案驅動 Schema 定義 (nexus / obsidian / plain-markdown)
+├── tools/                      # 離線工具：bm25_search.py（搜尋最相關的文件）、check_docs.py（文件檢查）
 ├── docs/                       # 項目詳細設計文檔與 Doc Map
 │   └── agents/                 # 工具無關的 Agent 工作流、軟硬護欄邊界、踩坑紀錄與 Eval 規範
 ├── .env.example                # 環境變數範例（複製為 .env.local 設定 Vault 與 API Key）

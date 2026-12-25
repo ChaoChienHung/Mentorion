@@ -145,8 +145,8 @@ export function RevisionCardModal({
   }, [note.id, note.title, note.content, initialMode, bankRefreshKey]);
 
   const renderedNoteHtml = useMemo(
-    () => renderMentorionMarkdown(note.content || ""),
-    [note.content],
+    () => renderMentorionMarkdown(note.content || "", note.id),
+    [note.content, note.id],
   );
 
   // Mark THIS task completed and schedule next review in +X days

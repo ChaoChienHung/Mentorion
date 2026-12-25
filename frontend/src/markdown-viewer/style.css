@@ -1,0 +1,136 @@
+/* Set these variables on the host to match its theme. `:where` lets any host rule win, whatever the import order. */
+:where(:root) {
+  --mdv-muted: color-mix(in srgb, currentColor 62%, transparent);
+  --mdv-line: color-mix(in srgb, currentColor 16%, transparent);
+  --mdv-surface: color-mix(in srgb, currentColor 5%, transparent);
+  --mdv-accent: #2f6fde;
+  --mdv-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Diagrams cannot read the page's colors, so they get a light sheet in every theme. */
+  --mdv-sheet: #fff;
+  --mdv-radius: 10px;
+  --mdv-keyword: light-dark(#a3310f, #ff9b73);
+  --mdv-string: light-dark(#1b6b3a, #7fd6a0);
+  --mdv-number: light-dark(#8a2f86, #e6a3e2);
+  --mdv-name: light-dark(#1d57b5, #8ebcff);
+}
+
+.mdv-table {
+  position: relative;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 1.2em 0;
+  border: 1px solid var(--mdv-line);
+  border-radius: var(--mdv-radius);
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+}
+.mdv-table table { width: max-content; min-width: 100%; margin: 0; border-collapse: collapse; font-size: 0.9em; line-height: 1.55; }
+/* Long text wraps inside its cell; many columns scroll. */
+.mdv-table :is(th, td) {
+  min-width: 5em;
+  max-width: min(24em, 70vw);
+  padding: 0.55em 0.9em;
+  border: 0 solid var(--mdv-line);
+  border-width: 0 1px 1px 0;
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.mdv-table :is(th, td):last-child { border-right: 0; }
+.mdv-table tbody tr:last-child td { border-bottom: 0; }
+.mdv-table th { background: var(--mdv-surface); font-weight: 600; }
+.mdv-table .katex { white-space: nowrap; }
+
+.mdv-code { position: relative; margin: 1.2em 0; border: 1px solid var(--mdv-line); border-radius: var(--mdv-radius); background: var(--mdv-surface); overflow: hidden; }
+.mdv-code::before { content: attr(data-language); display: block; min-height: 2.6em; padding: 0.7em 4em 0 1.1em; font: 500 0.75rem/1.4 var(--mdv-mono); color: var(--mdv-muted); }
+.mdv-code pre { margin: 0; padding: 0 1.1em 0.9em; border: 0; border-radius: 0; background: none; overflow-x: auto; font: 0.84rem/1.65 var(--mdv-mono); white-space: pre; }
+.mdv-code pre code { padding: 0; background: none; font: inherit; counter-reset: mdv-line; }
+.mdv-line { display: block; min-height: 1.65em; padding-left: calc(var(--mdv-digits, 2) * 1ch + 2ch); position: relative; counter-increment: mdv-line; }
+.mdv-line::before { content: counter(mdv-line); position: absolute; left: 0; width: calc(var(--mdv-digits, 2) * 1ch); text-align: right; color: var(--mdv-muted); user-select: none; }
+.mdv-copy { position: absolute; top: 0.35em; right: 0.45em; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--mdv-muted); cursor: pointer; }
+.mdv-copy:hover { background: var(--mdv-surface); color: inherit; }
+.mdv-copy::before { content: ""; position: absolute; inset: 7px; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='12' height='12' rx='2'/%3E%3Cpath d='M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1'/%3E%3C/svg%3E") center / contain no-repeat; }
+.mdv-copy.mdv-copied::before { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 13l4 4L19 7'/%3E%3C/svg%3E"); }
+.mdv-comment { color: var(--mdv-muted); font-style: italic; }
+.mdv-keyword { color: var(--mdv-keyword); }
+.mdv-string { color: var(--mdv-string); }
+.mdv-number { color: var(--mdv-number); }
+.mdv-name { color: var(--mdv-name); }
+
+/* `relative` keeps KaTeX's hidden, absolutely placed text inside the scrolling box; otherwise it widens the page. */
+.mdv-math { position: relative; max-width: 100%; margin: 1em 0; overflow: auto hidden; }
+.katex.mdv-wide { display: inline-block; max-width: 100%; overflow: auto hidden; vertical-align: middle; }
+.mdv-math-error { font-family: var(--mdv-mono); font-size: 0.88em; border-bottom: 2px dotted #c93a2b; white-space: pre-wrap; }
+
+.mdv-figure { margin: 1.4em 0; text-align: center; }
+.mdv-figure figcaption { margin-top: 0.6em; font-size: 0.86em; color: var(--mdv-muted); }
+.mdv-zoom { display: inline-block; max-width: 100%; padding: 0; border: 0; border-radius: var(--mdv-radius); background: none; color: inherit; font: inherit; cursor: zoom-in; vertical-align: middle; }
+.mdv-zoom img, .mdv-zoom + img { display: block; max-width: 100%; height: auto; margin: 0; border-radius: var(--mdv-radius); }
+/* An SVG without a width takes the width of its box, so a figure's box must have one. */
+.mdv-figure .mdv-zoom:not(.mdv-zoom-frame) { display: block; width: 100%; }
+.mdv-figure .mdv-zoom img { max-height: 85vh; margin: 0 auto; object-fit: contain; }
+.mdv-zoom img:is([src$=".svg"], [src^="data:image/svg"]) { background: var(--mdv-sheet); }
+.mdv-failed-note, .mdv-remote { display: inline-block; padding: 0.6em 1em; border: 1px dashed var(--mdv-line); border-radius: var(--mdv-radius); background: none; color: var(--mdv-muted); font: inherit; font-size: 0.88em; }
+.mdv-remote { cursor: pointer; }
+.mdv-frame-box { position: relative; }
+.mdv-frame { display: block; box-sizing: border-box; width: 100%; height: 320px; border: 1px solid var(--mdv-line); border-radius: var(--mdv-radius); background: var(--mdv-sheet); color-scheme: light; }
+.mdv-zoom-frame { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 34px; height: 34px; background: rgb(20 20 20 / 0.72); color: #fff; }
+
+.mdv-external::after { content: "↗"; margin-left: 0.15em; font-size: 0.8em; }
+.mdv-url { overflow-wrap: anywhere; }
+.mdv-card { display: flex; flex-direction: column; gap: 0.15em; max-width: 34em; margin: 1.1em 0; padding: 0.75em 1em; border: 1px solid var(--mdv-line); border-left: 3px solid var(--mdv-accent); border-radius: var(--mdv-radius); color: inherit; text-decoration: none; }
+.mdv-card:hover { background: var(--mdv-surface); }
+.mdv-card-title { font-weight: 600; }
+.mdv-card-title::after { content: " ↗"; color: var(--mdv-muted); }
+.mdv-card-path { font-size: 0.84em; color: var(--mdv-muted); overflow-wrap: anywhere; }
+.mdv-missing { border-bottom: 1px dashed currentColor; opacity: 0.7; }
+.mdv-task { list-style: none; }
+.mdv-task > input { margin: 0 0.5em 0 -1.4em; }
+.mdv-block { margin: 1em 0; }
+:is(.mdv-table, .mdv-code pre, .mdv-math, .mdv-wide, .mdv-zoom, .mdv-copy, .mdv-card, .mdv-remote):focus-visible { outline: 2px solid var(--mdv-accent); outline-offset: 2px; }
+
+.mdv-lightbox { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: rgb(12 12 14 / 0.92); color: #fff; overflow: hidden; }
+.mdv-lightbox::backdrop { background: none; }
+.mdv-stage { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; touch-action: none; cursor: grab; }
+.mdv-stage:active { cursor: grabbing; }
+.mdv-stage-content { max-width: 92vw; max-height: 82dvh; user-select: none; }
+img.mdv-stage-content { width: auto; height: auto; border-radius: 6px; }
+/* Diagrams scale without losing quality, so they fill the screen. */
+img.mdv-stage-content:is([src$=".svg"], [src^="data:image/svg"]) { width: 92vw; height: 82dvh; object-fit: contain; background: var(--mdv-sheet); }
+iframe.mdv-stage-content { width: 92vw; height: 82dvh; }
+.mdv-lightbox-bar { position: absolute; z-index: 1; top: max(12px, env(safe-area-inset-top)); right: 12px; display: flex; gap: 6px; }
+.mdv-lightbox-bar button { width: 42px; height: 42px; border: 1px solid rgb(255 255 255 / 0.3); border-radius: 50%; background: rgb(44 44 48 / 0.92); color: #fff; font: 400 22px/1 system-ui, sans-serif; cursor: pointer; }
+.mdv-lightbox-bar button:hover { background: rgb(84 84 90 / 0.95); }
+.mdv-lightbox-bar button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.mdv-lightbox-caption { position: absolute; z-index: 1; bottom: max(10px, env(safe-area-inset-bottom)); left: 50%; max-width: 90vw; margin: 0; padding: 0.35em 0.9em; transform: translateX(-50%); border-radius: 99px; background: rgb(0 0 0 / 0.6); font-size: 0.88rem; pointer-events: none; }
+
+mark[data-mdv-highlight] { padding: 0; color: inherit; background: color-mix(in srgb, #f5c400 42%, transparent); cursor: pointer; }
+mark[data-mdv-highlight][data-color="green"] { background: color-mix(in srgb, #35b56a 38%, transparent); }
+mark[data-mdv-highlight][data-color="blue"] { background: color-mix(in srgb, #3b8cf0 36%, transparent); }
+mark[data-mdv-highlight][data-color="pink"] { background: color-mix(in srgb, #ec5fa0 36%, transparent); }
+.mdv-highlight-bar { position: fixed; z-index: 2147483000; display: flex; gap: 6px; padding: 7px; border-radius: 99px; background: #232326; box-shadow: 0 6px 24px rgb(0 0 0 / 0.3); }
+.mdv-highlight-bar button { width: 30px; height: 30px; padding: 0; border: 2px solid rgb(255 255 255 / 0.25); border-radius: 50%; background: #f5c400; color: #fff; font: 400 18px/1 system-ui, sans-serif; cursor: pointer; }
+.mdv-highlight-bar button[data-color="green"] { background: #35b56a; }
+.mdv-highlight-bar button[data-color="blue"] { background: #3b8cf0; }
+.mdv-highlight-bar button[data-color="pink"] { background: #ec5fa0; }
+.mdv-highlight-bar .mdv-highlight-remove { background: none; }
+.mdv-highlight-bar button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+.mdv-editor { display: grid; grid-template: auto minmax(16em, 1fr) / 1fr 1fr; gap: 10px; }
+.mdv-editor-bar { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; min-height: 34px; }
+.mdv-editor-bar button { display: none; }
+.mdv-editor-status { margin-left: auto; font-size: 0.85em; color: var(--mdv-muted); }
+.mdv-editor textarea { width: 100%; padding: 0.9em; border: 1px solid var(--mdv-line); border-radius: var(--mdv-radius); background: none; color: inherit; font: 16px/1.6 var(--mdv-mono); resize: vertical; box-sizing: border-box; }
+.mdv-editor-preview { min-width: 0; overflow: auto; }
+@media (max-width: 720px) {
+  .mdv-editor { grid-template-columns: minmax(0, 1fr); }
+  .mdv-editor-bar button { display: block; padding: 0.45em 1em; border: 1px solid var(--mdv-line); border-radius: 99px; background: none; color: inherit; font: inherit; }
+  .mdv-editor-bar button[aria-pressed="true"] { background: var(--mdv-surface); font-weight: 600; }
+  .mdv-editor[data-pane="source"] .mdv-editor-preview, .mdv-editor[data-pane="preview"] textarea { display: none; }
+}
+@media print {
+  .mdv-table, .mdv-code pre, .mdv-math { overflow: visible; }
+  .mdv-code pre { white-space: pre-wrap; }
+  .mdv-copy, .mdv-zoom-frame { display: none; }
+}

@@ -107,21 +107,6 @@ const sortNotes = (notes: QuickNote[]) =>
       Number(b.pinned) - Number(a.pinned) || b.updated_at.localeCompare(a.updated_at) || b.id - a.id,
   );
 
-/** The shared renderer has no task lists, so show them as boxes. Code blocks stay as written. */
-const withCheckboxes = (source: string) => {
-  let inCode = false;
-  return source
-    .split("\n")
-    .map((line) => {
-      if (line.trim().startsWith("```")) inCode = !inCode;
-      if (inCode) return line;
-      return line.replace(/^(\s*[-*+]\s+)\[([ xX])\]\s/, (_m, bullet: string, mark: string) =>
-        `${bullet}${mark === " " ? "☐" : "☑"} `,
-      );
-    })
-    .join("\n");
-};
-
 const previewOf = (source: string) =>
   source
     .replace(/```[^\n]*\n?/g, " ")
@@ -220,7 +205,7 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
 
   const noteContent = open && !draft ? (note?.content ?? "") : "";
   const html = useMemo(
-    () => (noteContent.trim() ? renderMentorionMarkdown(withCheckboxes(noteContent)) : ""),
+    () => (noteContent.trim() ? renderMentorionMarkdown(noteContent) : ""),
     [noteContent],
   );
 
