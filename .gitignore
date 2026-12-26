@@ -16,3 +16,6 @@ data/app.db-wal
 frontend/dist/
 frontend/node_modules/
 *.egg-info/
+
+# Private or machine-only notes
+/docs/local/
