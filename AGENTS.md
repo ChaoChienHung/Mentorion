@@ -30,6 +30,7 @@ python3 tools/bm25_search.py "question" "phrasing"    # Offline search for the m
 - Maintain unidirectional backend layering (`API → Service → Domain / DB`, `Domain` never imports `API`) and keep the React frontend a pure HTTP client without duplicated scheduling or business logic.
 - Keep documentation coherent as a whole: when editing any doc, read surrounding sections to prevent contradictions or duplication.
 - Review your diff and relevant tests before finishing, and verify both desktop and mobile review flows when changing frontend UI; report what was verified and what was not.
+- **Working with the user**: act as an equal collaborator; when you disagree or see a risk, say so and give your reasons. Label guesses as guesses, and ask when the purpose is unclear. When explaining why, go step by step from the facts to the conclusion without skipping steps.
 - Update `HANDOFF.md` when in-progress state changes or when no work remains (target <= 2,000 tokens, hard limit 6 KiB UTF-8); never copy the backlog from `TODO.md`.
 - **Personal content goes to the Vault**: when a private Vault is mounted (`MENTORION_VAULT_DIR` in `.env`), read its `AGENTS.md` and `docs/` first, and write anything personal there: the user's own preferences, writing guides, drafts, notes, and learning progress. Write to this repo only what anyone who clones it can use. With no Vault, use the Git-ignored `docs/local/`. When unsure, treat it as personal.
 
