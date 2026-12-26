@@ -57,6 +57,10 @@
   - **Decision needed:** 可選開啟的範圍；單人本地端預設仍維持免登入直入。
   - **Acceptance:** 預設單人免登入行為不退化。
 
+- [ ] **P3** 完成根 `README.md` 與文件搬移
+  - **Scope:** 在 `README.md` 補上 Documentation ownership；`docs/api.md` 搬到 `docs/specs/api-spec.md`；刪除 `docs/doc-map.md`；修正所有連結。
+  - **Acceptance:** `python3 tools/check_docs.py` 沒有問題，沒有連結指向舊路徑。
+
 ## 討論（Discussion）
 
 - 舊的後端待辦（原 `backend/DevNotes.md` TODO，部分可能已被 SM-2、難度分級或 Study Coach 功能取代，需作者確認是否仍有效）：

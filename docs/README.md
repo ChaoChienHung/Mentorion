@@ -1,6 +1,6 @@
 # Docs（功能與文件導覽）
 
-這裡按功能指出「先讀什麼」與「實作大致在哪裡」。術語、資料夾責任與各份根文件（`AGENTS.md`、`HANDOFF.md`、`TODO.md`、`REVIEW.md` 等）負責什麼，見根目錄 `README.md`（Documentation ownership；該章節待 `README.md` 未提交變更落地後補上，見 `HANDOFF.md`）。本頁只管 `docs/` 內部的分類與功能導覽，不是逐檔清單。
+這裡按功能指出「先讀什麼」與「實作大致在哪裡」。術語、資料夾責任與各份根文件（`AGENTS.md`、`HANDOFF.md`、`TODO.md`、`REVIEW.md` 等）負責什麼，見根目錄 `README.md`（Documentation ownership；該章節待 `README.md` 未提交變更落地後補上，見 `TODO.md`）。本頁只管 `docs/` 內部的分類與功能導覽，不是逐檔清單。
 
 ## 依任務查找（Find by task）
 
@@ -22,7 +22,7 @@
 | 快速筆記（彈出視窗、`quick_notes`） | `backend/app/api/v1/routers/quick_notes.py`、`frontend/src/components/QuickNotes.tsx` | [api.md](api.md)（快速筆記） |
 | Agent 工程規範與文件 | repo root、`docs/agents/` | `docs/agents/`（[guardrails.md](agents/guardrails.md)、[provenance.md](agents/provenance.md)、[evals.md](agents/evals.md)、[workflows.md](agents/workflows.md)）；重構紀錄見 [tech/refactor-log.md](tech/refactor-log.md)；里程碑見 [design/design-journal.md](design/design-journal.md) |
 
-> 待搬移：`api.md` 暫留在 `docs/` 根目錄；預定搬到 `specs/api-spec.md`，屆時刪除 `doc-map.md` 轉址頁。見 `HANDOFF.md`。
+> 待搬移：`api.md` 暫留在 `docs/` 根目錄；預定搬到 `specs/api-spec.md`，屆時刪除 `doc-map.md` 轉址頁。見 `TODO.md`。
 
 ## 文件分類與放置規則（Classification & placement rules）
 

@@ -24,14 +24,14 @@ python3 tools/bm25_search.py "question" "phrasing"    # Offline search for the m
 
 ### Always
 
-- **Enter through the indexes first (unconditional)**: before any non-trivial task, do both steps in Documentation & Skills (`docs/README.md` routes, `skills/` triggers) and read `README.md` (Terminology, Repository Map, Documentation ownership). When resuming work, read `HANDOFF.md` and check `git status --short`.
+- **Enter through the indexes first (unconditional)**: before any non-trivial task, do both steps in Documentation & Skills (`docs/README.md` routes, `skills/` triggers) and read `README.md` (Terminology, Repository Map, Documentation ownership). When resuming work, read `HANDOFF.md` (the Vault's when one is mounted) and check `git status --short`.
 - Read the matching subsystem contract (routed from `docs/README.md`) before editing that area; sync `docs/` + `README.md` whenever API contracts, schemas, env vars, or workflows change, and update `docs/README.md` when adding/renaming docs.
 - Keep `backend/app/schemas/` and FastAPI OpenAPI as the single schema SSOT; add unit tests (with external LLM/network calls mocked) for every new endpoint or schema/provider change.
 - Maintain unidirectional backend layering (`API → Service → Domain / DB`, `Domain` never imports `API`) and keep the React frontend a pure HTTP client without duplicated scheduling or business logic.
 - Keep documentation coherent as a whole: when editing any doc, read surrounding sections to prevent contradictions or duplication.
 - Review your diff and relevant tests before finishing, and verify both desktop and mobile review flows when changing frontend UI; report what was verified and what was not.
 - **Working with the user**: act as an equal collaborator; when you disagree or see a risk, say so and give your reasons. Label guesses as guesses, and ask when the purpose is unclear. When explaining why, go step by step from the facts to the conclusion without skipping steps.
-- Update `HANDOFF.md` when in-progress state changes or when no work remains (target <= 2,000 tokens, hard limit 6 KiB UTF-8); never copy the backlog from `TODO.md`.
+- Update `HANDOFF.md` (the Vault's when one is mounted; this repo's then stays a blank template) when in-progress state changes or when no work remains (target <= 2,000 tokens, hard limit 6 KiB UTF-8); never copy the backlog from `TODO.md`.
 - **Personal content goes to the Vault**: when a private Vault is mounted (`MENTORION_VAULT_DIR` in `.env`), read its `AGENTS.md` and `docs/` first, and write anything personal there: the user's own preferences, writing guides, drafts, notes, and learning progress. Write to this repo only what anyone who clones it can use. With no Vault, use the Git-ignored `docs/local/`. When unsure, treat it as personal.
 
 ### Ask first
