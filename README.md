@@ -111,6 +111,7 @@ export ANTHROPIC_MODEL="claude-3-5-sonnet-latest"
 ```text
 Mentorion-Vault/
 ├── .gitignore            # 忽略 *.db-shm / *.db-wal / *.db-journal / .DS_Store（保留 app.db 可 commit）
+├── HANDOFF.md            # 真實的交接紀錄，程式進度也寫這裡（可從 Mentorion/HANDOFF.md 複製一份開始）
 ├── app.db                # SQLite 資料庫（筆記中繼資料、FSRS 排程、任務、複習紀錄、題庫 questions / note_questions、note_resources、schema_sources）
 └── library/              # Mentorion 原生 Markdown 筆記（<slug>.md）
 ```
