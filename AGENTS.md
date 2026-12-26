@@ -31,6 +31,7 @@ python3 tools/bm25_search.py "question" "phrasing"    # Offline search for the m
 - Keep documentation coherent as a whole: when editing any doc, read surrounding sections to prevent contradictions or duplication.
 - Review your diff and relevant tests before finishing, and verify both desktop and mobile review flows when changing frontend UI; report what was verified and what was not.
 - Update `HANDOFF.md` when in-progress state changes or when no work remains (target <= 2,000 tokens, hard limit 6 KiB UTF-8); never copy the backlog from `TODO.md`.
+- **Personal content goes to the Vault**: when a private Vault is mounted (`MENTORION_VAULT_DIR` in `.env`), read its `AGENTS.md` and `docs/` first, and write anything personal there: the user's own preferences, writing guides, drafts, notes, and learning progress. Write to this repo only what anyone who clones it can use. With no Vault, use the Git-ignored `docs/local/`. When unsure, treat it as personal.
 
 ### Ask first
 
