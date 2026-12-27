@@ -246,6 +246,8 @@ class QuizLoadRequest(BaseModel):
     question_types: List[QuestionType] = Field(
         default_factory=lambda: ["mcq", "short_answer", "short_essay"]
     )
+    # Opt in to the adaptive mix: when the user has it on and the note is known, it replaces `question_types`.
+    adaptive_mix: bool = False
     language: Optional[str] = None
 
 
@@ -266,6 +268,8 @@ class QuizGenerateRequest(BaseModel):
     question_types: List[QuestionType] = Field(
         default_factory=lambda: ["mcq", "short_answer", "short_essay"]
     )
+    # Opt in to the adaptive mix: when the user has it on and the note is known, it replaces `question_types`.
+    adaptive_mix: bool = False
     language: Optional[str] = None
     related_concepts: List[RelatedConceptContext] = Field(default_factory=list)
     avoid_duplicates: bool = True
@@ -318,6 +322,8 @@ class QuizPromptRequest(BaseModel):
     content: str
     count: int = Field(default=5, ge=1, le=100)
     question_types: List[QuestionType] = Field(default_factory=lambda: ["mcq"], min_length=1)
+    # Opt in to the adaptive mix: when the user has it on and the note is known, it replaces `question_types`.
+    adaptive_mix: bool = False
     related_concepts: List[RelatedConceptContext] = Field(default_factory=list)
     # Language the questions are written in.
     language: Optional[str] = None

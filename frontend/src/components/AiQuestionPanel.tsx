@@ -11,6 +11,7 @@ import {
   QUESTION_TYPE_META,
   type DifficultyStar,
 } from "../utils/questionMeta";
+import type { QuizMixPreview } from "../utils/adaptiveMix";
 import { CustomSelect } from "./CustomSelect";
 import { DifficultyPicker } from "./DifficultyPicker";
 import { QuestionContentViewer } from "./QuestionContentViewer";
@@ -82,6 +83,24 @@ export function AiQuestionPanel({
     };
   }, []);
 
+  // Adaptive 配題：設定開啟且有筆記時，題型與題數由後端依熟練度決定；這裡只顯示後端算好的結果。
+  const noteId = note ? note.id : null;
+  const [mixPreview, setMixPreview] = useState<QuizMixPreview | null>(null);
+  const [useMix, setUseMix] = useState(true);
+  useEffect(() => {
+    if (noteId === null) return;
+    const controller = new AbortController();
+    fetch(`/api/quiz/adaptive-mix/preview?note_id=${noteId}&count=${parsedPromptCount}`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => setMixPreview(data as QuizMixPreview | null))
+      .catch(() => {
+        if (!controller.signal.aborted) setMixPreview(null);
+      });
+    return () => controller.abort();
+  }, [noteId, parsedPromptCount]);
+  const mixOffered = noteId !== null && Boolean(mixPreview?.enabled);
+  const mixActive = mixOffered && useMix;
+
   const typeLabel = (id: string) => getQuestionTypeLabel(id, lang);
 
   const reset = () => {
@@ -105,6 +124,7 @@ export function AiQuestionPanel({
     content: effectiveContent,
     count: parsedPromptCount,
     question_types: types,
+    adaptive_mix: mixActive,
     difficulties: targetDifficulties,
     language: questionLang,
     avoid_duplicates: !isStandalone && avoidDuplicates,
@@ -253,6 +273,47 @@ export function AiQuestionPanel({
         </div>
       )}
 
+      {mixOffered && mixPreview && (
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={useMix}
+          onClick={() => setUseMix((prev) => !prev)}
+          className="w-full flex items-start gap-3 rounded-xl border border-zinc-200/80 bg-white hover:border-zinc-300 px-3.5 py-2.5 text-left transition-all cursor-pointer"
+        >
+          <span
+            aria-hidden="true"
+            className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+              useMix ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-300 bg-white text-transparent"
+            }`}
+          >
+            <Check size={11} strokeWidth={3} />
+          </span>
+          <span className="min-w-0 flex-1 space-y-0.5">
+            <span className="block text-xs font-medium text-zinc-900">
+              {zh
+                ? `Adaptive 配題（這篇筆記的熟練度 ${mixPreview.mastery_level}/6）`
+                : `Adaptive mix (this note's mastery: ${mixPreview.mastery_level}/6)`}
+            </span>
+            <span className="block text-[11px] text-zinc-500">
+              {useMix
+                ? mixPreview.items.map((i) => `${typeLabel(i.type)} ${i.count}`).join(zh ? "、" : ", ")
+                : zh
+                  ? "這次改為自己選題型"
+                  : "Choosing question types yourself this time"}
+            </span>
+            {useMix && parsedPromptCount > parsedApiCount && (
+              <span className="block text-[11px] text-zinc-500">
+                {zh
+                  ? `用 LLM API 產生時一次最多 ${parsedApiCount} 題，會用同樣的比例重新分配。`
+                  : `LLM API generation is limited to ${parsedApiCount} questions, split by the same percentages.`}
+              </span>
+            )}
+          </span>
+        </button>
+      )}
+
+      {!mixActive && (
       <div className="space-y-2">
         <span className="text-xs font-semibold tracking-wide text-zinc-500 block">
           {zh ? "AI 出題的題型（可多選）" : "Question types (multi-select)"}
@@ -280,6 +341,7 @@ export function AiQuestionPanel({
           })}
         </div>
       </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <div className="flex flex-wrap items-center gap-2 text-xs font-semibold tracking-wide text-zinc-500">

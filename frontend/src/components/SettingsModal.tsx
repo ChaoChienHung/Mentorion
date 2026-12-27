@@ -10,6 +10,7 @@ import {
   resetPaceTargets,
   savePaceTargets,
 } from "../utils/quizSelection";
+import { AdaptiveMixSettings } from "./AdaptiveMixSettings";
 import { CustomSelect } from "./CustomSelect";
 import { ModalShell } from "./ModalShell";
 
@@ -511,6 +512,10 @@ export function SettingsModal({
               )}
             </div>
           </div>
+
+          <div className="border-t border-zinc-200" />
+
+          <AdaptiveMixSettings lang={lang} />
 
           <div className="border-t border-zinc-200" />
 

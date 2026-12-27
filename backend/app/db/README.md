@@ -16,6 +16,10 @@ db/
 - `questions`: one row per question; `payload` holds the validated `QuizQuestionItem` body (`schemas/quiz.py`), with `type`, `prompt`, `category`, `difficulty`, `source` as columns for filtering.
 - `note_questions(note_id, question_id, position)`: the only place note links live; the lowest `position` is the owner note. `Note.question_ids` is a read-only property derived from it. The legacy `notes.question_ids` column is unused and stays (as `Note.legacy_question_ids`) only because existing databases declare it `NOT NULL`.
 
+## Adaptive question mix
+
+- `quiz_mix_settings`: one row per user with the toggle and the percentages per mastery level (`levels` is `NULL` while they equal the defaults); contract in `docs/api.md`.
+
 ## Quick notes
 
 - `quick_notes`: loose Markdown notes per user. Unrelated to the study `notes` table and never scheduled; contract in `docs/api.md`.

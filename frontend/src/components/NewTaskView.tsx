@@ -102,6 +102,7 @@ export function NewTaskView({
           content: targetNote.content,
           count: 3,
           question_types: ["mcq", "short_answer", "short_essay"],
+          adaptive_mix: true,
         }),
       });
       const data = await res.json();
