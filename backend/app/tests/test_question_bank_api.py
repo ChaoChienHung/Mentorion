@@ -2,7 +2,7 @@
 
 import json
 
-from backend.app.db.models import QuestionMastery as DBQuestionMastery
+from backend.app.db.models import Note as DBNote, QuestionMastery as DBQuestionMastery
 from backend.app.domain import question_bank as qb_domain
 from backend.app.main import app
 from backend.app.tests.test_task_scheduling import _make_test_client
@@ -84,6 +84,30 @@ def test_list_filters_facets_and_tags():
         assert ids(mastery="unseen") == {q_rl, q_both, q_bare}
         assert ids(mastery="weak") == {q_free}
         assert client.get("/api/questions", params={"link": "bogus"}).status_code == 422
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_notes_list_question_ids_come_from_links():
+    """Regression: the list read the unused `notes.question_ids` column and hid linked questions."""
+    client, SessionLocal = _setup()
+    try:
+        n1 = _note(client, "Policy Gradient", ["rl"])
+        n2 = _note(client, "Clustering", ["ml"])
+        empty = _note(client, "No questions", ["ml"])
+        first = _question(client, "First?", [n1])
+        shared = _question(client, "Shared?", [n2, n1])
+        _question(client, "Unlinked?")
+
+        def listed():
+            return {n["id"]: n["question_ids"] for n in client.get("/api/notes").json()}
+
+        assert listed() == {n1: [first, shared], n2: [shared], empty: []}
+        with SessionLocal() as db:
+            assert {n.id: n.question_ids for n in db.query(DBNote).all()} == listed()
+
+        client.post("/api/questions/batch/delete", json={"question_ids": [shared]})
+        assert listed() == {n1: [first], n2: [], empty: []}
     finally:
         app.dependency_overrides.clear()
 
