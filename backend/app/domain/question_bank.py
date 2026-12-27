@@ -105,6 +105,22 @@ def _links_for(db: Session, question_ids: Optional[Iterable[str]] = None) -> Dic
     return links
 
 
+def question_ids_by_note(db: Session, user_id: int) -> Dict[int, List[str]]:
+    """Question IDs for all of a user's notes in one query; same order as `Note.question_ids`."""
+    rows = (
+        db.query(DBNoteQuestion.note_id, DBNoteQuestion.question_id)
+        .join(DBNote, DBNote.id == DBNoteQuestion.note_id)
+        .join(DBQuestion, DBQuestion.id == DBNoteQuestion.question_id)
+        .filter(DBNote.user_id == user_id)
+        .order_by(literal_column("questions.rowid").asc())
+        .all()
+    )
+    by_note: Dict[int, List[str]] = {}
+    for nid, qid in rows:
+        by_note.setdefault(nid, []).append(qid)
+    return by_note
+
+
 def _row_to_item(row: DBQuestion, note_ids: List[int], owner_tags: Sequence[str] = ()) -> QuizQuestionItem:
     data = dict(row.payload or {})
     data.update(

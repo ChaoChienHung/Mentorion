@@ -25,7 +25,7 @@ from ....domain.daily_mode import (
     counting_window,
     daily_mode_points_for_completion,
 )
-from ....domain.question_bank import unlink_questions_for_note
+from ....domain.question_bank import question_ids_by_note, unlink_questions_for_note
 from ....domain.schema_source import is_note_editable
 from ....schemas.daily_mode import (
     DAILY_PRACTICE_MIN_QUESTIONS,
@@ -67,7 +67,7 @@ def get_notes(db: Session = Depends(get_db), current_user: DBUser = Depends(get_
         SELECT n.id, n.title, n.content, n.tags, n.type, n.pattern,
                n.created_at, n.first_date, n.ease_factor, n.interval_days, n.repetitions,
                n.stability, n.difficulty, n.status,
-               n.last_reviewed_at, n.next_review_date, n.file_path, n.source_id, n.source_doc_id, n.question_ids,
+               n.last_reviewed_at, n.next_review_date, n.file_path, n.source_id, n.source_doc_id,
                (SELECT COUNT(*) FROM study_completions sc WHERE sc.note_id = n.id) as completed_tasks,
                (SELECT COUNT(*) FROM tasks t WHERE t.note_id = n.id AND t.is_completed = 0) as pending_tasks
         FROM notes n
@@ -83,18 +83,12 @@ def get_notes(db: Session = Depends(get_db), current_user: DBUser = Depends(get_
         .mappings()
         .all()
     )
+    linked_qids = question_ids_by_note(db, current_user.id)
     notes_out = []
     for r in result:
         item = dict(r)
         item["tags"] = json.loads(item["tags"] or "[]")
-        raw_qids = item.get("question_ids")
-        if isinstance(raw_qids, str):
-            try:
-                item["question_ids"] = json.loads(raw_qids)
-            except Exception:
-                item["question_ids"] = []
-        elif not isinstance(raw_qids, list):
-            item["question_ids"] = []
+        item["question_ids"] = linked_qids.get(item["id"], [])
         item["status"] = item.get("status") or "active"
         item["mastery_level"] = note_mastery_level(
             item.get("pattern"), item.get("stability"), item.get("difficulty"),

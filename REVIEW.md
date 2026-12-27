@@ -2,6 +2,11 @@
 
 ## Awaiting review
 
+- [ ] 2026-12-27 綜合練習看不到新連結題目的筆記
+  - **Delivered:** `GET /api/notes` 的 `question_ids` 改從 `note_questions` 一次查出（`question_ids_by_note`），不再讀停用的 `notes.question_ids`。
+  - **Evidence:** 新增 `test_notes_list_question_ids_come_from_links`（舊程式會失敗）；`pytest` 252 passed、`check_docs.py` 通過。瀏覽器用暫存 Vault 看過綜合練習（桌面）；前端沒有改動。
+  - **Review focus:** 無。
+
 - [ ] 2026-12-25 共用 Markdown Viewer、離線文件搜尋與因果鏈規則
   - **Delivered:** 筆記、題目與快速筆記改用共用 Viewer：表格與長公式可左右捲動；圖片、SVG、HTML 圖可點開放大；程式碼有上色、行號與複製；網址縮短或顯示成卡片。新增唯讀端點 `GET /api/library/notes/{id}/files/{path}` 讀取筆記旁的圖檔。新增 `tools/bm25_search.py`。AI 整理筆記的提示詞改為用完整句子寫因果推導，不再要求 `->` 箭頭串。
   - **Evidence:** `pytest`、`tsc`、`lint`、`build`、`check_docs.py` 通過（新增 `test_note_files.py`）。用新舊版本顯示 10,174 段既有文字，10,161 段相同，其餘是補上顯示的公式與圖片或縮短的網址。瀏覽器用 Vault 副本看過筆記、SVG 圖與題目表格（桌面、375px）。**沒有**用真的手機或真的 LLM 測。
