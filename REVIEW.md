@@ -2,10 +2,10 @@
 
 ## Awaiting review
 
-- [ ] 2026-12-27 Adaptive 配題
-  - **Delivered:** 設定頁新增開關（預設關閉）與各熟練度的題型比例，可還原預設並檢查輸入；開啟後，為筆記出題時由後端依熟練度算出各題型的題數，LLM API 與 Prompt Bridge 共用。新增資料表 `quiz_mix_settings`，不改既有資料表。契約：`docs/specs/review-mode-spec.md` §4.7。
-  - **Evidence:** 新增 `test_quiz_mix.py`；`pytest`、`tsc`、`lint`、`build`、`check_docs.py` 通過。瀏覽器用暫存 Vault 與假的本機 LLM，在桌面與 375px 看過設定頁與從任務進入的「AI 出題」。**沒有**用真的 LLM 測它是否照題數出題，也沒有在瀏覽器操作「新增任務」與測驗面板的自動出題。
-  - **Review focus:** 預設比例是否合適；從題庫抽既有題目時要不要也依比例。
+- [ ] 2026-12-27 適性配題（Adaptive mix）
+  - **Delivered:** 「AI 出題」與單篇筆記的測驗設定新增「適性配題」勾選框，記住上次的選擇（一開始不勾）；勾選後由後端依熟練度算出各題型的題數，LLM API、Prompt Bridge 與從題庫抽題都照它。設定頁可調整各熟練度的比例並還原預設。綜合練習不套用。新增資料表 `quiz_mix_settings`，不改既有資料表。契約：`docs/specs/review-mode-spec.md` §4.7。
+  - **Evidence:** 新增 `test_quiz_mix.py`；`pytest`、`tsc`、`lint`、`build`、`check_docs.py` 通過。瀏覽器用暫存 Vault 與假的本機 LLM，在桌面與 375px 看過設定頁、從任務進入的「AI 出題」與抽題測驗。**沒有**用真的 LLM 測它是否照題數出題，也沒有在瀏覽器操作「新增任務」、測驗面板的自動出題，以及閱讀頁的測驗設定（和任務共用元件）。
+  - **Review focus:** 預設比例是否合適。
 
 - [ ] 2026-12-25 共用 Markdown Viewer、離線文件搜尋與因果鏈規則
   - **Delivered:** 筆記、題目與快速筆記改用共用 Viewer：表格與長公式可左右捲動；圖片、SVG、HTML 圖可點開放大；程式碼有上色、行號與複製；網址縮短或顯示成卡片。新增唯讀端點 `GET /api/library/notes/{id}/files/{path}` 讀取筆記旁的圖檔。新增 `tools/bm25_search.py`。AI 整理筆記的提示詞改為用完整句子寫因果推導，不再要求 `->` 箭頭串。

@@ -30,7 +30,7 @@ function levelProblem(row: Draft[number], zh: boolean): string | null {
   return null;
 }
 
-/** 設定頁的「Adaptive 配題」：開關立即儲存；各熟練度的比例按「儲存比例」才生效。 */
+/** 設定頁的「適性配題比例」；是否套用由出題與練習介面的勾選框決定。 */
 export function AdaptiveMixSettings({ lang }: { lang: MentorionLang }) {
   const zh = lang === "zh-Hant";
   const { notifySuccess, notifyError } = useActionNotify();
@@ -58,20 +58,20 @@ export function AdaptiveMixSettings({ lang }: { lang: MentorionLang }) {
     };
   }, []);
 
-  const put = async (body: { enabled: boolean; levels?: QuizMixLevel[] }, message: string) => {
+  const save = async (levels: QuizMixLevel[]) => {
     setSaving(true);
     try {
       const res = await fetch("/api/quiz/adaptive-mix", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ levels }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(readApiError(data, zh ? "儲存失敗" : "Failed to save").message);
       const next = data as QuizMixSettings;
       setSettings(next);
-      if (body.levels) setDraft(toDraft(next.levels));
-      notifySuccess(message);
+      setDraft(toDraft(next.levels));
+      notifySuccess(zh ? "已儲存配題比例" : "Mix saved");
     } catch (err) {
       notifyError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -79,7 +79,6 @@ export function AdaptiveMixSettings({ lang }: { lang: MentorionLang }) {
     }
   };
 
-  const enabled = settings?.enabled ?? false;
   const problems = draft.map((row) => levelProblem(row, zh));
   const firstBad = problems.findIndex(Boolean);
   const dirty = settings !== null && JSON.stringify(draft) !== JSON.stringify(toDraft(settings.levels));
@@ -88,58 +87,33 @@ export function AdaptiveMixSettings({ lang }: { lang: MentorionLang }) {
 
   return (
     <div className="space-y-3">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-start gap-2 min-w-0">
-          <SlidersHorizontal size={16} className="text-zinc-900 shrink-0 mt-1" />
+      <button
+        type="button"
+        onClick={() => setExpanded((prev) => !prev)}
+        aria-expanded={expanded}
+        className="w-full flex items-center justify-between gap-2 text-left cursor-pointer group"
+      >
+        <div className="flex items-center gap-2">
+          <SlidersHorizontal size={16} className="text-zinc-900 shrink-0" />
           <div>
-            <div className="text-[15px] font-medium text-zinc-950">{zh ? "Adaptive 配題" : "Adaptive question mix"}</div>
-            <div className="text-xs text-zinc-500 leading-relaxed">
+            <div className="text-[15px] font-medium text-zinc-950">{zh ? "適性配題比例" : "Adaptive mix percentages"}</div>
+            <div className="text-xs text-zinc-500">
               {zh
-                ? "AI 為筆記出題時，依筆記的熟練度分配題型：不熟時多出選擇題，越熟越多要自己寫出答案的題目。"
-                : "When AI writes questions for a note, its mastery decides the types: more choice questions early on, more written answers as you improve."}
+                ? "出題或練習時勾選「適性配題」，就會依筆記的熟練度套用這裡的題型比例。"
+                : "Used when \"Adaptive mix\" is ticked while generating or practicing; picked by the note's mastery."}
             </div>
           </div>
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={enabled}
-          aria-label={zh ? "Adaptive 配題" : "Adaptive question mix"}
-          disabled={!settings || saving}
-          onClick={() =>
-            void put(
-              { enabled: !enabled },
-              !enabled ? (zh ? "已開啟 Adaptive 配題" : "Adaptive mix on") : zh ? "已關閉 Adaptive 配題" : "Adaptive mix off",
-            )
-          }
-          className={`relative mt-1 h-6 w-11 shrink-0 rounded-full transition-colors cursor-pointer disabled:opacity-40 ${
-            enabled ? "bg-zinc-950" : "bg-zinc-300"
-          }`}
-        >
-          <span
-            className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-xs transition-transform ${
-              enabled ? "translate-x-5" : ""
-            }`}
-          />
-        </button>
-      </div>
+        <ChevronDown
+          size={16}
+          className={`shrink-0 text-zinc-400 group-hover:text-zinc-900 transition-transform ${expanded ? "rotate-180" : ""}`}
+        />
+      </button>
 
       {loadFailed && (
         <p className="text-xs text-rose-600">
           {zh ? "讀取配題設定失敗，請重新開啟設定。" : "Could not load the mix settings. Reopen Settings to retry."}
         </p>
-      )}
-
-      {settings && row && (
-        <button
-          type="button"
-          onClick={() => setExpanded((prev) => !prev)}
-          aria-expanded={expanded}
-          className="inline-flex items-center gap-1 text-xs font-medium text-zinc-700 hover:text-zinc-950 cursor-pointer"
-        >
-          <ChevronDown size={14} className={`transition-transform ${expanded ? "rotate-180" : ""}`} />
-          {zh ? "調整各熟練度的比例" : "Adjust percentages by mastery"}
-        </button>
       )}
 
       {expanded && settings && row && (
@@ -229,15 +203,11 @@ export function AdaptiveMixSettings({ lang }: { lang: MentorionLang }) {
               type="button"
               disabled={!dirty || firstBad >= 0 || saving}
               onClick={() =>
-                void put(
-                  {
-                    enabled,
-                    levels: draft.map((r, i) => ({
-                      level: i,
-                      weights: Object.fromEntries(QUESTION_TYPE_META.map((t) => [t.id, parsePercent(r[t.id]) ?? 0])),
-                    })),
-                  },
-                  zh ? "已儲存配題比例" : "Mix saved",
+                void save(
+                  draft.map((r, i) => ({
+                    level: i,
+                    weights: Object.fromEntries(QUESTION_TYPE_META.map((t) => [t.id, parsePercent(r[t.id]) ?? 0])),
+                  })),
                 )
               }
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer transition-colors"

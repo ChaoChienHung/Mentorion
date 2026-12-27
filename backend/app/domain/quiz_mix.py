@@ -48,10 +48,39 @@ def allocate_counts(weights: Mapping[QuestionType, int], total: int) -> Dict[Que
     return {qt: n for qt, n in counts.items() if n > 0}
 
 
+def draw_counts(
+    weights: Mapping[QuestionType, int], total: int, available: Mapping[QuestionType, int]
+) -> Dict[QuestionType, int]:
+    """Like `allocate_counts`, for drawing from a bank that may be short of some types.
+
+    What a type cannot supply goes to the other weighted types by weight, then to types with weight 0 by
+    how many they have. The counts add up to `total`, or to everything available when that is less.
+    """
+    left = {qt: available.get(qt, 0) for qt in QUESTION_TYPE_ORDER if available.get(qt, 0) > 0}
+    remaining = min(total, sum(left.values()))
+    counts: Dict[QuestionType, int] = {}
+    unweighted = {qt: n for qt, n in left.items() if weights.get(qt, 0) <= 0}
+    for shares in (weights, unweighted):
+        while remaining > 0:
+            open_shares = {qt: shares.get(qt, 0) for qt, n in left.items() if n > 0 and shares.get(qt, 0) > 0}
+            if not open_shares:
+                break
+            for qt, n in allocate_counts(open_shares, remaining).items():
+                take = min(n, left[qt])
+                counts[qt] = counts.get(qt, 0) + take
+                left[qt] -= take
+                remaining -= take
+    return {qt: counts[qt] for qt in QUESTION_TYPE_ORDER if counts.get(qt)}
+
+
+def level_weights(level: int, levels: Optional[Sequence[QuizMixLevel]] = None) -> Dict[QuestionType, int]:
+    """Percentages for a 0-6 mastery level, from the user's `levels` or the defaults."""
+    clamped = max(0, min(6, int(level)))
+    return {lv.level: lv.weights for lv in (levels or default_levels())}[clamped]
+
+
 def mix_counts(
     level: int, total: int, levels: Optional[Sequence[QuizMixLevel]] = None
 ) -> Dict[QuestionType, int]:
-    """Question counts for a 0-6 mastery level, from the user's `levels` or the defaults."""
-    clamped = max(0, min(6, int(level)))
-    table = {lv.level: lv.weights for lv in (levels or default_levels())}
-    return allocate_counts(table[clamped], total)
+    """Question counts to generate for a 0-6 mastery level."""
+    return allocate_counts(level_weights(level, levels), total)

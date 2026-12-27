@@ -1,4 +1,4 @@
-"""Adaptive question mix (Adaptive 配題): how many of each question type to generate, by note mastery."""
+"""Adaptive question mix (適性配題): how many of each question type to use, by note mastery."""
 from __future__ import annotations
 
 from typing import Annotated, Dict, List, Optional
@@ -30,7 +30,8 @@ class QuizMixLevel(BaseModel):
 
 
 class QuizMixSettingsUpdate(BaseModel):
-    enabled: bool
+    # Whether the learner last left the box ticked; omitted = unchanged.
+    enabled: Optional[bool] = None
     # All seven levels; omitted = keep the saved percentages.
     levels: Optional[List[QuizMixLevel]] = None
 
@@ -52,6 +53,14 @@ class QuizMixSettings(BaseModel):
 class QuizMixCount(BaseModel):
     type: QuestionType
     count: int
+
+
+class QuizMixDrawRequest(BaseModel):
+    """Split a session drawn from existing questions; `available` = how many of each type can be drawn."""
+
+    note_id: int
+    count: int = Field(..., ge=1)
+    available: Dict[QuestionType, Annotated[int, Field(ge=0)]]
 
 
 class QuizMixPreview(BaseModel):

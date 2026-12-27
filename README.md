@@ -215,6 +215,6 @@ npm run build
 3. **文件索引**：請參閱 [docs/doc-map.md](docs/doc-map.md) 以定位文檔位置。
 4. **Agent 工程規範**：軟硬護欄、踩坑紀錄、Eval 標準與自動化工作流見 [docs/agents/](docs/agents/)（`guardrails.md` / `provenance.md` / `evals.md` / `workflows.md`）。
 
-設定頁可開啟 **Adaptive 配題**：AI 為筆記出題時，依筆記的熟練度分配題型比例（規則見 [docs/specs/review-mode-spec.md](docs/specs/review-mode-spec.md) §4.7）。
+出題或做單篇筆記的練習時可勾選 **適性配題**，依筆記的熟練度分配題型比例（規則見 [docs/specs/review-mode-spec.md](docs/specs/review-mode-spec.md) §4.7）。
 
 練習題可標示 beginner、medium、hard；手動新增與 AI 出題可選難度，既有未標示題維持未分級。

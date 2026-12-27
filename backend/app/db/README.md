@@ -18,7 +18,7 @@ db/
 
 ## Adaptive question mix
 
-- `quiz_mix_settings`: one row per user with the toggle and the percentages per mastery level (`levels` is `NULL` while they equal the defaults); contract in `docs/api.md`.
+- `quiz_mix_settings`: one row per user with the last checkbox state (`enabled`) and the percentages per mastery level (`levels` is `NULL` while they equal the defaults); contract in `docs/api.md`.
 
 ## Quick notes
 

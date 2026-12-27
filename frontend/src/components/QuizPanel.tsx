@@ -853,6 +853,7 @@ export function QuizPanel({
       {/* UNIFIED STAGE A: QUIZ SETUP PANEL */}
       {!initialQuestions && stage === "setup" && questions.length > 0 && !loading && (
         <QuizSetupPanel
+          noteId={!isInterleaved && note.id > 0 ? note.id : undefined}
           questions={questions}
           masteryMap={masteryMap}
           lang={lang}

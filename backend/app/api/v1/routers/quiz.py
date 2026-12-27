@@ -45,7 +45,7 @@ from ....domain.question_bank import (
 from ....domain.question_export import to_csv, to_markdown
 from ....domain.fsrs import GRADE_GOOD, grade_from_sm2
 from ....domain.question_schedule import attempt_grade, schedule_question
-from ....domain.quiz_mix import default_levels, mix_counts
+from ....domain.quiz_mix import default_levels, draw_counts, level_weights, mix_counts
 from ....domain.quiz_engine import (
     build_bridge_prompt,
     build_grade_essay_prompt,
@@ -99,6 +99,7 @@ from ....schemas.quiz import (
 )
 from ....schemas.quiz_mix import (
     QuizMixCount,
+    QuizMixDrawRequest,
     QuizMixLevel,
     QuizMixPreview,
     QuizMixSettings,
@@ -299,7 +300,8 @@ def update_quiz_mix(
     if not row:
         row = DBQuizMixSettings(user_id=current_user.id)
         db.add(row)
-    row.enabled = payload.enabled
+    if payload.enabled is not None:
+        row.enabled = payload.enabled
     if payload.levels is not None:
         # Saving the defaults stores NULL, so later changes to the defaults still reach this user.
         row.levels = None if payload.levels == default_levels() else [lv.model_dump() for lv in payload.levels]
@@ -322,6 +324,26 @@ def preview_quiz_mix(
     mix = _load_quiz_mix(db, current_user.id)
     level = note_mastery(note)
     counts = mix_counts(level, count, mix.levels)
+    return QuizMixPreview(
+        enabled=mix.enabled,
+        mastery_level=level,
+        items=[QuizMixCount(type=qt, count=n) for qt, n in counts.items()],
+    )
+
+
+@router.post("/quiz/adaptive-mix/draw", response_model=QuizMixPreview)
+def draw_quiz_mix(
+    payload: QuizMixDrawRequest,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """How many existing questions of each type to put in a note's quiz session."""
+    note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
+    if note is None:
+        raise HTTPException(status_code=404, detail="Note not found")
+    mix = _load_quiz_mix(db, current_user.id)
+    level = note_mastery(note)
+    counts = draw_counts(level_weights(level, mix.levels), payload.count, payload.available)
     return QuizMixPreview(
         enabled=mix.enabled,
         mastery_level=level,

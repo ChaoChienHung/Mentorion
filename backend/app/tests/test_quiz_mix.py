@@ -12,7 +12,7 @@ from backend.app.db.base import Base
 from backend.app.db.dependency import get_db
 from backend.app.db.models import Note as DBNote, QuizMixSettings as DBQuizMixSettings
 from backend.app.domain.quiz_engine import build_bridge_prompt, validate_questions
-from backend.app.domain.quiz_mix import DEFAULT_MIX, allocate_counts, default_levels, mix_counts
+from backend.app.domain.quiz_mix import DEFAULT_MIX, allocate_counts, default_levels, draw_counts, mix_counts
 from backend.app.main import app
 from backend.app.schemas.quiz_mix import QuizMixLevel, QuizMixSettingsUpdate
 
@@ -47,6 +47,25 @@ def test_allocate_rejects_impossible_input():
         allocate_counts({"mcq": 0}, 3)
     with pytest.raises(ValueError):
         allocate_counts({"mcq": 100}, 0)
+
+
+def test_draw_fills_shortages_and_keeps_the_total():
+    # Enough of everything: same as generating.
+    plenty = {qt: 50 for qt in DEFAULT_MIX[4]}
+    assert draw_counts(DEFAULT_MIX[4], 10, plenty) == mix_counts(4, 10)
+    # 2 essays short -> the shortage goes to the other weighted type, not to unweighted true_false.
+    assert draw_counts({"mcq": 50, "essay": 50}, 8, {"mcq": 9, "essay": 2, "true_false": 9}) == {"mcq": 6, "essay": 2}
+    # Weighted types run out -> the rest comes from what the bank has.
+    assert draw_counts({"essay": 100}, 5, {"mcq": 4, "essay": 1}) == {"mcq": 4, "essay": 1}
+    # Asking for more than the bank has returns everything; an empty bank returns nothing.
+    assert draw_counts({"essay": 100}, 9, {"mcq": 2, "essay": 1}) == {"mcq": 2, "essay": 1}
+    assert draw_counts({"essay": 100}, 9, {}) == {}
+    for level, weights in DEFAULT_MIX.items():
+        for total in range(1, 40):
+            available = {"mcq": 7, "true_false": 3, "short_answer": 4, "essay": 6}
+            counts = draw_counts(weights, total, available)
+            assert sum(counts.values()) == min(total, 20)
+            assert all(n <= available[qt] for qt, n in counts.items())
 
 
 def test_defaults_shift_from_recognition_to_production():
@@ -170,6 +189,22 @@ def test_save_custom_then_restore_defaults(ctx):
     restored = client.put("/api/quiz/adaptive-mix", json={"enabled": True, "levels": levels}).json()
     assert restored["levels"] == restored["default_levels"]
     assert db.query(DBQuizMixSettings).one().levels is None
+
+
+def test_draw_endpoint_and_partial_updates(ctx):
+    client, _, _ = ctx
+    body = {"note_id": 2, "count": 4, "available": {"mcq": 10, "short_answer": 1}}
+    data = client.post("/api/quiz/adaptive-mix/draw", json=body).json()
+    assert data["mastery_level"] == 6
+    assert {i["type"]: i["count"] for i in data["items"]} == {"mcq": 3, "short_answer": 1}
+    assert client.post("/api/quiz/adaptive-mix/draw", json={**body, "note_id": 99}).status_code == 404
+
+    # The checkbox and the percentages are saved separately and never overwrite each other.
+    levels = client.get("/api/quiz/adaptive-mix").json()["default_levels"]
+    levels[0]["weights"] = {"essay": 100}
+    client.put("/api/quiz/adaptive-mix", json={"enabled": True})
+    saved = client.put("/api/quiz/adaptive-mix", json={"levels": levels}).json()
+    assert saved["enabled"] is True and saved["levels"][0]["weights"] == {"essay": 100}
 
 
 def test_preview_rejects_unknown_note_and_bad_count(ctx):

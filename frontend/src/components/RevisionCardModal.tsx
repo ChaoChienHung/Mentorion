@@ -831,6 +831,7 @@ export function RevisionCardModal({
             </div>
 
             <QuizSetupPanel
+              noteId={note.id}
               questions={allQuestions}
               masteryMap={masteryMap}
               lang={lang}

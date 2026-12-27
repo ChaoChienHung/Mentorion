@@ -90,6 +90,8 @@ export interface SelectQuestionsParams {
   masteryMap: Record<string, QuestionMasteryItem>;
   todayStr: string;
   onlyEligible?: boolean;
+  /** 適性配題：各題型要抽幾題（後端算好），只用在 mixed 模式。 */
+  typeCounts?: Partial<Record<QuizQuestion["type"], number>>;
 }
 
 export function shuffleQuestionOptions(q: QuizQuestion): QuizQuestion {
@@ -110,6 +112,7 @@ export function selectQuestionsForSession({
   masteryMap,
   todayStr,
   onlyEligible = false,
+  typeCounts,
 }: SelectQuestionsParams): QuizQuestion[] {
   const byType = questions.filter((q) => enabledTypes.includes(q.type));
   const eligiblePool = onlyEligible
@@ -120,6 +123,16 @@ export function selectQuestionsForSession({
   if (selectionMode === "mixed") {
     const pool = eligiblePool.filter((q) => enabledStars.includes(normalizeStarBucket(q.difficulty)));
     const ordered = orderQuestionsForMode(pool, orderMode, masteryMap, todayStr);
+    if (typeCounts) {
+      const left = { ...typeCounts };
+      return ordered
+        .filter((q) => {
+          const n = left[q.type] ?? 0;
+          if (n > 0) left[q.type] = n - 1;
+          return n > 0;
+        })
+        .map(shuffleQuestionOptions);
+    }
     return ordered
       .slice(0, Math.max(0, Math.min(totalCount, ordered.length)))
       .map(shuffleQuestionOptions);
