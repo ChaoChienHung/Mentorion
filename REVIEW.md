@@ -2,9 +2,14 @@
 
 ## Awaiting review
 
+- [ ] 2026-12-27 適性配題（Adaptive mix）
+  - **Delivered:** 「AI 出題」與單篇筆記的測驗設定新增「適性配題」勾選框，記住上次的選擇（一開始不勾）；勾選後由後端依熟練度算出各題型的題數，LLM API、Prompt Bridge 與從題庫抽題都照它。設定頁可調整各熟練度的比例並還原預設。綜合練習不套用。新增資料表 `quiz_mix_settings`，不改既有資料表。契約：`docs/specs/review-mode-spec.md` §4.7。
+  - **Evidence:** 新增 `test_quiz_mix.py`；`pytest`、`tsc`、`lint`、`build`、`check_docs.py` 通過。瀏覽器用暫存 Vault 與假的本機 LLM，在桌面與 375px 看過設定頁、從任務進入的「AI 出題」與抽題測驗；閱讀頁的測驗在桌面看過，抽到的題型與顯示一致。**沒有**用真的 LLM 測它是否照題數出題，也沒有在瀏覽器操作「新增任務」與測驗面板的自動出題。
+  - **Review focus:** 預設比例是否合適。
+
 - [ ] 2026-12-27 綜合練習看不到新連結題目的筆記
   - **Delivered:** `GET /api/notes` 的 `question_ids` 改從 `note_questions` 一次查出（`question_ids_by_note`），不再讀停用的 `notes.question_ids`。
-  - **Evidence:** 新增 `test_notes_list_question_ids_come_from_links`（舊程式會失敗）；`pytest` 252 passed、`check_docs.py` 通過。瀏覽器用暫存 Vault 看過綜合練習（桌面）；前端沒有改動。
+  - **Evidence:** 新增 `test_notes_list_question_ids_come_from_links`（舊程式會失敗）；與適性配題合併後 `pytest` 271 passed、`check_docs.py` 通過。瀏覽器用暫存 Vault 看過綜合練習（桌面、375px）；前端沒有改動。
   - **Review focus:** 無。
 
 - [ ] 2026-12-25 共用 Markdown Viewer、離線文件搜尋與因果鏈規則

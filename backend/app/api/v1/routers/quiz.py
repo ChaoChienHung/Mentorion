@@ -15,6 +15,7 @@ from ....db.models import (
     Note as DBNote,
     QuestionAttempt as DBQuestionAttempt,
     QuestionMastery as DBQuestionMastery,
+    QuizMixSettings as DBQuizMixSettings,
     ReviewLog as DBReviewLog,
     Task as DBTask,
     User as DBUser,
@@ -44,6 +45,7 @@ from ....domain.question_bank import (
 from ....domain.question_export import to_csv, to_markdown
 from ....domain.fsrs import GRADE_GOOD, grade_from_sm2
 from ....domain.question_schedule import attempt_grade, schedule_question
+from ....domain.quiz_mix import default_levels, draw_counts, level_weights, mix_counts
 from ....domain.quiz_engine import (
     build_bridge_prompt,
     build_grade_essay_prompt,
@@ -59,6 +61,7 @@ from ....domain.quiz_engine import (
     validate_questions,
 )
 from ....schemas.quiz import (
+    QuestionType,
     BatchQuestionAttemptsRequest,
     EssayGradePromptResponse,
     EssayGradeRequest,
@@ -94,9 +97,17 @@ from ....schemas.quiz import (
     UnlinkedDeleteRequest,
     UnlinkedReassignRequest,
 )
+from ....schemas.quiz_mix import (
+    QuizMixCount,
+    QuizMixDrawRequest,
+    QuizMixLevel,
+    QuizMixPreview,
+    QuizMixSettings,
+    QuizMixSettingsUpdate,
+)
 from ..dependencies import get_current_user_optional
 from ....schemas.tags import UNTAGGED
-from .helpers import INTERLEAVED_SYSTEM_DOC_ID, _utc_now_iso, tags_or_422
+from .helpers import INTERLEAVED_SYSTEM_DOC_ID, _utc_now_iso, note_mastery, tags_or_422
 
 router = APIRouter()
 
@@ -249,10 +260,102 @@ def load_multi_note_quiz_pool(
     return {"questions": items, "mastery": mastery_dict, "total": len(items)}
 
 
+def _load_quiz_mix(db: Session, user_id: int) -> QuizMixSettings:
+    row = db.query(DBQuizMixSettings).filter(DBQuizMixSettings.user_id == user_id).first()
+    defaults = default_levels()
+    return QuizMixSettings(
+        enabled=bool(row and row.enabled),
+        levels=[QuizMixLevel.model_validate(lv) for lv in row.levels] if row and row.levels else defaults,
+        default_levels=defaults,
+    )
+
+
+def _resolve_question_types(
+    db: Session,
+    user_id: int,
+    note: Optional[DBNote],
+    payload: QuizLoadRequest | QuizGenerateRequest | QuizPromptRequest,
+) -> tuple[list[QuestionType], Optional[dict[QuestionType, int]]]:
+    """Types to ask for, plus counts per type when the adaptive mix applies (shared by every generation track)."""
+    if payload.adaptive_mix and note is not None:
+        mix = _load_quiz_mix(db, user_id)
+        if mix.enabled:
+            counts = mix_counts(note_mastery(note), payload.count, mix.levels)
+            return list(counts), counts
+    return payload.question_types, None
+
+
+@router.get("/quiz/adaptive-mix", response_model=QuizMixSettings)
+def get_quiz_mix(db: Session = Depends(get_db), current_user: DBUser = Depends(get_current_user_optional)):
+    return _load_quiz_mix(db, current_user.id)
+
+
+@router.put("/quiz/adaptive-mix", response_model=QuizMixSettings)
+def update_quiz_mix(
+    payload: QuizMixSettingsUpdate,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    row = db.query(DBQuizMixSettings).filter(DBQuizMixSettings.user_id == current_user.id).first()
+    if not row:
+        row = DBQuizMixSettings(user_id=current_user.id)
+        db.add(row)
+    if payload.enabled is not None:
+        row.enabled = payload.enabled
+    if payload.levels is not None:
+        # Saving the defaults stores NULL, so later changes to the defaults still reach this user.
+        row.levels = None if payload.levels == default_levels() else [lv.model_dump() for lv in payload.levels]
+    row.updated_at = _utc_now_iso()
+    db.commit()
+    return _load_quiz_mix(db, current_user.id)
+
+
+@router.get("/quiz/adaptive-mix/preview", response_model=QuizMixPreview)
+def preview_quiz_mix(
+    note_id: int,
+    count: int = Query(default=3, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """The exact counts generation would use for this note, so the UI never recomputes them."""
+    note = db.query(DBNote).filter(DBNote.id == note_id).first()
+    if note is None:
+        raise HTTPException(status_code=404, detail="Note not found")
+    mix = _load_quiz_mix(db, current_user.id)
+    level = note_mastery(note)
+    counts = mix_counts(level, count, mix.levels)
+    return QuizMixPreview(
+        enabled=mix.enabled,
+        mastery_level=level,
+        items=[QuizMixCount(type=qt, count=n) for qt, n in counts.items()],
+    )
+
+
+@router.post("/quiz/adaptive-mix/draw", response_model=QuizMixPreview)
+def draw_quiz_mix(
+    payload: QuizMixDrawRequest,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """How many existing questions of each type to put in a note's quiz session."""
+    note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
+    if note is None:
+        raise HTTPException(status_code=404, detail="Note not found")
+    mix = _load_quiz_mix(db, current_user.id)
+    level = note_mastery(note)
+    counts = draw_counts(level_weights(level, mix.levels), payload.count, payload.available)
+    return QuizMixPreview(
+        enabled=mix.enabled,
+        mastery_level=level,
+        items=[QuizMixCount(type=qt, count=n) for qt, n in counts.items()],
+    )
+
+
 @router.post("/quiz/load", response_model=QuizResponse)
 def load_quiz_questions(
     payload: QuizLoadRequest,
     db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
 ):
     """
     Loads quiz questions across Mentorion's centralized question bank (SQLite `questions`
@@ -305,12 +408,14 @@ def load_quiz_questions(
     if not questions and payload.generate_if_empty:
         if not content.strip():
             raise HTTPException(status_code=400, detail="Note content is required for LLM quiz generation.")
+        question_types, type_counts = _resolve_question_types(db, current_user.id, db_note, payload)
         try:
             llm_qs = generate_questions_via_function_calling(
                 title=title or "Study Note",
                 content=content,
                 count=payload.count,
-                question_types=payload.question_types,
+                question_types=question_types,
+                type_counts=type_counts,
                 existing_prompts=[q.prompt for q in questions],
             )
             if db_note:
@@ -329,6 +434,7 @@ def load_quiz_questions(
 def generate_quiz_questions(
     payload: QuizGenerateRequest,
     db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
 ):
     """Invokes Gemini Function Calling (`submit_quiz_questions`) with dedup & persists to centralized question bank."""
     if not payload.content.strip():
@@ -344,12 +450,14 @@ def generate_quiz_questions(
     if db_note and payload.avoid_duplicates:
         existing_prompts = [q.prompt for q in get_questions_for_note(db, db_note)]
 
+    question_types, type_counts = _resolve_question_types(db, current_user.id, db_note, payload)
     try:
         llm_qs = generate_questions_via_function_calling(
             title=payload.title,
             content=payload.content,
             count=payload.count,
-            question_types=payload.question_types,
+            question_types=question_types,
+            type_counts=type_counts,
             existing_prompts=existing_prompts,
             related_concepts=[c.model_dump() for c in payload.related_concepts],
             language=payload.language,
@@ -375,21 +483,25 @@ def generate_quiz_questions(
 def build_quiz_prompt(
     payload: QuizPromptRequest,
     db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
 ):
     """Prompt Bridge: builds a copyable question-generation prompt (same rules as /quiz/generate) for any external LLM."""
     if not payload.content.strip():
         raise HTTPException(status_code=400, detail="Note content cannot be empty.")
+    db_note: Optional[DBNote] = None
     existing_prompts: list[str] = []
-    if payload.avoid_duplicates and payload.note_id is not None:
+    if payload.note_id is not None:
         db_note = db.query(DBNote).filter(DBNote.id == payload.note_id).first()
-        if db_note:
-            existing_prompts = [q.prompt for q in get_questions_for_note(db, db_note)]
+    if db_note and payload.avoid_duplicates:
+        existing_prompts = [q.prompt for q in get_questions_for_note(db, db_note)]
+    question_types, type_counts = _resolve_question_types(db, current_user.id, db_note, payload)
     return QuizPromptResponse(
         prompt=build_bridge_prompt(
             title=payload.title,
             content=payload.content,
             count=payload.count,
-            question_types=payload.question_types,
+            question_types=question_types,
+            type_counts=type_counts,
             existing_prompts=existing_prompts,
             language=payload.language,
             difficulty=payload.difficulty,

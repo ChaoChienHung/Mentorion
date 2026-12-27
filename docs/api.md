@@ -171,6 +171,16 @@ Schema 定義於 `backend/app/schemas/note_ai.py`，整理與解析邏輯位於 
 - 題庫與編輯端點（`GET /questions*`、`GET /notes/{id}/questions`）回傳模板；測驗端點（`POST /quiz/pool`、`/quiz/load`、`/quiz/generate`）每次回傳代入後的副本：`variables: null`、`variable_values` 為這次抽到的數字、`id` 不變，前端照一般題目判分。抽到的選項互相重複時會重抽。
 - 出題規則只在要求 `mcq`、`multi_select`、`fill_in_blank` 或 `short_answer` 時說明變數用法，附一個適合（計算題）與不適合（定義、常數、年份、筆記寫明的數值）的例子。
 
+## 適性配題（Adaptive Mix）
+
+規則與預設比例見 [specs/review-mode-spec.md](specs/review-mode-spec.md) §4.7。Schema 在 `backend/app/schemas/quiz_mix.py`，換算在 `backend/app/domain/quiz_mix.py`。
+
+- `GET /api/quiz/adaptive-mix` → `QuizMixSettings { enabled, levels, default_levels }`；`levels` 是熟練度 0–6 各一筆 `{ level, weights: { <題型>: 百分比 } }`，沒列出的題型是 0。預設 `enabled=false`。
+- `PUT /api/quiz/adaptive-mix`（`QuizMixSettingsUpdate { enabled?, levels? }`）：`enabled` 是上次有沒有勾選；省略的欄位保留已存的值；有送就要剛好包含 0–6 各一筆，每個百分比是 0–100 的整數、合計 100（全部為 0 也不行），否則回 `422`。存入 SQLite `quiz_mix_settings`（每位使用者一筆）；存的比例和預設相同時 `levels` 欄存 `NULL`，表示跟著預設走。
+- `GET /api/quiz/adaptive-mix/preview?note_id=&count=`（`count` 1–100，預設 3）→ `QuizMixPreview { enabled, mastery_level, items: [{ type, count }] }`：這篇筆記出這麼多題時實際使用的題數。關閉時也會算，由 `enabled` 判斷是否套用；筆記不存在回 `404`。
+- `POST /api/quiz/adaptive-mix/draw`（`{ note_id, count, available: { <題型>: 可抽題數 } }`）→ `QuizMixPreview`：從既有題目抽題時各題型要抽幾題；不超過可抽題數，合計為 `count`（題目不夠時為全部）。
+- `POST /api/quiz/generate`、`/api/quiz/load`、`/api/quiz/prompt` 接受選填 `adaptive_mix`（預設 `false`）。`adaptive_mix=true`、上次為勾選（`enabled`）、而且找得到筆記時，配題結果取代 `question_types`；其他情況照舊使用 `question_types`。
+
 ## 每日學習模式（Daily Study Mode）
 
 - `GET /api/daily-mode` → `DailyModeStatus`；`PUT /api/daily-mode`（body `DailyModeSettings`：`enabled`、`start_date`、`end_date?`（`null` = 沒有結束日）、`daily_target` 1–50，預設 `5`；`end_date < start_date` 回 `422`）→ 存入 SQLite `daily_study_settings`（每位使用者一筆）並回傳最新 `DailyModeStatus`。Schema 在 `backend/app/schemas/daily_mode.py`，計算在 `backend/app/domain/daily_mode.py`。

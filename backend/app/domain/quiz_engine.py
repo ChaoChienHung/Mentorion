@@ -4,7 +4,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from google.genai import types
 from pydantic import TypeAdapter, ValidationError
@@ -236,6 +236,7 @@ _RULES_TEXT: Dict[str, Dict[str, str]] = {
     "en": {
         "intro": "You are an expert spaced-repetition tutor. Generate {count} high-signal active-recall questions from the study note below.\n",
         "types": "Allowed question types: [{types}].\n",
+        "type_counts": "Question count per type (follow exactly, {count} in total): {counts}.\n",
         "mcq": "- For `mcq`, there is no fixed number of options: give as many as the question needs (at least 2; do not default to 4) and ensure `answer` matches one option verbatim.\n",
         "multi": "- For `multi_select`, there is no fixed number of options either (at least 2, as many as the concept needs); list EVERY correct option verbatim in `answers` (one or more; e.g. all synonyms of a word). Say in the prompt that more than one may be correct.\n",
         "options": (
@@ -264,6 +265,7 @@ _RULES_TEXT: Dict[str, Dict[str, str]] = {
     "zh-Hant": {
         "intro": "你是一位專精間隔重複學習的導師。請根據下方的學習筆記，出 {count} 題高品質的主動回想題目。\n",
         "types": "允許的題型：[{types}]。\n",
+        "type_counts": "各題型的題數（必須完全照做，共 {count} 題）：{counts}。\n",
         "mcq": "- `mcq`（選擇題）：選項數量不固定，依題目需要決定（至少 2 個，不必預設 4 個），`answer` 必須與其中一個選項一字不差。\n",
         "multi": "- `multi_select`（多選題）：選項數量同樣不固定（至少 2 個，依概念需要決定），`answers` 列出所有正確選項（一個或多個，例如某詞的所有同義詞），每個都要與選項一字不差；題目中要註明可能不只一個正確答案。\n",
         "options": (
@@ -320,11 +322,12 @@ def _question_rules(
     difficulty: Optional[QuestionDifficulty],
     rules_lang: Optional[str] = "en",
     difficulties: Sequence[QuestionDifficulty] = (),
+    type_counts: Optional[Mapping[QuestionType, int]] = None,
 ) -> str:
     """Generation rules shared by LLM function calling and the Prompt Bridge (one source of truth).
 
     `language` is the language the questions are written in; `rules_lang` is the language of these
-    instructions themselves.
+    instructions themselves. `type_counts` (adaptive mix) fixes how many questions of each type to write.
     """
     t = _rules_text(rules_lang)
     levels = _normalize_difficulties(difficulty, difficulties)
@@ -337,6 +340,11 @@ def _question_rules(
     return (
         t["intro"].format(count=count)
         + t["types"].format(types=", ".join(question_types))
+        + (
+            t["type_counts"].format(count=count, counts=", ".join(f"{qt} × {n}" for qt, n in type_counts.items()))
+            if type_counts
+            else ""
+        )
         + t["mcq"]
         + (t["multi"] if "multi_select" in question_types else "")
         + _options_rule(t, question_types)
@@ -394,6 +402,7 @@ def generate_questions_via_function_calling(
     model: Optional[str] = None,
     difficulty: Optional[QuestionDifficulty] = None,
     difficulties: Sequence[QuestionDifficulty] = (),
+    type_counts: Optional[Mapping[QuestionType, int]] = None,
 ) -> List[QuizQuestionItem]:
     """
     Source 3: Uses structured Tool/Function Calling (`submit_quiz_questions`) via the active
@@ -413,7 +422,9 @@ def generate_questions_via_function_calling(
     concepts_block = _related_concepts_block(related_concepts)
 
     prompt = (
-        _question_rules(count, question_types, language, difficulty, difficulties=difficulties)
+        _question_rules(
+            count, question_types, language, difficulty, difficulties=difficulties, type_counts=type_counts
+        )
         + f"- Call the `submit_quiz_questions` function with the result.\n"
         f"{dedup_block}"
         f"{resources_block}"
@@ -698,6 +709,7 @@ def build_bridge_prompt(
     difficulties: Sequence[QuestionDifficulty] = (),
     rules_lang: Optional[str] = None,
     related_concepts: Sequence[Any] = (),
+    type_counts: Optional[Mapping[QuestionType, int]] = None,
 ) -> str:
     """Same rules as LLM function calling, but asks for a plain JSON reply the user pastes back.
 
@@ -709,7 +721,9 @@ def build_bridge_prompt(
     t = _rules_text(rules_lang)
     example = {"questions": [_BRIDGE_EXAMPLES[q] for q in question_types]}
     return (
-        _question_rules(count, question_types, language, difficulty, rules_lang, difficulties=difficulties)
+        _question_rules(
+            count, question_types, language, difficulty, rules_lang, difficulties=difficulties, type_counts=type_counts
+        )
         + t["json"]
         + "```json\n"
         + json.dumps(example, ensure_ascii=False, indent=2)

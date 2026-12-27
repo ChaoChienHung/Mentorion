@@ -340,6 +340,7 @@ export function QuizPanel({
               content: note.content,
               count: 3,
               question_types: ["mcq", "true_false", "fill_in_blank"],
+              adaptive_mix: true,
               language: lang,
             }
           : {
@@ -350,6 +351,7 @@ export function QuizPanel({
               generate_if_empty: true,
               count: 3,
               question_types: ["mcq", "true_false", "fill_in_blank"],
+              adaptive_mix: true,
               language: lang,
             };
 
@@ -851,6 +853,7 @@ export function QuizPanel({
       {/* UNIFIED STAGE A: QUIZ SETUP PANEL */}
       {!initialQuestions && stage === "setup" && questions.length > 0 && !loading && (
         <QuizSetupPanel
+          noteId={!isInterleaved && note.id > 0 ? note.id : undefined}
           questions={questions}
           masteryMap={masteryMap}
           lang={lang}

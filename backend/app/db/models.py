@@ -231,6 +231,19 @@ class DailyStudySettings(Base):
     updated_at = Column(String, nullable=False)
 
 
+class QuizMixSettings(Base):
+    """Per-user adaptive question mix (see schemas/quiz_mix.py)."""
+
+    __tablename__ = "quiz_mix_settings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    enabled = Column(Boolean, nullable=False, default=False)
+    # Customized percentages for levels 0-6; NULL = the defaults in domain/quiz_mix.py.
+    levels = Column(JSON(none_as_null=True), nullable=True)
+    updated_at = Column(String, nullable=False)
+
+
 class StudyCompletion(Base):
     """Immutable completion ledger decoupled from mutable Task / Note lifecycles."""
 

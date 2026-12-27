@@ -1,7 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Clock, Minus, Play, Plus, Shuffle, Target } from "lucide-react";
+import { useActionNotify } from "../hooks/useActionNotify";
+import { useAdaptiveMixToggle } from "../hooks/useAdaptiveMixToggle";
 import type { MentorionLang } from "../i18n";
 import type { QuestionMasteryItem, QuizQuestion } from "../types";
+import { formatMix, type QuizMixPreview } from "../utils/adaptiveMix";
 import { toLocalDateStr } from "../utils/date";
 import { getQuestionTypeLabel } from "../utils/questionMeta";
 import {
@@ -14,6 +17,7 @@ import {
   type StarBucketKey,
 } from "../utils/quizSelection";
 import { usePaceTargets } from "../utils/usePaceTargets";
+import { AdaptiveMixCheckbox } from "./AdaptiveMixCheckbox";
 
 const TYPE_ORDER: QuizQuestion["type"][] = [
   "mcq",
@@ -30,7 +34,25 @@ const QUICK_COUNTS = [10, 20, 30, 40] as const;
 const TIME_LIMIT_PRESETS: Array<number | null> = [null, 5, 10, 15, 20, 30];
 const STAR_KEYS: StarBucketKey[] = [1, 2, 3, 4, 5, 0];
 
+async function fetchMixDraw(
+  noteId: number,
+  count: number,
+  available: Partial<Record<QuizQuestion["type"], number>>,
+  signal?: AbortSignal,
+): Promise<QuizMixPreview> {
+  const res = await fetch("/api/quiz/adaptive-mix/draw", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ note_id: noteId, count, available }),
+    signal,
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as QuizMixPreview;
+}
+
 interface QuizSetupPanelProps {
+  /** 單篇筆記的練習才傳：提供「適性配題」。綜合練習與跨筆記挑題不傳。 */
+  noteId?: number;
   questions: QuizQuestion[];
   masteryMap: Record<string, QuestionMasteryItem>;
   lang: MentorionLang;
@@ -43,6 +65,7 @@ interface QuizSetupPanelProps {
 }
 
 export function QuizSetupPanel({
+  noteId,
   questions,
   masteryMap,
   lang,
@@ -60,7 +83,15 @@ export function QuizSetupPanel({
 
   const [rawEnabledTypes, setRawEnabledTypes] = useState<QuizQuestion["type"][] | null>(null);
 
+  const [selectionMode, setSelectionMode] = useState<QuizDifficultySelectionMode>("mixed");
+  const { notifyError } = useActionNotify();
+  const mix = useAdaptiveMixToggle(noteId !== undefined);
+  const mixChecked = noteId !== undefined && mix.enabled === true;
+  // 「依難度」自己指定各星數題數，和依題型分配衝突，所以只在「混合」時套用。
+  const mixActive = mixChecked && selectionMode === "mixed";
+
   const enabledTypes = useMemo(() => {
+    if (mixActive) return availableTypes;
     const defaults = availableTypes.filter((t) =>
       ["mcq", "multi_select", "true_false", "fill_in_blank"].includes(t),
     );
@@ -70,10 +101,9 @@ export function QuizSetupPanel({
     // Preserve intentional "all unchecked" (`[]`), while re-defaulting if prior picks vanished on a new bank.
     if (rawEnabledTypes.length > 0 && stillValid.length === 0) return fallback;
     return stillValid;
-  }, [rawEnabledTypes, availableTypes]);
+  }, [rawEnabledTypes, availableTypes, mixActive]);
 
   const [orderMode, setOrderMode] = useState<QuizOrderMode>("shuffle");
-  const [selectionMode, setSelectionMode] = useState<QuizDifficultySelectionMode>("mixed");
   const [onlyEligible, setOnlyEligible] = useState<boolean>(true);
 
   const rawTypeFiltered = useMemo(
@@ -141,6 +171,33 @@ export function QuizSetupPanel({
     [starQuotas, starCounts],
   );
 
+  const mixAvailable = useMemo(() => {
+    const counts: Partial<Record<QuizQuestion["type"], number>> = {};
+    for (const q of typeFiltered) {
+      if (enabledStars.includes(normalizeStarBucket(q.difficulty))) counts[q.type] = (counts[q.type] ?? 0) + 1;
+    }
+    return counts;
+  }, [typeFiltered, enabledStars]);
+
+  const [mixPreview, setMixPreview] = useState<QuizMixPreview | null>(null);
+  const [starting, setStarting] = useState(false);
+  useEffect(() => {
+    if (!mixActive || noteId === undefined || clampedMixedCount <= 0) return;
+    const controller = new AbortController();
+    // 拖動題數滑桿時等停下來再問後端。
+    const timer = window.setTimeout(() => {
+      fetchMixDraw(noteId, clampedMixedCount, mixAvailable, controller.signal)
+        .then(setMixPreview)
+        .catch(() => {
+          if (!controller.signal.aborted) setMixPreview(null);
+        });
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [mixActive, noteId, clampedMixedCount, mixAvailable]);
+
   const paceTargets = usePaceTargets();
   const effectiveCount = selectionMode === "mixed" ? clampedMixedCount : perStarTotal;
 
@@ -168,8 +225,21 @@ export function QuizSetupPanel({
     );
   };
 
-  const handleStart = () => {
-    if (effectiveCount <= 0) return;
+  const handleStart = async () => {
+    if (effectiveCount <= 0 || starting) return;
+    let typeCounts: Partial<Record<QuizQuestion["type"], number>> | undefined;
+    if (mixActive && noteId !== undefined) {
+      setStarting(true);
+      try {
+        const draw = await fetchMixDraw(noteId, clampedMixedCount, mixAvailable);
+        typeCounts = Object.fromEntries(draw.items.map((i) => [i.type, i.count]));
+      } catch {
+        notifyError(zh ? "適性配題計算失敗，請再試一次或取消勾選" : "Could not compute the adaptive mix. Retry or untick it.");
+        return;
+      } finally {
+        setStarting(false);
+      }
+    }
     const picked = selectQuestionsForSession({
       questions,
       enabledTypes,
@@ -181,6 +251,7 @@ export function QuizSetupPanel({
       masteryMap,
       todayStr,
       onlyEligible: effectiveOnlyEligible,
+      typeCounts,
     });
     if (picked.length > 0) onStart(picked, { timeLimitMinutes });
   };
@@ -197,7 +268,26 @@ export function QuizSetupPanel({
 
   return (
     <div className="rounded-2xl border border-zinc-200 bg-zinc-50/70 p-5 space-y-5 text-left">
+      {noteId !== undefined && mix.enabled !== null && (
+        <AdaptiveMixCheckbox
+          lang={lang}
+          checked={mixChecked}
+          disabled={mix.saving}
+          onToggle={() => void mix.toggle()}
+          detail={
+            !mixActive
+              ? zh
+                ? "「依難度」指定題數時不套用"
+                : "Not applied while counts are set by difficulty"
+              : mixPreview && clampedMixedCount > 0
+                ? `${zh ? "熟練度" : "Mastery"} ${mixPreview.mastery_level}/6${zh ? "：" : ": "}${formatMix(mixPreview.items, lang)}`
+                : null
+          }
+        />
+      )}
+
       {/* 1. Question Types */}
+      {!mixActive && (
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold tracking-wide text-zinc-500">
@@ -229,6 +319,7 @@ export function QuizSetupPanel({
           })}
         </div>
       </div>
+      )}
 
       {/* 2. Ordering Mode: Shuffle vs Mastery-First */}
       <div className="space-y-2.5">
@@ -592,8 +683,8 @@ export function QuizSetupPanel({
         )}
         <button
           type="button"
-          disabled={effectiveCount <= 0}
-          onClick={handleStart}
+          disabled={effectiveCount <= 0 || starting || mix.saving}
+          onClick={() => void handleStart()}
           className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer"
         >
           <Play size={13} />

@@ -11,6 +11,9 @@ import {
   QUESTION_TYPE_META,
   type DifficultyStar,
 } from "../utils/questionMeta";
+import { useAdaptiveMixToggle } from "../hooks/useAdaptiveMixToggle";
+import { formatMix, type QuizMixPreview } from "../utils/adaptiveMix";
+import { AdaptiveMixCheckbox } from "./AdaptiveMixCheckbox";
 import { CustomSelect } from "./CustomSelect";
 import { DifficultyPicker } from "./DifficultyPicker";
 import { QuestionContentViewer } from "./QuestionContentViewer";
@@ -82,6 +85,23 @@ export function AiQuestionPanel({
     };
   }, []);
 
+  // 適性配題：勾選時題型與題數由後端依熟練度決定；這裡只顯示後端算好的結果。
+  const noteId = note ? note.id : null;
+  const mix = useAdaptiveMixToggle(noteId !== null);
+  const mixActive = noteId !== null && mix.enabled === true;
+  const [mixPreview, setMixPreview] = useState<QuizMixPreview | null>(null);
+  useEffect(() => {
+    if (!mixActive) return;
+    const controller = new AbortController();
+    fetch(`/api/quiz/adaptive-mix/preview?note_id=${noteId}&count=${parsedPromptCount}`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => setMixPreview(data as QuizMixPreview | null))
+      .catch(() => {
+        if (!controller.signal.aborted) setMixPreview(null);
+      });
+    return () => controller.abort();
+  }, [mixActive, noteId, parsedPromptCount]);
+
   const typeLabel = (id: string) => getQuestionTypeLabel(id, lang);
 
   const reset = () => {
@@ -105,6 +125,7 @@ export function AiQuestionPanel({
     content: effectiveContent,
     count: parsedPromptCount,
     question_types: types,
+    adaptive_mix: mixActive,
     difficulties: targetDifficulties,
     language: questionLang,
     avoid_duplicates: !isStandalone && avoidDuplicates,
@@ -253,6 +274,28 @@ export function AiQuestionPanel({
         </div>
       )}
 
+      {mix.enabled !== null && (
+        <AdaptiveMixCheckbox
+          lang={lang}
+          checked={mixActive}
+          disabled={mix.saving}
+          onToggle={() => void mix.toggle()}
+          detail={
+            mixPreview
+              ? `${zh ? "熟練度" : "Mastery"} ${mixPreview.mastery_level}/6${zh ? "：" : ": "}${formatMix(mixPreview.items, lang)}`
+              : null
+          }
+          note={
+            parsedPromptCount > parsedApiCount
+              ? zh
+                ? `用 LLM API 產生時一次最多 ${parsedApiCount} 題，會用同樣的比例重新分配。`
+                : `LLM API generation is limited to ${parsedApiCount} questions, split by the same percentages.`
+              : null
+          }
+        />
+      )}
+
+      {!mixActive && (
       <div className="space-y-2">
         <span className="text-xs font-semibold tracking-wide text-zinc-500 block">
           {zh ? "AI 出題的題型（可多選）" : "Question types (multi-select)"}
@@ -280,6 +323,7 @@ export function AiQuestionPanel({
           })}
         </div>
       </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <div className="flex flex-wrap items-center gap-2 text-xs font-semibold tracking-wide text-zinc-500">
@@ -381,7 +425,7 @@ export function AiQuestionPanel({
         <div className="relative group">
           <button
             type="button"
-            disabled={!llmAvailable || !canGenerate || busy !== ""}
+            disabled={!llmAvailable || !canGenerate || mix.saving || busy !== ""}
             onClick={() => void generateWithApi()}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer shadow-xs transition-all"
           >
@@ -391,7 +435,7 @@ export function AiQuestionPanel({
         </div>
         <button
           type="button"
-          disabled={!canGenerate || busy !== ""}
+          disabled={!canGenerate || mix.saving || busy !== ""}
           onClick={() => void buildPrompt()}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-200/90 bg-white hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 disabled:cursor-not-allowed text-zinc-900 text-xs font-medium cursor-pointer shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all"
         >
