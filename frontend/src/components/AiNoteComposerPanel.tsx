@@ -357,7 +357,7 @@ export function AiNoteComposerPanel({
 
       {/* Shared Hints: Title & Tags + Optional Extra Instructions */}
       <div className="space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="space-y-3">
           <div>
             <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
               {zh ? "標題提示（選填）" : "Title Hint (Optional)"}

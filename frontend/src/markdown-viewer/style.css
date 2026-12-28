@@ -109,13 +109,17 @@ iframe.mdv-stage-content { width: 92vw; height: 82dvh; }
 .mdv-lightbox-bar button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .mdv-lightbox-caption { position: absolute; z-index: 1; bottom: max(10px, env(safe-area-inset-bottom)); left: 50%; max-width: 90vw; margin: 0; padding: 0.35em 0.9em; transform: translateX(-50%); border-radius: 99px; background: rgb(0 0 0 / 0.6); font-size: 0.88rem; pointer-events: none; }
 
-/* Outline (O4): a handle at the right edge that opens the list of headings. */
+/* Outline (O4): a handle at the right edge that opens the list of headings as a full-height sidebar. */
 .mdv-outline { position: fixed; z-index: 30; top: 0; right: var(--mdv-outline-right, 0px); bottom: var(--mdv-outline-bottom, 0px); display: flex; align-items: center; pointer-events: none; }
 .mdv-outline > * { pointer-events: auto; }
 .mdv-outline-handle { display: grid; place-items: center; width: 30px; height: 56px; margin-right: 8px; padding: 0; border: 0; border-radius: 8px; background: var(--mdv-surface); color: var(--mdv-muted); cursor: pointer; }
 .mdv-outline[data-open] .mdv-outline-handle { display: none; }
-.mdv-outline-panel { display: none; box-sizing: border-box; width: min(300px, 84vw); max-height: min(76vh, 100%); margin-right: 8px; padding: 14px 10px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--mdv-line); border-radius: 14px; background: var(--mdv-panel, Canvas); box-shadow: 0 12px 40px rgb(0 0 0 / 0.18); font-size: 14px; line-height: 1.45; }
+.mdv-outline-panel { display: none; box-sizing: border-box; align-self: stretch; width: min(320px, 84vw); padding: max(20px, env(safe-area-inset-top)) 12px 20px; overflow-y: auto; overscroll-behavior: contain; border-left: 1px solid var(--mdv-line); background: var(--mdv-panel, Canvas); box-shadow: -12px 0 40px rgb(0 0 0 / 0.1); font-size: 14px; line-height: 1.45; }
 .mdv-outline[data-open] .mdv-outline-panel { display: block; }
+@media (prefers-reduced-motion: no-preference) {
+  .mdv-outline[data-open] .mdv-outline-panel { animation: mdv-outline-in 0.16s ease-out; }
+  @keyframes mdv-outline-in { from { opacity: 0; transform: translateX(24px); } }
+}
 .mdv-outline-title { margin: 0 10px 8px; font-size: 12px; font-weight: 600; color: var(--mdv-muted); }
 .mdv-outline-panel button { display: block; width: 100%; padding: 6px 10px 6px calc(10px + var(--mdv-depth) * 14px); border: 0; border-radius: 8px; background: none; color: var(--mdv-muted); font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 .mdv-outline-panel button:hover { background: var(--mdv-surface); }

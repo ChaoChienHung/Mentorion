@@ -550,7 +550,7 @@ export function EditorialReaderView({
           />
         ) : (
           <form onSubmit={handleCreateLibraryNote} className="space-y-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
                   {lang === "zh-Hant" ? "標題" : "Title"}
@@ -564,11 +564,13 @@ export function EditorialReaderView({
                   className="w-full px-4 py-2.5 rounded-xl border border-zinc-200/90 bg-zinc-50/70 focus:bg-white focus:border-zinc-400 focus:outline-none text-sm"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
+              <div className="flex items-start gap-3">
+                <span className="shrink-0 pt-3 text-xs font-semibold text-zinc-500 uppercase tracking-wider">
                   {lang === "zh-Hant" ? "標籤" : "Tags"}
-                </label>
-                <TagPicker value={draftTags} onChange={setDraftTags} lang={lang} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <TagPicker value={draftTags} onChange={setDraftTags} lang={lang} />
+                </div>
               </div>
             </div>
             <div>
@@ -1211,10 +1213,20 @@ export function EditorialReaderView({
           <h1 className="text-3xl md:text-4xl font-bold font-display tracking-tight text-zinc-950">
             {activeNote.title}
           </h1>
+          {!editingNote && (
+            <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="mr-1 text-zinc-500">{lang === "zh-Hant" ? "標籤" : "Tags"}</span>
+              {(activeNote.tags?.length ? activeNote.tags : [UNTAGGED_KEY]).map((tag) => (
+                <span
+                  key={tag}
+                  className="px-2 py-0.5 rounded-md bg-zinc-100 border border-zinc-200 text-zinc-700 font-medium"
+                >
+                  {tagLabel(tag, lang)}
+                </span>
+              ))}
+            </div>
+          )}
           <div className="text-xs font-mono text-zinc-500 flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-3">
-            <span className="px-2 py-0.5 rounded-md bg-zinc-100 border border-zinc-200 text-zinc-700 font-sans font-medium">
-              {tagText(activeNote.tags, lang, tagLabel(UNTAGGED_KEY, lang))}
-            </span>
             {activeRevisionForNote && (
               <button
                 type="button"
@@ -1265,7 +1277,7 @@ export function EditorialReaderView({
 
         {editingNote && activeNote.is_editable ? (
           <form onSubmit={(e) => void handleSaveNoteEdit(e)} className="space-y-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-3">
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider">
                   {lang === "zh-Hant" ? "標題" : "Title"}
@@ -1278,11 +1290,13 @@ export function EditorialReaderView({
                   className="w-full px-4 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm"
                 />
               </div>
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider">
+              <div className="flex items-start gap-3">
+                <span className="shrink-0 pt-3 text-xs font-semibold text-zinc-500 uppercase tracking-wider">
                   {lang === "zh-Hant" ? "標籤" : "Tags"}
-                </label>
-                <TagPicker value={editTags} onChange={setEditTags} lang={lang} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <TagPicker value={editTags} onChange={setEditTags} lang={lang} />
+                </div>
               </div>
             </div>
 
