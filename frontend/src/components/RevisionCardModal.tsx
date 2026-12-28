@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   Clock,
@@ -26,7 +26,9 @@ import { QuizProgressNav } from "./QuizProgressNav";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { CustomDatePicker } from "./CustomDatePicker";
+import { FullscreenButton } from "./FullscreenButton";
 import { ModalShell } from "./ModalShell";
+import { useQuizLayout } from "../hooks/useQuizLayout";
 import { useActionNotify } from "../hooks/useActionNotify";
 import { useDelayedLoading } from "../hooks/useDelayedLoading";
 import { tagLabel, tagText, UNTAGGED_KEY } from "../utils/tags";
@@ -60,6 +62,7 @@ export function RevisionCardModal({
   const zh = lang === "zh-Hant";
   const { notifySuccess, notifyError } = useActionNotify();
   const [mode, setMode] = useState<"note" | "setup" | "quiz">(initialMode);
+  const { fullscreen, split, setFullscreen, setSplit } = useQuizLayout();
   const [scheduleMode, setScheduleMode] = useState<"grade" | "custom">("grade");
   const [customDays, setCustomDays] = useState<number>(7);
   const [rating, setRating] = useState<ReviewGrade>(3);
@@ -102,6 +105,20 @@ export function RevisionCardModal({
   useEffect(() => {
     setMode(initialMode);
   }, [task.id, initialMode]);
+
+  // Note, setup and quiz share one scrolling window; each keeps its own position.
+  const cardRef = useRef<HTMLDivElement>(null);
+  const scrollByMode = useRef<Record<string, number>>({});
+  useLayoutEffect(() => {
+    const scroller = cardRef.current?.closest('[role="dialog"]');
+    if (!scroller) return;
+    scroller.scrollTop = scrollByMode.current[mode] ?? 0;
+    const remember = () => {
+      scrollByMode.current[mode] = scroller.scrollTop;
+    };
+    scroller.addEventListener("scroll", remember);
+    return () => scroller.removeEventListener("scroll", remember);
+  }, [mode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -506,12 +523,18 @@ export function RevisionCardModal({
         open
         tier="base"
         scrollBackdrop
-        closeOnEscape={false}
+        fullBleed={fullscreen}
+        closeOnEscape={fullscreen}
         closeOnBackdrop={false}
-        onClose={onClose}
+        onClose={() => setFullscreen(false)}
         backdropClassName="fixed inset-0 z-[60] overflow-y-auto bg-black/50 backdrop-blur-xs"
       >
-        <div className="relative bg-white text-zinc-950 rounded-2xl shadow-2xl border border-zinc-200 max-w-3xl w-full my-auto overflow-clip text-left">
+        <div
+          ref={cardRef}
+          className={`relative bg-white text-zinc-950 w-full overflow-clip text-left ${
+            fullscreen ? "min-h-dvh" : "rounded-2xl shadow-2xl border border-zinc-200 max-w-3xl my-auto"
+          }`}
+        >
         {/* Header */}
         <div className="flex justify-between items-start gap-4 px-6 py-5 border-b border-zinc-200">
           <div className="space-y-2 min-w-0 flex-1">
@@ -595,13 +618,16 @@ export function RevisionCardModal({
 
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-zinc-400 hover:text-zinc-900 p-1.5 rounded-lg transition-colors cursor-pointer shrink-0"
-          >
-            <X size={18} />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <FullscreenButton fullscreen={fullscreen} onChange={setFullscreen} lang={lang} />
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-zinc-400 hover:text-zinc-900 p-1.5 rounded-lg transition-colors cursor-pointer"
+            >
+              <X size={18} />
+            </button>
+          </div>
         </div>
 
         {/* Compact Segmented View Tabs (Note vs Quiz) + Centered Quiz HUD + Schedule Mode + Delete */}
@@ -653,6 +679,18 @@ export function RevisionCardModal({
                   {expectedHasQuestions ? ` (${expectedQuestionCount})` : ""}
                 </span>
               </button>
+              {mode === "quiz" && (
+                <button
+                  type="button"
+                  aria-pressed={split}
+                  onClick={() => setSplit(!split)}
+                  className={`hidden lg:block px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    split ? "bg-white text-zinc-950 shadow-xs" : "text-zinc-600 hover:text-zinc-950"
+                  }`}
+                >
+                  {zh ? "並排筆記" : "Note beside"}
+                </button>
+              )}
             </div>
 
             {mode === "quiz" && !quizSubmitted && quizHud && (() => {
@@ -799,9 +837,13 @@ export function RevisionCardModal({
         )}
 
         {/* STAGE 1: NOTE CONTENT (Unified Markdown + KaTeX Renderer) + Direct Rating Bar */}
-        {mode === "note" && (
-          <div className="px-6 py-5 space-y-5">
-            <div className="bg-zinc-50/70 border border-zinc-200 rounded-xl px-6 py-5 max-h-[44vh] overflow-y-auto">
+        {/* Hidden instead of removed, so the reading position survives a look at the quiz */}
+          <div className={mode === "note" ? "px-6 py-5 space-y-5 max-w-4xl mx-auto" : "hidden"}>
+            <div
+              className={
+                fullscreen ? "py-2" : "bg-zinc-50/70 border border-zinc-200 rounded-xl px-6 py-5 max-h-[44vh] overflow-y-auto"
+              }
+            >
               <div
                 className="editorial-prose max-w-none"
                 dangerouslySetInnerHTML={{
@@ -813,13 +855,12 @@ export function RevisionCardModal({
             </div>
 
             {/* Direct Completion Bar (Four-level Grade OR Custom Interval) */}
-            {renderCompletionFooter()}
+            {mode === "note" && renderCompletionFooter()}
           </div>
-        )}
 
         {/* STAGE 2: UNIFIED QUIZ SETUP GATE */}
         {mode === "setup" && (
-          <div className="px-6 py-6 space-y-5">
+          <div className="px-6 py-6 space-y-5 max-w-4xl mx-auto">
             <div className="flex items-center justify-between">
               <button
                 type="button"
@@ -848,7 +889,8 @@ export function RevisionCardModal({
 
         {/* STAGE 3: ACTIVE RECALL QUIZ + GRADED COMPLETION (kept mounted across Note switches) */}
         {activeQuizSlice.length > 0 && (
-          <div className={mode === "quiz" ? "px-6 pb-6 space-y-5" : "hidden"}>
+          <div className={mode === "quiz" ? (split ? "lg:grid lg:grid-cols-2" : "max-w-4xl mx-auto") : "hidden"}>
+          <div className="min-w-0 px-6 pb-6 space-y-5">
             <div className="pt-4 flex items-center justify-between">
               <button
                 type="button"
@@ -879,7 +921,7 @@ export function RevisionCardModal({
                 standalone={false}
                 mode={task.type === "practice" ? "practice" : "revision"}
                 timeLimitMinutes={quizTimeLimitMinutes}
-                timerPaused={mode !== "quiz" && quizTimeLimitMinutes === null}
+                timerPaused={mode !== "quiz"}
                 externalHud
                 onHudStateChange={setQuizHud}
                 submitTriggerRef={quizSubmitRef}
@@ -895,6 +937,12 @@ export function RevisionCardModal({
             </div>
 
             {quizSubmitted && renderCompletionFooter()}
+          </div>
+          {split && (
+            <div className="hidden lg:block sticky top-16 h-[calc(100dvh-4rem)] min-w-0 overflow-y-auto border-l border-zinc-200 px-8 py-6">
+              <div className="editorial-prose max-w-none" dangerouslySetInnerHTML={{ __html: renderedNoteHtml }} />
+            </div>
+          )}
           </div>
         )}
 

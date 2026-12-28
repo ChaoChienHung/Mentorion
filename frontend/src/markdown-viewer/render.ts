@@ -8,8 +8,8 @@ export interface Labels {
 }
 
 export const DEFAULT_LABELS: Labels = {
-  copy: '複製程式碼', copied: '已複製', zoom: '放大', close: '關閉', zoomIn: '放大', zoomOut: '縮小',
-  table: '表格，可以左右捲動', imageFailed: '圖片載入失敗', loadImage: '載入圖片', done: '已完成', notDone: '未完成', badMath: '公式有錯', diagram: '圖',
+  copy: 'Copy code', copied: 'Copied', zoom: 'Enlarge', close: 'Close', zoomIn: 'Zoom in', zoomOut: 'Zoom out',
+  table: 'Table, scrolls sideways', imageFailed: 'Image failed to load', loadImage: 'Load image', done: 'Completed', notDone: 'Not completed', badMath: 'Formula error', diagram: 'Diagram',
 };
 
 export interface WikiTarget { target: string; section: string; alias: string; embed: boolean; raw: string }
@@ -120,6 +120,11 @@ export function renderInlineMarkdown(source: string, options: RenderOptions = {}
   return new Renderer(options).inline(parseInline(source));
 }
 
+/** Two or more pictures with nothing else in the paragraph are shown side by side. */
+const isImageRow = (nodes: Inline[]): boolean =>
+  nodes.filter((n) => n.type === 'image').length > 1
+  && nodes.every((n) => n.type === 'image' || n.type === 'br' || n.type === 'softbreak' || (n.type === 'text' && !n.text.trim()));
+
 class Renderer {
   private options: RenderOptions;
   private labels: Labels;
@@ -158,6 +163,9 @@ class Renderer {
   }
 
   private paragraph(nodes: Inline[]): string {
+    if (isImageRow(nodes)) {
+      return tag('div', { class: 'mdv-row' }, nodes.map((n) => (n.type === 'image' ? this.image(n.src, n.alt, true) : '')).join(''));
+    }
     if (nodes.length === 1) {
       const [only] = nodes;
       if (only.type === 'image') return this.image(only.src, only.alt, true);
@@ -172,7 +180,7 @@ class Renderer {
     const lettered = list.ordered && depth === 0 && this.numbered && this.options.letterListsUnderNumberedHeadings;
     const items = list.items.map((item) => {
       const [first, ...rest] = item.children;
-      const lead = first?.type === 'paragraph' && !(first.children.length === 1 && first.children[0].type === 'image')
+      const lead = first?.type === 'paragraph' && !(first.children.length === 1 && first.children[0].type === 'image') && !isImageRow(first.children)
         ? this.inline(first.children)
         : first ? this.block(first, depth + 1) : '';
       const box = item.checked === null ? '' : tag('input', {
@@ -227,7 +235,7 @@ class Renderer {
     const attributes: Attributes = { alt, loading: 'lazy', decoding: 'async', 'data-mdv-failed': this.labels.imageFailed, referrerpolicy: 'no-referrer' };
     if (checked.external && this.options.allowRemoteImages === false) {
       const button = tag('button', { type: 'button', class: 'mdv-remote', 'data-mdv-src': checked.url, 'data-mdv-alt': alt, 'data-mdv-zoom-label': this.labels.zoom, 'data-mdv-failed': this.labels.imageFailed },
-        esc(`${this.labels.loadImage}（${urlParts(checked.url).host}）`));
+        esc(`${this.labels.loadImage} (${urlParts(checked.url).host})`));
       return alone ? figure(button, alt) : button;
     }
     const image = tag('img', { src: checked.url, ...attributes });

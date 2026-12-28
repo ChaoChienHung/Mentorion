@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -23,13 +23,12 @@ import {
   Unlink,
 } from "lucide-react";
 import type { Note, QuestionBankInitialFilter, QuizQuestion, Task } from "../types";
-import { QuizPanel } from "./QuizPanel";
+import { NoteQuizModal } from "./NoteQuizModal";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { AiNoteComposerPanel, type StructuredNoteDraft } from "./AiNoteComposerPanel";
 import { TagPicker } from "./TagPicker";
 import { TagFilterDropdown } from "./TagFilterDropdown";
 import { ConfirmDialog } from "./FeedbackOverlay";
-import { ModalShell } from "./ModalShell";
 import { ScheduleNoteModal } from "./ScheduleNoteModal";
 import { useActionNotify } from "../hooks/useActionNotify";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
@@ -45,7 +44,9 @@ import {
 } from "../utils/tags";
 import { toLocalDateStr } from "../utils/date";
 import { readApiError } from "../utils/apiError";
+import { attachOutline } from "../markdown-viewer/outline.ts";
 import { renderMentorionMarkdown } from "../utils/markdown";
+import { buildNoteIndex, notesLinkingTo } from "../utils/noteLinks";
 import { resetWorkspaceScroll } from "../utils/scroll";
 
 interface EditorialReaderViewProps {
@@ -205,6 +206,7 @@ export function EditorialReaderView({
     return deduped;
   }, [tasks, notes, todayStr]);
 
+  const noteIndex = useMemo(() => buildNoteIndex(notes), [notes]);
   const activeIndex = sortedNotes.findIndex((n) => n.id === selectedId);
   const activeNote =
     activeIndex >= 0
@@ -235,9 +237,57 @@ export function EditorialReaderView({
       : null;
 
   const renderedHtml = useMemo(
-    () => (activeNote ? renderMentorionMarkdown(activeNote.content || "", activeNote.id) : ""),
-    [activeNote],
+    () => (activeNote ? renderMentorionMarkdown(activeNote.content || "", activeNote.id, noteIndex) : ""),
+    [activeNote, noteIndex],
   );
+  const backlinks = useMemo(
+    () => (activeNote ? notesLinkingTo(activeNote, notes, noteIndex) : []),
+    [activeNote, notes, noteIndex],
+  );
+
+  // --- Links between notes ---
+  const proseRef = useRef<HTMLDivElement>(null);
+  const pendingSectionRef = useRef("");
+  const [followed, setFollowed] = useState<{ from: number; to: number }[]>([]);
+  const cameFrom = followed[followed.length - 1];
+  const previousNote =
+    cameFrom && cameFrom.to === selectedId ? notes.find((n) => n.id === cameFrom.from) : undefined;
+
+  const scrollToSection = (section: string) => {
+    const wanted = section.trim().toLowerCase();
+    [...(proseRef.current?.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6") ?? [])]
+      .find((h) => h.textContent?.trim().toLowerCase() === wanted)
+      ?.scrollIntoView({ behavior: "instant", block: "start" });
+  };
+
+  const openLinkedNote = (noteId: number, section = "") => {
+    if (noteId === selectedId) {
+      scrollToSection(section);
+      return;
+    }
+    if (selectedId !== null) setFollowed((prev) => [...prev, { from: selectedId, to: noteId }]);
+    pendingSectionRef.current = section;
+    setSelectedId(noteId);
+  };
+
+  const handleProseClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const link = (e.target as Element).closest<HTMLElement>("[data-note-id]");
+    if (!link) return;
+    e.preventDefault();
+    openLinkedNote(Number(link.dataset.noteId), link.dataset.section);
+  };
+
+  useEffect(() => {
+    if (!pendingSectionRef.current) return;
+    scrollToSection(pendingSectionRef.current);
+    pendingSectionRef.current = "";
+  }, [selectedId]);
+
+  useEffect(() => {
+    if (!proseRef.current) return;
+    return attachOutline(proseRef.current, { label: lang === "zh-Hant" ? "目錄" : "Contents" });
+  }, [renderedHtml, editingNote, creatingNote, lang]);
+
   const editPreviewHtml = useMemo(
     () => (editingNote && editPreview ? renderMentorionMarkdown(editContent || "", activeNote?.id) : ""),
     [editingNote, editPreview, editContent, activeNote?.id],
@@ -1106,6 +1156,19 @@ export function EditorialReaderView({
               <ArrowLeft size={13} />
               <span>{lang === "zh-Hant" ? "返回筆記庫" : "Back to Library"}</span>
             </button>
+            {previousNote && !editingNote && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFollowed((prev) => prev.slice(0, -1));
+                  setSelectedId(previousNote.id);
+                }}
+                className="inline-flex min-w-0 max-w-64 items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer"
+              >
+                <ChevronLeft size={13} className="shrink-0" />
+                <span className="truncate">{previousNote.title}</span>
+              </button>
+            )}
 
             <div className="flex flex-wrap items-center gap-2">
               {!editingNote && (
@@ -1313,6 +1376,8 @@ export function EditorialReaderView({
           </form>
         ) : (
           <div
+            ref={proseRef}
+            onClick={handleProseClick}
             className="editorial-prose max-w-none"
             dangerouslySetInnerHTML={{
               __html:
@@ -1322,24 +1387,36 @@ export function EditorialReaderView({
           />
         )}
 
+        {!editingNote && backlinks.length > 0 && (
+          <div className="mt-10 pt-6 border-t border-zinc-200/80">
+            <h2 className="text-xs font-semibold text-zinc-500 mb-2.5">
+              {lang === "zh-Hant" ? "連到這篇的筆記" : "Notes linking here"}
+            </h2>
+            <div className="flex flex-wrap gap-2">
+              {backlinks.map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => openLinkedNote(n.id)}
+                  className="px-3 py-1.5 rounded-xl border border-zinc-200 bg-white hover:border-zinc-900 text-xs text-left text-zinc-800 cursor-pointer"
+                >
+                  {n.title}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </article>
 
-      <ModalShell open={quizOpen} tier="base" onClose={() => setQuizOpen(false)}>
-        <div
-          onMouseDown={(e) => e.stopPropagation()}
-          className="w-full max-w-3xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl"
-        >
-          <QuizPanel
-            note={activeNote}
-            lang={lang}
-            standalone
-            mode="practice"
-            onPracticeLogged={onPracticeLogged}
-            onStatsChanged={onPracticeLogged}
-            onClose={() => setQuizOpen(false)}
-          />
-        </div>
-      </ModalShell>
+      {quizOpen && (
+        <NoteQuizModal
+          key={activeNote.id}
+          note={activeNote}
+          lang={lang}
+          onPracticeLogged={onPracticeLogged}
+          onClose={() => setQuizOpen(false)}
+        />
+      )}
 
       {scheduleOpen && (
         <ScheduleNoteModal

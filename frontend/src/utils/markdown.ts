@@ -1,5 +1,7 @@
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import { findNote, type NoteIndex } from "./noteLinks";
+import { VIEWER_LABELS } from "./viewerLabels";
 import { katexMath, renderInlineMarkdown as renderInline, renderMarkdown, type RenderOptions } from "../markdown-viewer/render.ts";
 
 // A fill-in blank (`___`) inside math is invalid LaTeX (`_` is a subscript, and not allowed in \text{}),
@@ -17,6 +19,8 @@ const WIKI_CHIP = "inline-block px-1.5 py-0.5 rounded bg-zinc-100 border border-
 
 const OPTIONS: RenderOptions = {
   renderMath,
+  labels: VIEWER_LABELS,
+  joinQuotes: true,
   breaks: true,
   letterListsUnderNumberedHeadings: true,
   // Nexus [[concept.foo_bar]] / [[doc.foo_bar]] and Obsidian [[Target|Alias]]: a label, not a link.
@@ -45,9 +49,19 @@ function noteFileUrl(url: string, noteId: number | undefined): string | undefine
     .join("/")}`;
 }
 
-export function renderMentorionMarkdown(source: string, noteId?: number): string {
+/** `noteIndex` turns `[[note]]` into a link; the host opens it from `data-note-id`. Without it, links stay labels. */
+export function renderMentorionMarkdown(source: string, noteId?: number, noteIndex?: NoteIndex): string {
   return renderMarkdown(source, {
     ...OPTIONS,
+    resolveWikiLink: (link) => {
+      const note = noteIndex && findNote(noteIndex, link.target);
+      if (!note) return OPTIONS.resolveWikiLink!(link);
+      return {
+        label: link.alias || (link.section ? `${note.title} § ${link.section}` : note.title),
+        href: "#",
+        attributes: { class: "note-link", "data-note-id": String(note.id), "data-section": link.section },
+      };
+    },
     resolveUrl: (url, kind) => (kind === "image" ? noteFileUrl(url, noteId) : undefined),
   });
 }

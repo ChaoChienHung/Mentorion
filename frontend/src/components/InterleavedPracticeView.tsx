@@ -12,6 +12,8 @@ import {
 } from "../utils/tags";
 import { TagFilterDropdown } from "./TagFilterDropdown";
 import { useDelayedLoading } from "../hooks/useDelayedLoading";
+import { FullscreenButton } from "./FullscreenButton";
+import { useQuizLayout } from "../hooks/useQuizLayout";
 import { QuizPanel } from "./QuizPanel";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 
@@ -29,6 +31,7 @@ export function InterleavedPracticeView({
   onRefresh,
 }: InterleavedPracticeViewProps) {
   const zh = lang === "zh-Hant";
+  const { fullscreen, setFullscreen } = useQuizLayout();
   const todayStr = toLocalDateStr();
 
   const notesWithQuestions = useMemo(
@@ -520,7 +523,7 @@ export function InterleavedPracticeView({
           )}
         </div>
       ) : (
-        <div className="bg-white rounded-2xl border border-zinc-200 p-6 space-y-5">
+        <div className={`${fullscreen ? "fixed inset-0 z-[60] overflow-y-auto bg-white p-4 sm:px-[max(1.5rem,calc(50vw-28rem))] sm:py-6" : "bg-white rounded-2xl border border-zinc-200 p-6"} space-y-5`}>
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-200">
             <button
               type="button"
@@ -530,11 +533,14 @@ export function InterleavedPracticeView({
               <ArrowLeft size={13} />
               <span>{zh ? "返回綜合練習設定" : "Back to Interleaved Setup"}</span>
             </button>
-            <span className="text-xs font-mono text-zinc-400">
-              {zh
-                ? `跨 ${selectedNoteIds.length} 篇筆記 · 本次共 ${activeSessionQuestions.length} 題`
-                : `${selectedNoteIds.length} notes · ${activeSessionQuestions.length} questions`}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-mono text-zinc-400">
+                {zh
+                  ? `跨 ${selectedNoteIds.length} 篇筆記 · 本次共 ${activeSessionQuestions.length} 題`
+                  : `${selectedNoteIds.length} notes · ${activeSessionQuestions.length} questions`}
+              </span>
+              <FullscreenButton fullscreen={fullscreen} onChange={setFullscreen} lang={lang} />
+            </div>
           </div>
 
           <QuizPanel

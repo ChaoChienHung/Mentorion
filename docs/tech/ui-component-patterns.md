@@ -75,6 +75,17 @@
 ## Markdown 一律經過共用 Viewer
 
 - `frontend/src/markdown-viewer/` 是從 Ludwigia `blueprints/markdown-viewer/` 原樣複製的 Viewer，負責解析、顯示、安全檢查與放大檢視。要修正時先改藍圖並跑案例，再複製過來，不在這裡單獨修改。
-- Mentorion 專屬的部分只放在 `utils/markdown.ts`：公式填空、內部連結，以及把筆記的相對圖檔路徑轉成 `/api/library/notes/{id}/files/`。
+- Mentorion 專屬的部分只放在 `utils/markdown.ts`：公式填空、筆記連結、中文標籤（`utils/viewerLabels.ts`）、把隔著空行的引用接成一塊（`joinQuotes`），以及把筆記的相對圖檔路徑轉成 `/api/library/notes/{id}/files/`。
 - `main.tsx` 對整個頁面呼叫一次 `attachViewer`，新出現的內容會自動有複製、放大與捲動功能，元件不用各自處理。
-- 顏色由 `index.css` 的 `--mdv-*` 變數決定。
+- 顏色由 `index.css` 的 `--mdv-*` 變數決定；標題大小也在 `index.css`，每一級要一眼看得出差別。
+- **並排圖**：同一段裡相鄰的圖（中間不空行）排成一列，窄螢幕自動改成上下排。
+- **目錄**：閱讀頁用 `attachOutline` 在右側放一個把手，滑鼠移上去、鍵盤聚焦或點一下會展開。
+- **筆記連結**：`[[標題]]`、`[[id]]`、`[[id|顯示文字]]` 由 `utils/noteLinks.ts` 對到筆記；找不到就顯示成一般文字。閱讀頁底部列出連到這篇的筆記，跟著連結走之後可以返回上一篇。
+
+## 測驗與筆記並存：`useQuizLayout`
+
+- 切換測驗與筆記時兩邊都不卸載，只隱藏，所以答案、計時與各自的捲動位置都會保留。新增類似畫面時照這個做法。
+- 全螢幕記在 `localStorage`（`mentorion-quiz-fullscreen`）；並排需要寬度，會自動進全螢幕，只在 `lg` 以上提供。
+- `Esc` 先離開全螢幕，不會關掉進行中的測驗。
+- 全螢幕是蓋滿 App 視窗，不使用瀏覽器的 Fullscreen API（iPhone 不支援一般元素）。
+- 綜合練習與題庫練習的題目來自多篇筆記，只有全螢幕，沒有筆記分頁。

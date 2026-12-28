@@ -97,7 +97,7 @@ function markFailed(img: HTMLImageElement) {
   note.className = 'mdv-failed-note';
   // A figure already shows the description below.
   const described = img.closest('figure')?.querySelector('figcaption');
-  note.textContent = img.alt && !described ? `${img.alt}（${message}）` : message;
+  note.textContent = img.alt && !described ? `${img.alt} (${message})` : message;
   const zoom = img.closest('.mdv-zoom');
   img.hidden = true;
   if (zoom) zoom.replaceWith(note);

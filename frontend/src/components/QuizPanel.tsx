@@ -86,6 +86,7 @@ interface QuizPanelProps {
   isInterleaved?: boolean;
   mode?: "quiz" | "revision" | "practice";
   timeLimitMinutes?: number | null;
+  /** The quiz is out of sight. A session with a time limit keeps counting. */
   timerPaused?: boolean;
   externalHud?: boolean;
   onHudStateChange?: (hud: QuizHudState) => void;
@@ -224,12 +225,12 @@ export function QuizPanel({
   }, []);
 
   useEffect(() => {
-    if (stage !== "quiz" || sessionSubmitted || timerPaused || totalCount === 0 || allAnswered) return;
+    if (stage !== "quiz" || sessionSubmitted || (timerPaused && timeLimitSeconds === null) || totalCount === 0 || allAnswered) return;
     const id = window.setInterval(() => {
       setElapsedSeconds((prev) => prev + 1);
     }, 1000);
     return () => window.clearInterval(id);
-  }, [stage, sessionSubmitted, timerPaused, totalCount, allAnswered]);
+  }, [stage, sessionSubmitted, timerPaused, timeLimitSeconds, totalCount, allAnswered]);
 
   useEffect(() => {
     if (

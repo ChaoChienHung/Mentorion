@@ -66,15 +66,15 @@ function closing(s: string, at: number, open: string, close: string, limit = 400
   return -1;
 }
 
-/** `[label](target "title")` starting at the `[`. */
-function linkAt(s: string, at: number): { label: string; target: string; end: number } | null {
+/** `[label](target "title")` starting at the `[`. Image files often have spaces in their name, so those may stay. */
+function linkAt(s: string, at: number, image: boolean): { label: string; target: string; end: number } | null {
   const labelEnd = closing(s, at, '[', ']');
   if (labelEnd < 0 || s[labelEnd + 1] !== '(') return null;
   const end = closing(s, labelEnd + 1, '(', ')');
   if (end < 0) return null;
   const inside = s.slice(labelEnd + 2, end).trim().replace(/\s+(?:"[^"]*"|'[^']*')$/, '');
   const target = /^<[^<>\n]*>$/.test(inside) ? inside.slice(1, -1) : inside;
-  if (!target || (target === inside && /\s/.test(target))) return null;
+  if (!target || (target === inside && (image ? /\n/ : /\s/).test(target))) return null;
   return { label: s.slice(at + 1, labelEnd), target, end: end + 1 };
 }
 
@@ -140,7 +140,7 @@ export function parseInline(source: string, depth = 0): Inline[] {
           continue;
         }
       }
-      const link = linkAt(s, open);
+      const link = linkAt(s, open, embed);
       if (link) {
         hold(embed
           ? { type: 'image', src: link.target, alt: link.label.replace(/\\([!-/:-@[-`{-~])/g, '$1') }
@@ -263,6 +263,8 @@ export interface ParseOptions {
    * Set this when the notes mean the norm `\|`, as they would outside a table.
    */
   keepEscapedPipesInTableMath?: boolean;
+  /** Quotes with only blank lines between them become one quote. Standard Markdown keeps them apart. */
+  joinQuotes?: boolean;
 }
 
 /** Cells of a table row; pipes inside code, formulas, wiki links or after a backslash do not split. */
@@ -363,7 +365,27 @@ function parseBlocks(lines: string[], depth: number, options: ParseOptions): Blo
 
     if (QUOTE.test(line)) {
       const body: string[] = [];
-      for (; i < lines.length && QUOTE.test(lines[i]); i += 1) body.push(lines[i].replace(/^\s*> ?/, ''));
+      let fenceOpen = false;
+      while (i < lines.length) {
+        if (QUOTE.test(lines[i])) {
+          const own = lines[i].replace(/^\s*> ?/, '');
+          if (openFence(own)) fenceOpen = !fenceOpen;
+          body.push(own);
+          i += 1;
+        } else if (lines[i].trim()) {
+          // A line without `>` continues the quoted paragraph, unless something else starts there.
+          const last = body[body.length - 1];
+          if (fenceOpen || !last.trim() || openFence(last) || HEADING.test(last) || RULE.test(last) || last.includes('|') || last.trim().endsWith('$$') || startsBlock(lines, i)) break;
+          body.push(lines[i].trimStart());
+          i += 1;
+        } else {
+          let next = i + 1;
+          while (next < lines.length && !lines[next].trim()) next += 1;
+          if (!options.joinQuotes || fenceOpen || !QUOTE.test(lines[next] ?? '')) break;
+          body.push('');
+          i = next;
+        }
+      }
       out.push({ type: 'quote', children: parseBlocks(body, depth + 1, options) });
       continue;
     }

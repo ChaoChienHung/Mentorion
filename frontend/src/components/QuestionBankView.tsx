@@ -45,6 +45,8 @@ import { MathText } from "./MathText";
 import { ModalShell } from "./ModalShell";
 import { QuestionContentViewer } from "./QuestionContentViewer";
 import { QuestionLinkPickerModal, type LinkMode } from "./QuestionLinkPickerModal";
+import { FullscreenButton } from "./FullscreenButton";
+import { useQuizLayout } from "../hooks/useQuizLayout";
 import { QuizPanel } from "./QuizPanel";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 
@@ -111,6 +113,7 @@ async function postJson(url: string, body: unknown, method = "POST") {
 
 export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: QuestionBankViewProps) {
   const zh = lang === "zh-Hant";
+  const { fullscreen, setFullscreen } = useQuizLayout();
   const { notifySuccess, notifyError } = useActionNotify();
 
   const [filters, setFilters] = useState<Filters>(() => ({
@@ -409,7 +412,7 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
   if (practice) {
     return (
       <div className="max-w-4xl mx-auto space-y-5 text-left">
-        <div className="bg-white rounded-2xl border border-zinc-200 p-5 sm:p-6 space-y-5">
+        <div className={`${fullscreen && practice.stage === "quiz" ? "fixed inset-0 z-[60] overflow-y-auto bg-white p-4 sm:px-[max(1.5rem,calc(50vw-28rem))] sm:py-6" : "bg-white rounded-2xl border border-zinc-200 p-5 sm:p-6"} space-y-5`}>
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-200">
             <button
               type="button"
@@ -423,9 +426,12 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
                 {practice.stage === "quiz" ? (zh ? "返回練習設定" : "Back to setup") : zh ? "返回題庫" : "Back to bank"}
               </span>
             </button>
-            <span className="text-xs font-mono text-zinc-400">
-              {zh ? `已選 ${practice.questions.length} 題` : `${practice.questions.length} selected`}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-mono text-zinc-400">
+                {zh ? `已選 ${practice.questions.length} 題` : `${practice.questions.length} selected`}
+              </span>
+              {practice.stage === "quiz" && <FullscreenButton fullscreen={fullscreen} onChange={setFullscreen} lang={lang} />}
+            </div>
           </div>
           {practice.stage === "setup" ? (
             <QuizSetupPanel

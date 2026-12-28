@@ -24,6 +24,7 @@ from ....db.models import (
     Task as DBTask,
     User as DBUser,
 )
+from ....domain.library_layout import new_note_path
 from ....domain.note_synthesizer import (
     build_note_bridge_prompt,
     generate_structured_note_via_llm,
@@ -342,7 +343,7 @@ def create_library_note(
     current_user: Optional[DBUser] = Depends(get_current_user_optional),
 ):
     """
-    Creates a standalone flat Markdown note inside Mentorion's `library/` directory
+    Creates a standalone note at `library/<slug>/index.md`, with an `img/` folder for its pictures,
     and indexes it in SQLite (without creating a review task yet). Optionally saves
     structured quiz questions into the centralized question bank.
     """
@@ -354,16 +355,8 @@ def create_library_note(
         raise HTTPException(status_code=400, detail="Note title cannot be empty.")
     clean_tags = tags_or_422(db, payload.tags)
 
-    lib_dir = Path(settings.LIBRARY_DIR)
-    lib_dir.mkdir(parents=True, exist_ok=True)
     base_slug = re.sub(r"[^\w\u4e00-\u9fff-]+", "-", clean_title.lower()).strip("-") or "untitled"
-    slug = base_slug
-    md_path = lib_dir / f"{slug}.md"
-    suffix = 2
-    while md_path.exists():
-        slug = f"{base_slug}-{suffix}"
-        md_path = lib_dir / f"{slug}.md"
-        suffix += 1
+    slug, md_path = new_note_path(settings.LIBRARY_DIR, base_slug)
 
     doc_id = build_mentorion_note_id(slug)
     fm_lines = [

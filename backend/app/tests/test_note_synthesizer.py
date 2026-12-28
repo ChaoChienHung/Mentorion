@@ -484,7 +484,7 @@ def test_library_note_ai_endpoints_and_save_with_questions(tmp_path, monkeypatch
         created = create_res.json()
         assert created["questions_added"] == 1
         assert created["questions_skipped"] == 0
-        assert (lib_dir / "pca-主成分分析.md").is_file()
+        assert (lib_dir / "pca-主成分分析" / "index.md").is_file()
 
         bank_qs = client.get(f"/api/notes/{created['id']}/questions").json()["questions"]
         assert len(bank_qs) == 1

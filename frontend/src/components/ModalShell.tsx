@@ -12,6 +12,8 @@ export interface ModalShellProps {
   closeOnBackdrop?: boolean;
   closeOnEscape?: boolean;
   scrollBackdrop?: boolean;
+  /** With `scrollBackdrop`: no space around the child, so it can cover the window. */
+  fullBleed?: boolean;
   ariaLabelledBy?: string;
   backdropClassName?: string;
 }
@@ -31,6 +33,7 @@ export function ModalShell({
   closeOnBackdrop = true,
   closeOnEscape = true,
   scrollBackdrop = false,
+  fullBleed = false,
   ariaLabelledBy,
   backdropClassName,
 }: ModalShellProps) {
@@ -67,7 +70,7 @@ export function ModalShell({
     >
       <div
         onMouseDown={handleBackdropMouseDown}
-        className="min-h-full flex items-start justify-center p-4 md:p-8"
+        className={`min-h-full flex items-start justify-center ${fullBleed ? "" : "p-4 md:p-8"}`}
       >
         {children}
       </div>
