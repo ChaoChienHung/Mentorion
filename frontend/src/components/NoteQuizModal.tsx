@@ -5,6 +5,7 @@ import { useQuizLayout } from "../hooks/useQuizLayout";
 import { renderMentorionMarkdown } from "../utils/markdown";
 import { FullscreenButton } from "./FullscreenButton";
 import { ModalShell } from "./ModalShell";
+import { NoteProse } from "./NoteProse";
 import { QuizPanel } from "./QuizPanel";
 
 interface NoteQuizModalProps {
@@ -91,12 +92,7 @@ export function NoteQuizModal({ note, lang, onPracticeLogged, onClose }: NoteQui
                   : "hidden"
             }
           >
-            <div
-              className="editorial-prose mx-auto max-w-3xl"
-              dangerouslySetInnerHTML={{
-                __html: noteHtml || `<p style="color:var(--ed-text-muted)">${zh ? "此筆記尚無內文。" : "No content yet."}</p>`,
-              }}
-            />
+            <NoteProse noteId={note.id} html={noteHtml} lang={lang} className="mx-auto max-w-3xl" />
           </div>
         </div>
       </div>

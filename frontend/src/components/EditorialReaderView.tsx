@@ -26,6 +26,7 @@ import type { Note, QuestionBankInitialFilter, QuizQuestion, Task } from "../typ
 import { NoteQuizModal } from "./NoteQuizModal";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { AiNoteComposerPanel, type StructuredNoteDraft } from "./AiNoteComposerPanel";
+import { NoteProse } from "./NoteProse";
 import { NoteTextarea } from "./NoteTextarea";
 import { TagPicker } from "./TagPicker";
 import { usePendingImages } from "../hooks/usePendingImages";
@@ -1424,15 +1425,12 @@ export function EditorialReaderView({
             </div>
           </form>
         ) : (
-          <div
+          <NoteProse
             ref={proseRef}
+            noteId={activeNote.id}
+            html={renderedHtml}
+            lang={lang}
             onClick={handleProseClick}
-            className="editorial-prose max-w-none"
-            dangerouslySetInnerHTML={{
-              __html:
-                renderedHtml ||
-                `<p style="color:var(--ed-text-muted)">此筆記尚無內文。</p>`,
-            }}
           />
         )}
 

@@ -20,6 +20,10 @@ db/
 
 - `quiz_mix_settings`: one row per user with the last checkbox state (`enabled`) and the percentages per mastery level (`levels` is `NULL` while they equal the defaults); contract in `docs/api.md`.
 
+## Note highlights
+
+- `note_highlights(note_id, id, quote, prefix, suffix, color, created_at)`: text a reader marked in a note, kept apart from the note and deleted with it; contract in `docs/api.md`.
+
 ## Quick notes
 
 - `quick_notes`: loose Markdown notes per user. Unrelated to the study `notes` table and never scheduled; contract in `docs/api.md`.

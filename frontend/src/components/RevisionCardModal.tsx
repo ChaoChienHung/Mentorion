@@ -23,6 +23,7 @@ import {
   type QuizQuestion,
 } from "./QuizPanel";
 import { QuizProgressNav } from "./QuizProgressNav";
+import { NoteProse } from "./NoteProse";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { CustomDatePicker } from "./CustomDatePicker";
@@ -844,14 +845,7 @@ export function RevisionCardModal({
                 fullscreen ? "py-2" : "bg-zinc-50/70 border border-zinc-200 rounded-xl px-6 py-5 max-h-[44vh] overflow-y-auto"
               }
             >
-              <div
-                className="editorial-prose max-w-none"
-                dangerouslySetInnerHTML={{
-                  __html:
-                    renderedNoteHtml ||
-                    `<p style="color:var(--ed-text-muted)">${zh ? "此筆記尚無內文。" : "No content yet."}</p>`,
-                }}
-              />
+              <NoteProse noteId={note.id} html={renderedNoteHtml} lang={lang} />
             </div>
 
             {/* Direct Completion Bar (Four-level Grade OR Custom Interval) */}
@@ -940,7 +934,7 @@ export function RevisionCardModal({
           </div>
           {split && (
             <div className="hidden lg:block sticky top-16 h-[calc(100dvh-4rem)] min-w-0 overflow-y-auto border-l border-zinc-200 px-8 py-6">
-              <div className="editorial-prose max-w-none" dangerouslySetInnerHTML={{ __html: renderedNoteHtml }} />
+              <NoteProse noteId={note.id} html={renderedNoteHtml} lang={lang} />
             </div>
           )}
           </div>

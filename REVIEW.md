@@ -2,6 +2,11 @@
 
 ## Awaiting review
 
+- [ ] 2026-12-29 筆記可以用四種顏色標記
+  - **Delivered:** 在筆記裡選取文字就能標成黃、綠、藍、粉紅，點標記可以換色或刪除；閱讀頁、複習卡、測驗旁的筆記都能用。標記存在新表 `note_highlights`，不改內文，下次啟動後端時自動建立。
+  - **Evidence:** `pytest`（新增 `test_highlights.py`）、`tsc`、`lint`、`build` 通過。瀏覽器用 Vault 副本測過四色、換色、刪除、重新整理、測驗視窗與閱讀頁同步、存檔失敗時復原、找不到原文；看過 375px。複習卡只確認共用同一元件，沒有另外操作；**沒有**用真的手機長按選取。
+  - **Review focus:** 顏色要不要有固定意義（例如黃色是重點、粉紅是不懂的）。
+
 - [ ] 2026-12-29 編輯器可貼上圖片；必修／選修改名為推進／鞏固
   - **Delivered:** 新增與編輯筆記時可以貼上、拖曳或選擇圖片，儲存時存進該篇的 `img/`（`POST /api/library/notes/{id}/images`）。畫面與文件上的「必修／選修」改成「推進／鞏固」（英文 Progress／Review），計分規則與 API 欄位名稱不變。
   - **Evidence:** `pytest`、`tsc`、`lint`、`build`、`check_docs.py` 通過（`test_library_layout.py` 新增上傳測試）。瀏覽器用 Vault 副本以模擬的貼上與拖曳事件測過新增、編輯、預覽與取消，也看過 375px 版面。**沒有**用真的剪貼簿或真的手機測。

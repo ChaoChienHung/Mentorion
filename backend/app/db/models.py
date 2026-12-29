@@ -217,6 +217,20 @@ class QuickNote(Base):
     updated_at = Column(String, nullable=False)
 
 
+class NoteHighlight(Base):
+    """Text a reader marked in a note (see schemas/highlight.py). The page picks `id`, unique within the note."""
+
+    __tablename__ = "note_highlights"
+
+    note_id = Column(Integer, ForeignKey("notes.id", ondelete="CASCADE"), primary_key=True)
+    id = Column(String, primary_key=True)
+    quote = Column(Text, nullable=False)
+    prefix = Column(String, nullable=False, default="")
+    suffix = Column(String, nullable=False, default="")
+    color = Column(String, nullable=False)
+    created_at = Column(String, nullable=False)
+
+
 class DailyStudySettings(Base):
     """Per-user Daily Study Mode settings (see schemas/daily_mode.py)."""
 
