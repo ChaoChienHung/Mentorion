@@ -64,3 +64,59 @@ def test_flat_notes_move_once_and_keep_their_text(library, tmp_path):
         assert db.get(DBNote, flat_id).file_path == str((root / "flat" / "index.md").resolve())
         assert (root / "taken.md").is_file() and outside.is_file()
         assert move_flat_notes(db, root, apply=True) == []
+
+
+PNG = b"\x89PNG\r\n\x1a\nrest"
+
+
+def _upload(client, note_id, name, data=PNG, content_type="image/png"):
+    return client.post(
+        f"/api/library/notes/{note_id}/images", params={"name": name}, content=data, headers={"Content-Type": content_type}
+    )
+
+
+def test_uploaded_pictures_land_in_img_and_never_replace_a_file(library):
+    client, _, root = library
+    note_id = _create(client)["id"]
+    first = _upload(client, note_id, "圖 (1).png")
+    second = _upload(client, note_id, "圖 (1).png", PNG + b"2")
+    assert (first.status_code, first.json()) == (201, {"path": "img/圖-1.png"})
+    assert second.json() == {"path": "img/圖-1-2.png"}
+    assert (root / "圖-note" / "img" / "圖-1.png").read_bytes() == PNG
+    assert client.get(f"/api/library/notes/{note_id}/files/img/圖-1-2.png").content == PNG + b"2"
+
+
+@pytest.mark.parametrize(
+    "name, data, saved",
+    [
+        ("../../evil.png", PNG, "img/evil.png"),
+        ("a.html", b"\xff\xd8\xffjpeg", "img/a.jpg"),
+        ("", b"GIF89a", "img/image.gif"),
+        ("w", b"RIFF0000WEBPVP8", "img/w.webp"),
+        ("d.svg", b'<?xml version="1.0"?>\n<!-- hi -->\n<svg xmlns="x"/>', "img/d.svg"),
+    ],
+)
+def test_picture_names_and_types_come_out_safe(library, name, data, saved):
+    client, _, _ = library
+    assert _upload(client, _create(client)["id"], name, data).json() == {"path": saved}
+
+
+def test_refused_uploads_write_nothing(library, tmp_path, monkeypatch):
+    client, SessionLocal, root = library
+    note_id = _create(client)["id"]
+    assert _upload(client, note_id, "a.png", b"<html><svg></svg></html>").status_code == 415
+    assert _upload(client, note_id, "a.png", PNG, "text/plain").status_code == 415
+    assert _upload(client, 9999, "a.png").status_code == 404
+    monkeypatch.setattr("backend.app.api.v1.routers.library.MAX_NOTE_IMAGE_BYTES", 4)
+    assert _upload(client, note_id, "a.png").status_code == 413
+    monkeypatch.undo()
+    monkeypatch.setattr(settings, "LIBRARY_DIR", str(root))
+    outside = tmp_path / "vault" / "index.md"
+    outside.parent.mkdir()
+    outside.write_text("external", encoding="utf-8")
+    with SessionLocal() as db:
+        db.query(DBNote).filter(DBNote.id == note_id).update({"file_path": str(outside)})
+        db.commit()
+    assert _upload(client, note_id, "a.png").status_code == 403
+    assert list((root / "圖-note" / "img").iterdir()) == []
+    assert not (outside.parent / "img").exists()

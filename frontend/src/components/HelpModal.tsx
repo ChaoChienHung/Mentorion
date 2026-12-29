@@ -49,12 +49,12 @@ interface HelpModalProps {
 
 const QUICK_QUESTIONS = {
   "zh-Hant": [
-    "必修學分跟選修學分怎麼區分？",
+    "推進學分跟鞏固學分怎麼區分？",
     "Practice 要做幾題才算 Daily Mode？",
     "刪除筆記後，題庫裡的題目會不見嗎？",
   ],
   en: [
-    "How do Core vs. Elective credits work?",
+    "How do Progress vs. Review credits work?",
     "How many questions count for Daily Mode practice?",
     "Are questions kept if I delete a note?",
   ],

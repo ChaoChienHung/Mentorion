@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
@@ -24,7 +24,7 @@ from ....db.models import (
     Task as DBTask,
     User as DBUser,
 )
-from ....domain.library_layout import new_note_path
+from ....domain.library_layout import new_note_path, save_note_image
 from ....domain.note_synthesizer import (
     build_note_bridge_prompt,
     generate_structured_note_via_llm,
@@ -50,6 +50,7 @@ from ....domain.tags import list_tags, resolve_tags, sync_tag_definitions, tag_p
 from ....schemas.library import (
     LibraryNoteUpdate,
     MarkReviewedRequest,
+    NoteImageResponse,
     PickPathRequest,
     SchemaMappingRequest,
     SchemaSourceCreate,
@@ -705,6 +706,43 @@ def get_library_note_file(note_id: int, file_path: str, db: Session = Depends(ge
             "Cache-Control": "no-cache",
         },
     )
+
+
+MAX_NOTE_IMAGE_BYTES = 20 * 1024 * 1024
+
+
+@router.post("/library/notes/{note_id}/images", status_code=201, response_model=NoteImageResponse)
+async def add_library_note_image(
+    note_id: int,
+    request: Request,
+    name: str = "image",
+    db: Session = Depends(get_db),
+    current_user: Optional[DBUser] = Depends(get_current_user_optional),
+):
+    """Saves the request body, one picture, into the `img/` folder of a Mentorion-native note."""
+    note = (
+        db.query(DBNote)
+        .filter(DBNote.id == note_id, DBNote.user_id == (current_user.id if current_user else 1))
+        .first()
+    )
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found")
+    if not note.file_path or not is_note_editable(
+        note.source_id, note.source_doc_id, note.file_path, settings.LIBRARY_DIR
+    ):
+        raise HTTPException(status_code=403, detail="Pictures can only be added to Mentorion's own notes.")
+    # A web page elsewhere cannot send this type without the browser asking Mentorion first.
+    if not request.headers.get("content-type", "").startswith("image/"):
+        raise HTTPException(status_code=415, detail="Send the picture with an image/* content type.")
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > MAX_NOTE_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="Pictures can be up to 20 MB.")
+    try:
+        return NoteImageResponse(path=save_note_image(note.file_path, name, bytes(data)))
+    except ValueError as e:
+        raise HTTPException(status_code=415, detail=str(e)) from e
 
 
 @router.patch("/library/notes/{note_id}")

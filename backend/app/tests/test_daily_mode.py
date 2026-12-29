@@ -182,8 +182,8 @@ def test_api_counts_tasks_completed_before_enabling_and_excludes_revisions(api):
             ("new", "2026-12-11", True),
             ("new", "2026-12-11", True),
             ("new", "2026-12-11", False),  # not completed
-            ("revision", "2026-12-11", True),  # revisions never count (Elective credit)
-            ("practice", "2026-12-11", True),  # 0 questions -> <25 -> Elective credit
+            ("revision", "2026-12-11", True),  # revisions never count (Review credit)
+            ("practice", "2026-12-11", True),  # 0 questions -> <25 -> Review credit
             ("new", "2026-12-09", True),  # before start_date
             ("new", "2026-12-13", True),
         ],
@@ -511,7 +511,7 @@ def test_stats_today_study_load_survives_clear_completed_and_reverts_on_uncomple
     stats2 = client.get("/api/stats").json()
     assert stats2["todayStudyLoad"] == stats1["todayStudyLoad"]
 
-    # Complete spawned revision -> +1 Elective pt
+    # Complete spawned revision -> +1 Review pt
     t_rev = next(t["id"] for t in client.get("/api/tasks").json() if t["note_id"] == note_id and t["is_completed"] == 0)
     assert client.post(f"/api/tasks/{t_rev}/complete", json={"rating": 4}).status_code == 200
     stats3 = client.get("/api/stats").json()
@@ -526,14 +526,14 @@ def test_stats_today_study_load_survives_clear_completed_and_reverts_on_uncomple
         "corePracticeCount": 0,
     }
 
-    # Uncomplete revision -> reverts -1 Elective pt cleanly
+    # Uncomplete revision -> reverts -1 Review pt cleanly
     assert client.post(f"/api/tasks/{t_rev}/uncomplete").status_code == 200
     stats4 = client.get("/api/stats").json()
     assert stats4["todayStudyLoad"] == stats1["todayStudyLoad"]
 
 
 def test_dual_credit_practice_threshold_splits_core_and_elective(api, monkeypatch):
-    """Practice <25 questions earns Elective +1 pt; Practice >=25 earns Core/Daily Mode +1 pt."""
+    """Practice <25 questions earns Review +1 pt; Practice >=25 earns Progress/Daily Mode +1 pt."""
     client, _ = api
     real_today = datetime.now().date()
     today_str = real_today.isoformat()
@@ -544,7 +544,7 @@ def test_dual_credit_practice_threshold_splits_core_and_elective(api, monkeypatc
         json={"enabled": True, "start_date": today_str, "daily_target": 10},
     )
 
-    # 1 short practice (24 questions) -> Elective +1 pt, Daily Mode +0 pt
+    # 1 short practice (24 questions) -> Review +1 pt, Daily Mode +0 pt
     assert (
         client.post(
             "/api/tasks/practice-log",
@@ -552,7 +552,7 @@ def test_dual_credit_practice_threshold_splits_core_and_elective(api, monkeypatc
         ).status_code
         == 201
     )
-    # 1 qualifying practice (25 questions) -> Core +1 pt, Daily Mode +1 pt
+    # 1 qualifying practice (25 questions) -> Progress +1 pt, Daily Mode +1 pt
     assert (
         client.post(
             "/api/tasks/practice-log",
@@ -560,7 +560,7 @@ def test_dual_credit_practice_threshold_splits_core_and_elective(api, monkeypatc
         ).status_code
         == 201
     )
-    # 1 completed new task -> Core +2 pt, Daily Mode +2 pt
+    # 1 completed new task -> Progress +2 pt, Daily Mode +2 pt
     created = client.post(
         "/api/notes",
         json={"title": "Core Note", "type": "new", "pattern": "C", "first_date": today_str},

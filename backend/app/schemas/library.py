@@ -64,3 +64,9 @@ class LibraryNoteUpdate(BaseModel):
     title: Optional[str] = None
     tags: Optional[TagList] = None
     content: Optional[str] = None
+
+
+class NoteImageResponse(BaseModel):
+    """`path` is relative to the note, ready for `![caption](path)`."""
+
+    path: str

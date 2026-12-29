@@ -26,7 +26,9 @@ import type { Note, QuestionBankInitialFilter, QuizQuestion, Task } from "../typ
 import { NoteQuizModal } from "./NoteQuizModal";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { AiNoteComposerPanel, type StructuredNoteDraft } from "./AiNoteComposerPanel";
+import { NoteTextarea } from "./NoteTextarea";
 import { TagPicker } from "./TagPicker";
+import { usePendingImages } from "../hooks/usePendingImages";
 import { TagFilterDropdown } from "./TagFilterDropdown";
 import { ConfirmDialog } from "./FeedbackOverlay";
 import { ScheduleNoteModal } from "./ScheduleNoteModal";
@@ -116,6 +118,8 @@ export function EditorialReaderView({
   const [editTags, setEditTags] = useState<string[]>([]);
   const [editContent, setEditContent] = useState("");
   const [editPreview, setEditPreview] = useState(false);
+  const draftImages = usePendingImages();
+  const editImages = usePendingImages();
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
 
@@ -289,8 +293,8 @@ export function EditorialReaderView({
   }, [renderedHtml, editingNote, creatingNote, lang]);
 
   const editPreviewHtml = useMemo(
-    () => (editingNote && editPreview ? renderMentorionMarkdown(editContent || "", activeNote?.id) : ""),
-    [editingNote, editPreview, editContent, activeNote?.id],
+    () => (editingNote && editPreview ? renderMentorionMarkdown(editContent || "", activeNote?.id, undefined, editImages.previews) : ""),
+    [editingNote, editPreview, editContent, activeNote?.id, editImages.previews],
   );
 
   const startEditingNote = (note: Note) => {
@@ -298,6 +302,7 @@ export function EditorialReaderView({
     setEditTitle(note.title);
     setEditTags(note.tags);
     setEditContent(note.content || "");
+    editImages.clear();
     setEditPreview(false);
     setEditError(null);
     setEditingNote(true);
@@ -319,13 +324,14 @@ export function EditorialReaderView({
     setSavingEdit(true);
     setEditError(null);
     try {
+      const content = await editImages.upload(activeNote.id, editContent);
       const res = await fetch(`/api/library/notes/${activeNote.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: cleanTitle,
           tags: editTags,
-          content: editContent,
+          content,
         }),
       });
       if (!res.ok) {
@@ -336,6 +342,7 @@ export function EditorialReaderView({
         return;
       }
       await onNoteCreated();
+      editImages.clear();
       setEditingNote(false);
       notifySuccess(lang === "zh-Hant" ? "已儲存筆記變更" : "Note changes saved");
     } catch (err) {
@@ -460,7 +467,23 @@ export function EditorialReaderView({
       }
       const created = (await res.json()) as { id: number };
       const createdTitle = draft.title.trim();
+      // The note exists from here on, so a failed picture is reported instead of offering to save the note again.
+      let imageError = "";
+      try {
+        const content = await draftImages.upload(created.id, draft.content);
+        if (content !== draft.content) {
+          const patched = await fetch(`/api/library/notes/${created.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ content }),
+          });
+          if (!patched.ok) throw new Error(`Failed (${patched.status})`);
+        }
+      } catch (err) {
+        imageError = err instanceof Error ? err.message : String(err);
+      }
       await onNoteCreated();
+      draftImages.clear();
       setDraftTitle("");
       setDraftTags([]);
       setDraftContent("");
@@ -468,9 +491,17 @@ export function EditorialReaderView({
       setComposerMode("manual");
       setCreatingNote(false);
       setSelectedId(created.id);
-      notifySuccess(
-        lang === "zh-Hant" ? `已建立筆記「${createdTitle}」` : `Created note "${createdTitle}"`,
-      );
+      if (imageError) {
+        notifyError(
+          lang === "zh-Hant"
+            ? `筆記已建立，但有圖片沒存成功，請在編輯時重新加入（${imageError}）`
+            : `Note created, but a picture was not saved; add it again while editing (${imageError})`,
+        );
+      } else {
+        notifySuccess(
+          lang === "zh-Hant" ? `已建立筆記「${createdTitle}」` : `Created note "${createdTitle}"`,
+        );
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setNoteSaveError(msg);
@@ -577,12 +608,14 @@ export function EditorialReaderView({
               <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">
                 Markdown (LaTeX $...$ / $$...$$ supported)
               </label>
-              <textarea
+              <NoteTextarea
                 rows={10}
                 value={draftContent}
-                onChange={(e) => setDraftContent(e.target.value)}
+                onChange={setDraftContent}
+                onAddImages={draftImages.add}
+                lang={lang}
                 placeholder="# Heading..."
-                className="w-full px-4 py-3 rounded-xl border border-zinc-200/90 bg-zinc-50/70 focus:bg-white focus:border-zinc-400 focus:outline-none text-sm font-mono leading-relaxed"
+                ariaLabel={lang === "zh-Hant" ? "Markdown 內容" : "Markdown content"}
               />
             </div>
 
@@ -1328,11 +1361,13 @@ export function EditorialReaderView({
               </div>
 
               {!editPreview ? (
-                <textarea
+                <NoteTextarea
                   rows={18}
                   value={editContent}
-                  onChange={(e) => setEditContent(e.target.value)}
-                  className="w-full px-4 py-3 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm font-mono leading-relaxed"
+                  onChange={setEditContent}
+                  onAddImages={editImages.add}
+                  lang={lang}
+                  ariaLabel={lang === "zh-Hant" ? "Markdown 內容" : "Markdown content"}
                 />
               ) : (
                 <div

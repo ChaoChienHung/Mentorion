@@ -49,8 +49,13 @@ function noteFileUrl(url: string, noteId: number | undefined): string | undefine
     .join("/")}`;
 }
 
-/** `noteIndex` turns `[[note]]` into a link; the host opens it from `data-note-id`. Without it, links stay labels. */
-export function renderMentorionMarkdown(source: string, noteId?: number, noteIndex?: NoteIndex): string {
+/** `pendingImages` maps paths of pictures not saved yet to their data. `noteIndex` turns `[[note]]` into a link; the host opens it from `data-note-id`. Without it, links stay labels. */
+export function renderMentorionMarkdown(
+  source: string,
+  noteId?: number,
+  noteIndex?: NoteIndex,
+  pendingImages?: ReadonlyMap<string, string>,
+): string {
   return renderMarkdown(source, {
     ...OPTIONS,
     resolveWikiLink: (link) => {
@@ -62,7 +67,7 @@ export function renderMentorionMarkdown(source: string, noteId?: number, noteInd
         attributes: { class: "note-link", "data-note-id": String(note.id), "data-section": link.section },
       };
     },
-    resolveUrl: (url, kind) => (kind === "image" ? noteFileUrl(url, noteId) : undefined),
+    resolveUrl: (url, kind) => (kind === "image" ? (pendingImages?.get(url) ?? noteFileUrl(url, noteId)) : undefined),
   });
 }
 

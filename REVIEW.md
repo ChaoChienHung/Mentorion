@@ -2,6 +2,11 @@
 
 ## Awaiting review
 
+- [ ] 2026-12-29 編輯器可貼上圖片；必修／選修改名為推進／鞏固
+  - **Delivered:** 新增與編輯筆記時可以貼上、拖曳或選擇圖片，儲存時存進該篇的 `img/`（`POST /api/library/notes/{id}/images`）。畫面與文件上的「必修／選修」改成「推進／鞏固」（英文 Progress／Review），計分規則與 API 欄位名稱不變。
+  - **Evidence:** `pytest`、`tsc`、`lint`、`build`、`check_docs.py` 通過（`test_library_layout.py` 新增上傳測試）。瀏覽器用 Vault 副本以模擬的貼上與拖曳事件測過新增、編輯、預覽與取消，也看過 375px 版面。**沒有**用真的剪貼簿或真的手機測。
+  - **Review focus:** SVG 要儲存後才看得到，編輯時的預覽不顯示。
+
 - [ ] 2026-12-28 標籤改成輸入式，目錄改成整頁高度的右側欄
   - **Delivered:** 標籤移到標題下方，改成邊打字邊建議的輸入框，取代整排按鈕；新增與編輯筆記、AI 整理、題庫改標籤、新增題目都用同一個元件。目錄展開時佔滿整個頁面高度（Nexus 相同）。
   - **Evidence:** `tsc`、`lint`、`build`、`check_docs.py` 通過。瀏覽器用 Vault 副本操作過編輯筆記的標籤與目錄（桌面、375px）。沒有用真的手機測。
@@ -10,7 +15,7 @@
 - [ ] 2026-12-28 筆記互連、目錄、並排圖、測驗全螢幕與一篇一個資料夾
   - **Delivered:** `[[標題]]` 可連到其他筆記，並列出反向連結；閱讀頁右側目錄；相鄰的圖並排；隔行的引用接成一塊；標題各級差距放大；檔名有空格的圖可顯示。單篇測驗與複習視窗可全螢幕、切換或並排筆記；綜合練習與題庫練習可全螢幕。新筆記存成 `library/<slug>/index.md` 加 `img/`，舊筆記可用 `library_layout` 搬。
   - **Evidence:** `pytest`、`tsc`、`lint`、`build`、`check_docs.py` 通過（新增 `test_library_layout.py`）。瀏覽器用 Vault 副本看過閱讀頁、單篇測驗（桌面、375px）與複習視窗（桌面）。搬移在副本上跑過，10 篇內容雜湊前後相同。綜合練習的全螢幕在桌面看過；題庫練習的**沒有**操作過，也沒有用真的手機測。
-  - **Review focus:** 圖片要自己放進 `img/`，編輯器還不能貼上圖片。
+  - **Review focus:** 無。
 
 - [ ] 2026-12-27 適性配題（Adaptive mix）
   - **Delivered:** 「AI 出題」與單篇筆記的測驗設定新增「適性配題」勾選框，記住上次的選擇（一開始不勾）；勾選後由後端依熟練度算出各題型的題數，LLM API、Prompt Bridge 與從題庫抽題都照它。設定頁可調整各熟練度的比例並還原預設。綜合練習不套用。新增資料表 `quiz_mix_settings`，不改既有資料表。契約：`docs/specs/review-mode-spec.md` §4.7。
