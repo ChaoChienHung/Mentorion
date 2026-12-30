@@ -193,6 +193,8 @@ export interface QuestionMasteryItem {
   next_review_date: string | null;
   stability?: number | null;
   difficulty?: number | null;
+  /** Answered right on this device and not synced yet: the backend has not set the next date. */
+  pending_sync?: boolean;
 }
 
 export interface ActivityHeatmapDay {

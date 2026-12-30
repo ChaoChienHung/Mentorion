@@ -281,20 +281,15 @@ def get_tasks(
     return rows
 
 
-@router.post("/tasks/{id}/complete")
-def complete_task_endpoint(
-    id: int,
-    payload: dict,
-    db: Session = Depends(get_db),
-    current_user: DBUser = Depends(get_current_user_optional),
-):
+def complete_task(db: Session, user_id: int, id: int, payload: dict, now_str: str) -> dict:
+    """Completes one task as of `now_str` (local ISO time) and schedules the next review. Does not commit."""
     rating = payload.get("rating")
     next_interval_days = payload.get("nextIntervalDays")
     anchor_option = payload.get("anchorOption", "B")
-    actual_date = payload.get("actualDate", datetime.now().strftime("%Y-%m-%d"))
+    actual_date = payload.get("actualDate") or now_str[:10]
     gcal_event_id = payload.get("gcalEventId")
 
-    task = db.query(DBTask).join(DBNote).filter(DBTask.id == id, DBNote.user_id == current_user.id).first()
+    task = db.query(DBTask).join(DBNote).filter(DBTask.id == id, DBNote.user_id == user_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found.")
 
@@ -302,7 +297,6 @@ def complete_task_endpoint(
     if not note:
         raise HTTPException(status_code=404, detail="Note not found.")
 
-    now_str = datetime.now().isoformat()
     already_completed = bool(task.is_completed)
 
     task.is_completed = 1
@@ -313,10 +307,9 @@ def complete_task_endpoint(
     if gcal_event_id is not None:
         task.gcal_event_id = gcal_event_id
 
-    _record_study_completion(db, current_user.id, task, note)
+    _record_study_completion(db, user_id, task, note)
 
     if already_completed:
-        db.commit()
         return {"ok": True, "already_completed": True}
 
     next_interval: Optional[int] = None
@@ -361,7 +354,7 @@ def complete_task_endpoint(
                     time_start=task.time_start,
                     time_end=task.time_end,
                     is_completed=0,
-                    is_archived=0,
+                    is_archived=1 if note.status == "archived" else 0,
                 )
             )
         db.add(
@@ -374,7 +367,7 @@ def complete_task_endpoint(
         )
 
     db_event = DBJournalEvent(
-        user_id=current_user.id,
+        user_id=user_id,
         type="review_done",
         title=f"完成任務: {note.title}",
         remarks=f"完成了類型「{task.type}」的學習任務，標籤：{_tags_text(note.tags)}，評分：{rating if rating is not None else 'N/A'}",
@@ -383,7 +376,7 @@ def complete_task_endpoint(
         created_at=now_str,
     )
     db.add(db_event)
-    db.commit()
+    db.flush()
 
     return {
         "success": True,
@@ -391,6 +384,18 @@ def complete_task_endpoint(
         "nextReviewDate": note.next_review_date if task.type != "practice" else None,
         "masteryLevel": note_mastery(note),
     }
+
+
+@router.post("/tasks/{id}/complete")
+def complete_task_endpoint(
+    id: int,
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    result = complete_task(db, current_user.id, id, payload, datetime.now().isoformat())
+    db.commit()
+    return result
 
 
 @router.post("/tasks/{id}/uncomplete")
@@ -648,18 +653,12 @@ def schedule_task_from_library_note(
     }
 
 
-@router.post("/tasks/practice-log", status_code=201)
-def log_completed_practice_task(
-    payload: PracticeLogRequest,
-    db: Session = Depends(get_db),
-    current_user: DBUser = Depends(get_current_user_optional),
-):
-    """Records a completed standalone or interleaved Practice task (+1 pt Study Load) on Calendar without altering revision schedules."""
-    target_date = (payload.scheduled_date or "").strip() or datetime.now().strftime("%Y-%m-%d")
-    now_iso = datetime.now().isoformat()
+def log_practice(db: Session, user_id: int, payload: PracticeLogRequest, now_iso: str) -> dict:
+    """Records a completed Practice task as of `now_iso` (local ISO time). Does not commit."""
+    target_date = (payload.scheduled_date or "").strip() or now_iso[:10]
 
     if payload.note_id is not None:
-        note = db.query(DBNote).filter(DBNote.id == payload.note_id, DBNote.user_id == current_user.id).first()
+        note = db.query(DBNote).filter(DBNote.id == payload.note_id, DBNote.user_id == user_id).first()
         if not note:
             raise HTTPException(status_code=404, detail="Note not found")
         event_title = f"完成練習: {note.title}"
@@ -668,14 +667,14 @@ def log_completed_practice_task(
         note = (
             db.query(DBNote)
             .filter(
-                DBNote.user_id == current_user.id,
+                DBNote.user_id == user_id,
                 DBNote.source_doc_id == INTERLEAVED_SYSTEM_DOC_ID,
             )
             .first()
         )
         if not note:
             note = DBNote(
-                user_id=current_user.id,
+                user_id=user_id,
                 source_doc_id=INTERLEAVED_SYSTEM_DOC_ID,
                 title=session_title,
                 content="",
@@ -689,8 +688,7 @@ def log_completed_practice_task(
                 repetitions=0,
             )
             db.add(note)
-            db.commit()
-            db.refresh(note)
+            db.flush()
         event_title = session_title
 
     practice_task = DBTask(
@@ -706,14 +704,14 @@ def log_completed_practice_task(
     db.flush()
     _record_study_completion(
         db,
-        current_user.id,
+        user_id,
         practice_task,
         note,
         questions_answered=max(0, int(payload.questions_answered)),
     )
     db.add(
         DBJournalEvent(
-            user_id=current_user.id,
+            user_id=user_id,
             type="review_done",
             title=event_title,
             remarks=f"主動回憶測驗練習（完成 {max(0, int(payload.questions_answered))} 題）",
@@ -722,13 +720,24 @@ def log_completed_practice_task(
             created_at=now_iso,
         )
     )
-    db.commit()
-    db.refresh(practice_task)
+    db.flush()
     return {
         "ok": True,
         "task_id": practice_task.id,
         "scheduled_date": target_date,
     }
+
+
+@router.post("/tasks/practice-log", status_code=201)
+def log_completed_practice_task(
+    payload: PracticeLogRequest,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Records a completed standalone or interleaved Practice task (+1 pt Study Load) on Calendar without altering revision schedules."""
+    result = log_practice(db, current_user.id, payload, datetime.now().isoformat())
+    db.commit()
+    return result
 
 
 @router.delete("/tasks/{task_id}")

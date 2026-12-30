@@ -588,6 +588,8 @@ def append_blank_aliases(
     db: Session,
     question_id: str,
     user_blanks: Sequence[str],
+    *,
+    commit: bool = True,
 ) -> Tuple[Optional[QuizQuestionItem], List[str]]:
     """
     Append user-supplied fill-in-the-blank answers as `|`-separated aliases on `q.blanks`
@@ -619,7 +621,8 @@ def append_blank_aliases(
     updated_item = q.model_copy(update={"blanks": new_blanks})
     if added_aliases:
         _save_item(db, updated_item)
-        db.commit()
+        if commit:
+            db.commit()
     return updated_item, added_aliases
 
 

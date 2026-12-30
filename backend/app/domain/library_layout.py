@@ -10,14 +10,61 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
+from urllib.parse import quote, unquote
 
 from sqlalchemy.orm import Session
 
 from ..db.models import Note as DBNote
+from .schema_source import is_path_within_dir
 
 NOTE_FILE = "index.md"
 IMAGE_DIR = "img"
+
+# Pictures a note may show. Anything else next to the note stays unreadable.
+NOTE_FILE_TYPES: Dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+    ".html": "text/html; charset=utf-8",
+    ".htm": "text/html; charset=utf-8",
+}
+
+_PICTURE = re.compile(r"!\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|([^)\s]+))")
+
+
+def find_note_file(note_file: Optional[str], relative: str) -> Optional[Path]:
+    """The picture `relative` in the note's own folder; None when missing, hidden, outside it or another type."""
+    if not note_file or Path(relative).suffix.lower() not in NOTE_FILE_TYPES:
+        return None
+    folder = Path(note_file).expanduser().parent
+    target = folder / relative
+    if any(part.startswith(".") for part in Path(relative).parts) or not is_path_within_dir(str(target), folder):
+        return None
+    return target.resolve() if target.is_file() else None
+
+
+def note_pictures(note_id: int, note_file: Optional[str], content: str) -> List[Dict[str, str]]:
+    """URL and version of every picture the note shows, so a device can keep them for offline use.
+
+    URLs are spelled like the frontend's (`noteFileUrl` in `utils/markdown.ts`); the version changes with the file.
+    """
+    found: Dict[str, str] = {}
+    for angled, plain in _PICTURE.findall(content or ""):
+        link = (angled or plain).strip()
+        if re.match(r"(?:[a-z][a-z0-9+.-]*:|[/\\#])", link, re.IGNORECASE):
+            continue
+        parts = [unquote(p) for p in re.sub(r"[?#].*$", "", re.sub(r"^\./", "", link)).split("/")]
+        target = find_note_file(note_file, "/".join(parts))
+        if target is None:
+            continue
+        info = target.stat()
+        path = "/".join(quote(p, safe="!~*'()") for p in parts)
+        found[f"/api/library/notes/{note_id}/files/{path}"] = f"{info.st_mtime_ns}-{info.st_size}"
+    return [{"url": url, "version": version} for url, version in found.items()]
 
 
 def new_note_path(library_dir: str | Path, base_slug: str) -> Tuple[str, Path]:

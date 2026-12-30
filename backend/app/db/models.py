@@ -298,3 +298,15 @@ class AppMigration(Base):
 
     name = Column(String, primary_key=True)
     applied_at = Column(String, nullable=False)
+
+
+class SyncBatch(Base):
+    """Offline batches already applied (docs/specs/phone-access-spec.md §6), so a resend changes nothing."""
+
+    __tablename__ = "sync_batches"
+
+    id = Column(String, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    applied_at = Column(String, nullable=False)
+    # What was skipped and why; a resend gets the same answer.
+    result = Column(JSON, nullable=False, default=dict)

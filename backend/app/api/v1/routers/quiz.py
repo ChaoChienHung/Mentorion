@@ -1033,6 +1033,107 @@ def _apply_question_attempt(
     return mastery
 
 
+def _replay_attempts(mastery: DBQuestionMastery, attempts: list[DBQuestionAttempt]) -> None:
+    """Re-grades `attempts` (time order) from the state before the first one and stores the result."""
+    first = attempts[0]
+    state = (first.prev_stability, first.prev_difficulty, first.prev_practiced_at)
+    for attempt in attempts:
+        attempt.prev_stability, attempt.prev_difficulty, attempt.prev_practiced_at = state
+        grade = attempt_grade(attempt.is_correct, attempt.mastery_rating)
+        if grade is not None:
+            _grade_question(
+                mastery,
+                grade,
+                attempt.created_at,
+                stability=state[0],
+                difficulty=state[1],
+                last_practiced_at=state[2],
+            )
+            state = (mastery.stability, mastery.difficulty, mastery.last_practiced_at)
+
+
+def _attempts_from(db: Session, user_id: int, question_id: str, start: str) -> list[DBQuestionAttempt]:
+    return (
+        db.query(DBQuestionAttempt)
+        .filter(
+            DBQuestionAttempt.user_id == user_id,
+            DBQuestionAttempt.question_id == question_id,
+            DBQuestionAttempt.created_at >= start,
+        )
+        .order_by(DBQuestionAttempt.created_at.asc(), DBQuestionAttempt.id.asc())
+        .all()
+    )
+
+
+def apply_offline_attempt(db: Session, user_id: int, payload: QuestionAttemptRequest, at: str) -> None:
+    """Records an attempt made at `at`, possibly before attempts already stored: those are re-graded after it.
+
+    Does not commit. A question deleted meanwhile keeps the attempt (statistics) but gets no mastery row.
+    """
+    if payload.note_id is not None and db.get(DBNote, payload.note_id) is None:
+        payload = payload.model_copy(update={"note_id": None})
+    # `temp_...` ids belong to questions that were never saved in the bank.
+    if not payload.question_id.startswith("temp_") and get_question(db, payload.question_id) is None:
+        db.add(
+            DBQuestionAttempt(
+                user_id=user_id,
+                created_at=at,
+                **payload.model_dump(exclude={"update_only"}),
+            )
+        )
+        db.flush()
+        return
+    later = _attempts_from(db, user_id, payload.question_id, at)
+    before = (later[0].prev_stability, later[0].prev_difficulty, later[0].prev_practiced_at) if later else None
+    _apply_question_attempt(db, user_id, payload, at)
+    db.flush()
+    if before is None:
+        return
+    mastery = db.query(DBQuestionMastery).filter_by(user_id=user_id, question_id=payload.question_id).one()
+    known = {a.id for a in later}
+    added = [a for a in _attempts_from(db, user_id, payload.question_id, at) if a.id not in known]
+    for attempt in added:
+        attempt.prev_stability, attempt.prev_difficulty, attempt.prev_practiced_at = before
+    _replay_attempts(mastery, added + later)
+    db.flush()
+
+
+def apply_offline_blanks(db: Session, user_id: int, question_id: str, user_blanks: list[str], at: str) -> bool:
+    """「算我答對」 pressed at `at`: the wrong attempt before it becomes right. Does not commit; False = question gone."""
+    question, _ = append_blank_aliases(db, question_id, user_blanks, commit=False)
+    if question is None:
+        return False
+    attempt = (
+        db.query(DBQuestionAttempt)
+        .filter(
+            DBQuestionAttempt.user_id == user_id,
+            DBQuestionAttempt.question_id == question_id,
+            DBQuestionAttempt.created_at <= at,
+        )
+        .order_by(DBQuestionAttempt.created_at.desc(), DBQuestionAttempt.id.desc())
+        .first()
+    )
+    if attempt is None:
+        payload = QuestionAttemptRequest(
+            question_id=question_id,
+            note_id=question.owner_note_id,
+            difficulty_stars=question.difficulty,
+            is_correct=True,
+        )
+        apply_offline_attempt(db, user_id, payload, at)
+        return True
+    mastery = db.query(DBQuestionMastery).filter_by(user_id=user_id, question_id=question_id).first()
+    if mastery is not None and attempt.is_correct is False:
+        attempt.is_correct = True
+        attempt.mastery_rating = None
+        mastery.correct_count = int(mastery.correct_count or 0) + 1
+        db.flush()
+        following = _attempts_from(db, user_id, question_id, attempt.created_at)
+        _replay_attempts(mastery, [attempt, *(a for a in following if a.id != attempt.id)])
+    db.flush()
+    return True
+
+
 @router.post("/questions/attempt")
 def record_question_attempt(
     payload: QuestionAttemptRequest,

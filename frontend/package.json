@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "dev:lan": "vite --host",
-    "phone": "vite build && vite preview --port 4173 --strictPort",
+    "phone": "vite build && vite preview --host 127.0.0.1 --port 4173 --strictPort",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview"

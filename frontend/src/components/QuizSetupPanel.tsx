@@ -3,6 +3,7 @@ import { Clock, Minus, Play, Plus, Shuffle, Target } from "lucide-react";
 import { useActionNotify } from "../hooks/useActionNotify";
 import { useAdaptiveMixToggle } from "../hooks/useAdaptiveMixToggle";
 import type { MentorionLang } from "../i18n";
+import { offline } from "../offline/mentorion";
 import type { QuestionMasteryItem, QuizQuestion } from "../types";
 import { formatMix, type QuizMixPreview } from "../utils/adaptiveMix";
 import { toLocalDateStr } from "../utils/date";
@@ -46,7 +47,10 @@ async function fetchMixDraw(
     body: JSON.stringify({ note_id: noteId, count, available }),
     signal,
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    const { code } = (await res.json().catch(() => ({}))) as { code?: string };
+    throw new Error(code ?? `HTTP ${res.status}`);
+  }
   return (await res.json()) as QuizMixPreview;
 }
 
@@ -84,7 +88,7 @@ export function QuizSetupPanel({
   const [rawEnabledTypes, setRawEnabledTypes] = useState<QuizQuestion["type"][] | null>(null);
 
   const [selectionMode, setSelectionMode] = useState<QuizDifficultySelectionMode>("mixed");
-  const { notifyError } = useActionNotify();
+  const { notifyError, notifyInfo } = useActionNotify();
   const mix = useAdaptiveMixToggle(noteId !== undefined);
   const mixChecked = noteId !== undefined && mix.enabled === true;
   // 「依難度」自己指定各星數題數，和依題型分配衝突，所以只在「混合」時套用。
@@ -233,9 +237,14 @@ export function QuizSetupPanel({
       try {
         const draw = await fetchMixDraw(noteId, clampedMixedCount, mixAvailable);
         typeCounts = Object.fromEntries(draw.items.map((i) => [i.type, i.count]));
-      } catch {
-        notifyError(zh ? "適性配題計算失敗，請再試一次或取消勾選" : "Could not compute the adaptive mix. Retry or untick it.");
-        return;
+      } catch (err) {
+        if (offline.enabled && err instanceof Error && err.message === "needs_computer") {
+          // The mix is computed by the backend; practising matters more than the exact proportions.
+          notifyInfo(zh ? "連不到電腦，這次不用適性配題" : "Computer unreachable: starting without the adaptive mix");
+        } else {
+          notifyError(zh ? "適性配題計算失敗，請再試一次或取消勾選" : "Could not compute the adaptive mix. Retry or untick it.");
+          return;
+        }
       } finally {
         setStarting(false);
       }

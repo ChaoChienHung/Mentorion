@@ -24,6 +24,10 @@ db/
 
 - `note_highlights(note_id, id, quote, prefix, suffix, color, created_at)`: text a reader marked in a note, kept apart from the note and deleted with it; contract in `docs/api.md`.
 
+## Offline sync
+
+- `sync_batches(id, user_id, applied_at, result)`: batches of offline work already applied, so a resend changes nothing; contract in `docs/specs/phone-access-spec.md` (§6).
+
 ## Quick notes
 
 - `quick_notes`: loose Markdown notes per user. Unrelated to the study `notes` table and never scheduled; contract in `docs/api.md`.

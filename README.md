@@ -44,17 +44,107 @@ npm run dev
 ```
 > 前端將會運行在 `http://localhost:5173`。
 
-**用手機連（同一個網路，例如手機開熱點、電腦連上）**：改用 `npm run dev:lan` 啟動前端，Vite 會多印出一行 `Network: http://<電腦區網 IP>:5173/`，手機瀏覽器開這個網址即可。後端維持只聽 `127.0.0.1`，手機的 `/api` 請求由電腦上的 Vite 轉發，所以不需要 CORS。本機沒有登入牆，同一網路上的人都能操作，只在自己的熱點或信任的網路使用；外出連線用下面的 Tailscale。
+要在手機上用，見下面的[用手機連到電腦](#用手機連到電腦)。
 
-**出門也能用手機連（Tailscale）**：只有登入你自己 Tailscale 帳號的裝置連得到，電腦要開著且不能睡眠。
+---
 
-1. 電腦和手機都安裝 [Tailscale](https://tailscale.com/download)，登入同一個帳號，並在管理頁開啟 MagicDNS 與 HTTPS。開啟後，電腦名稱會出現在公開的憑證紀錄裡（別人仍連不進來），不想公開就先改名。
-2. 在根目錄的 `.env.local` 加上電腦的 Tailscale 名稱，沒列出的網址一律拒絕：`MENTORION_ALLOWED_HOSTS=<電腦名稱>.<tailnet>.ts.net`。
-3. 後端照常啟動，前端另外執行 `cd frontend && npm run phone`（打包後在 `http://localhost:4173` 提供，比開發伺服器快；改了程式要重跑）。
-4. 執行 `tailscale serve --bg --https=8443 4173`，手機開它印出的 `https://…:8443` 網址。用 8443 是為了把預設網址留給 Noema，兩個 App 可以同時使用。停止用 `tailscale serve reset`（會清掉這台電腦所有的 serve 設定）。
-5. 加到主畫面：iPhone 用 Safari 的「分享 → 加入主畫面」，Android 用 Chrome 選單的「安裝應用程式」。
+## 用手機連到電腦
 
-不要用 `tailscale funnel`，它會公開到網際網路，而本 App 沒有登入牆。目前沒有離線功能；Google Calendar 連線請在電腦上操作。
+先選一種方式：
+
+| | 同一個網路 | Tailscale |
+| --- | --- | --- |
+| 什麼時候用 | 臨時在旁邊試一下 | 平常用、出門用 |
+| 網址 | `http://<電腦區網 IP>:5173` | `https://<電腦名稱>.<tailnet>.ts.net:8443` |
+| 誰連得到 | 同一個網路上的所有人 | 只有登入你 Tailscale 帳號的裝置（與你邀請的人） |
+| HTTPS | 沒有 | 有 |
+| 從 Chrome 裝成 App | 不行 | 可以 |
+| 電腦要開著嗎 | 要 | 要；[打開離線使用](#離線使用)後，複習時不用 |
+
+兩種都**沒有登入**：連得到的人就能讀寫你的全部資料。Noema 也用 Tailscale 時，兩個 App 可以同時開：Noema 是不帶 port 的網址，Mentorion 是 `:8443`。
+
+### 同一個網路
+
+**平常使用**
+
+1. 電腦和手機連同一個 Wi-Fi，或電腦連手機的熱點。只在自己的熱點或信任的網路使用。
+2. 後端照常啟動，前端改用 `npm run dev:lan`。
+3. 手機開它印出的 `Network:` 網址。
+
+**連不上時**：確認兩台在同一個網路、macOS 防火牆沒有擋住 Node。公用 Wi-Fi 常常不讓裝置互連，改用手機熱點。
+
+### Tailscale
+
+**第一次設定**
+
+1. 電腦和手機都安裝 [Tailscale](https://tailscale.com/download)，登入同一個帳號。
+2. 在 [管理頁的 DNS](https://login.tailscale.com/admin/dns) 開啟 MagicDNS 與 HTTPS Certificates。開啟後，電腦名稱會出現在公開的憑證紀錄裡（別人仍連不進來），不想公開就先改名。
+3. 查出電腦的名稱：`tailscale status --json` 裡 `Self` 的 `DNSName`（去掉最後的點）。
+4. 在根目錄的 `.env.local` 加一行：`MENTORION_ALLOWED_HOSTS=<電腦名稱>.<tailnet>.ts.net`。
+5. 讓 Tailscale 轉到 Mentorion。設定會保留，重開機後不用再做：
+
+```bash
+tailscale serve --bg --https=8443 4173
+```
+
+**平常使用**
+
+1. 電腦：Tailscale 保持連線、不要睡眠，啟動後端，再執行：
+
+```bash
+cd frontend && npm run phone
+```
+
+2. 手機：Tailscale 保持連線，打開 `https://<電腦名稱>.<tailnet>.ts.net:8443`。
+
+`npm run phone` 提供打包好的版本，改了程式要重跑。Google Calendar 請在電腦上連線。
+
+**連不上時**，依序檢查：
+
+| 檢查 | 正常的樣子 | 不正常時 |
+| --- | --- | --- |
+| 手機一直轉圈 | — | 電腦睡著了，或手機的 Tailscale 沒開 |
+| 電腦執行 `tailscale status` | 兩台都在清單裡，沒有 `offline` | 打開那台的 Tailscale |
+| 電腦執行 `tailscale serve status` | `:8443` 轉到 `http://127.0.0.1:4173` | 重做第一次設定的第 5 步 |
+| 電腦打開 `http://localhost:4173` | 看得到 Mentorion | 執行 `npm run phone`（手機上是 502） |
+| 畫面出現但沒有資料 | — | 後端沒有啟動 |
+| 出現 `Blocked request`（403） | — | `MENTORION_ALLOWED_HOSTS` 和網址不同，或改完沒有重新啟動 `npm run phone` |
+
+**停用**：只關掉 Mentorion 的網址。不要用 `tailscale serve reset`，它會連 Noema 的一起清掉。
+
+```bash
+tailscale serve --https=8443 off
+```
+
+不要用 `tailscale funnel`：它會公開到網際網路。
+
+### 從手機安裝成 App
+
+先用 Tailscale 的網址打開，再安裝：
+
+- **Android（Chrome）**：右上角選單 →「安裝應用程式」或「加到主畫面」。
+- **iPhone（Safari）**：分享 →「加入主畫面」。
+
+安裝只是多一個圖示和全螢幕畫面，**電腦還是要開著**。想在電腦關著時用，要再打開下一節的離線使用。
+
+### 離線使用
+
+電腦關著時，手機也能看筆記、作答和完成複習；連上後自動送回電腦。
+
+**第一次設定**：連著電腦，用 Tailscale 的網址打開 Mentorion →「更多」→ 設定 →「離線使用」→「打開」。看到「全部已同步」就完成了。每台裝置各自打開。
+
+**平常使用**
+
+1. 照常打開 App 作答。連不到電腦時，上方會顯示「離線中」和還有幾筆沒同步。
+2. 電腦開著後端與 `npm run phone` 時打開 App，就會自動同步；也可以按「立即同步」。App 關著時不會同步。
+
+AI 批改、出題、題庫頁，以及新增或編輯筆記，仍要連著電腦。
+
+**版本更新後**：電腦上重新啟動後端與 `npm run phone`，再到手機的設定按「更新並重新載入」。
+
+**停用**：設定 →「移除離線資料」。還有紀錄沒同步時不能移除。直接解除安裝 App 或清除瀏覽器資料，會連沒同步的紀錄一起刪掉。
+
+網址、放行規則與離線同步的精確行為：[docs/specs/phone-access-spec.md](docs/specs/phone-access-spec.md)。
 
 ---
 

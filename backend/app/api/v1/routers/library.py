@@ -24,7 +24,7 @@ from ....db.models import (
     Task as DBTask,
     User as DBUser,
 )
-from ....domain.library_layout import new_note_path, save_note_image
+from ....domain.library_layout import NOTE_FILE_TYPES, find_note_file, new_note_path, save_note_image
 from ....domain.note_synthesizer import (
     build_note_bridge_prompt,
     generate_structured_note_via_llm,
@@ -672,33 +672,16 @@ def check_path_integrity(db: Session = Depends(get_db)):
     }
 
 
-# Pictures a note may show. Anything else next to the note stays unreadable.
-_NOTE_FILE_TYPES = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-    ".svg": "image/svg+xml",
-    ".html": "text/html; charset=utf-8",
-    ".htm": "text/html; charset=utf-8",
-}
-
-
 @router.get("/library/notes/{note_id}/files/{file_path:path}", response_class=FileResponse)
 def get_library_note_file(note_id: int, file_path: str, db: Session = Depends(get_db)):
     """Serves a picture, SVG or HTML figure stored in the same folder as the note (read-only)."""
     note = db.query(DBNote).filter(DBNote.id == note_id).first()
-    media_type = _NOTE_FILE_TYPES.get(Path(file_path).suffix.lower())
-    if not note or not note.file_path or not media_type:
-        raise HTTPException(status_code=404, detail="File not found")
-    folder = Path(os.path.expanduser(note.file_path)).parent
-    target = folder / file_path
-    if any(part.startswith(".") for part in Path(file_path).parts) or not is_path_within_dir(str(target), folder) or not target.is_file():
+    target = find_note_file(note.file_path, file_path) if note else None
+    if target is None:
         raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(
-        target.resolve(),
-        media_type=media_type,
+        target,
+        media_type=NOTE_FILE_TYPES[target.suffix.lower()],
         # Opened directly in a tab, an SVG or HTML file could run scripts as Mentorion; `sandbox` stops that.
         headers={
             "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",

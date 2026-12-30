@@ -14,7 +14,9 @@ export function isQuestionEligibleToday(
   masteryMap: Record<string, QuestionMasteryItem>,
   todayStr: string,
 ): boolean {
-  const due = q.id ? masteryMap[q.id]?.next_review_date : null;
+  const mastery = q.id ? masteryMap[q.id] : undefined;
+  if (mastery?.pending_sync) return false;
+  const due = mastery?.next_review_date;
   return !due || due <= todayStr;
 }
 

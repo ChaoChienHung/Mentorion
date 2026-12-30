@@ -18,6 +18,7 @@
 | 後端 API 與 Schema（OpenAPI 契約、資料模型、自訂 JSON schema） | `backend/app/api/`、`backend/app/schemas/`、`schemas/` | [api.md](api.md)、[guide/custom-schema-guide.md](guide/custom-schema-guide.md)、`schemas/*.json` |
 | AI 導師與 LLM Providers（`BaseLLMProvider`、`/api/llm/status` 能力鎖定、`/api/llm/model`、出題 schema） | `backend/app/core/llm/`、`backend/app/domain/` | [guide/llm-api-guide.md](guide/llm-api-guide.md)、`backend/app/schemas/quiz.py` |
 | 複習與排程 UX（FSRS 後端排程、Review Mode、每日學習模式、Calendar / Review Journal） | `backend/app/`、`frontend/src/` | [specs/review-mode-spec.md](specs/review-mode-spec.md)、[design/review-journal-design.md](design/review-journal-design.md)、[guide/user-guide.md](guide/user-guide.md) |
+| 手機連線與離線（Tailscale、放行的主機、離線與同步規則） | `frontend/vite.config.ts`、`frontend/src/offline/`、`backend/app/api/v1/routers/sync.py` | 步驟見根目錄 `README.md`（用手機連到電腦）；行為見 [specs/phone-access-spec.md](specs/phone-access-spec.md) |
 | 適性配題（依熟練度分配題型） | `backend/app/domain/quiz_mix.py`、`backend/app/schemas/quiz_mix.py`、`frontend/src/components/AdaptiveMixSettings.tsx` | [specs/review-mode-spec.md](specs/review-mode-spec.md) §4.7、[api.md](api.md)（適性配題） |
 | Markdown 顯示（表格、圖、放大、網址） | `frontend/src/markdown-viewer/`、`frontend/src/utils/markdown.ts` | [tech/ui-component-patterns.md](tech/ui-component-patterns.md)、[api.md](api.md)（筆記圖檔） |
 | 快速筆記（彈出視窗、`quick_notes`） | `backend/app/api/v1/routers/quick_notes.py`、`frontend/src/components/QuickNotes.tsx` | [api.md](api.md)（快速筆記） |

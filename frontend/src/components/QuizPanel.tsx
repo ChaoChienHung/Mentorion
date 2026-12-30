@@ -459,6 +459,7 @@ export function QuizPanel({
           correct_count: Number(data.correct_count ?? (resolvedCorrect ? 1 : 0)),
           last_practiced_at: data.last_practiced_at ?? null,
           next_review_date: data.next_review_date ?? null,
+          pending_sync: data.pending_sync,
         },
       }));
     } catch (err) {

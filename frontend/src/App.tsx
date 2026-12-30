@@ -25,6 +25,7 @@ import {
   DailyModeSidebarCard,
 } from "./components/DailyModePanel";
 import { MobileNav } from "./components/MobileNav";
+import { OfflineStatusBar } from "./components/OfflineStatusBar";
 import { HelpModal } from "./components/HelpModal";
 import { QuickNotes } from "./components/QuickNotes";
 import { SettingsModal } from "./components/SettingsModal";
@@ -38,6 +39,9 @@ import type {
   StatsResponse,
   Task,
 } from "./types";
+import { SYNCED_EVENT } from "./offline/mentorion";
+import { useOffline } from "./offline/useOffline";
+import { readApiError } from "./utils/apiError";
 import { copyToClipboard } from "./utils/clipboard";
 import { toLocalDateStr } from "./utils/date";
 import { REVIEW_GRADES, reviewGradeHint, reviewGradeLabel, type ReviewGrade } from "./utils/reviewGrades";
@@ -207,6 +211,7 @@ export default function App() {
   const [completingRating, setCompletingRating] = useState<ReviewGrade>(3);
   const [anchorOption, setAnchorOption] = useState<"A" | "B">("B");
   const { notifySuccess, notifyError, notifyInfo } = useActionNotify();
+  const offlineStatus = useOffline();
   useTagCatalog(); // re-render tag labels everywhere once the list is loaded
   const [selectedStatsTags, setSelectedStatsTags] = useState<string[]>([]);
   const [filteredStats, setFilteredStats] = useState<StatsResponse | null>(null);
@@ -220,9 +225,9 @@ export default function App() {
   const fetchData = useCallback(async () => {
     try {
       const [notesRes, tasksRes, statsRes, dailyModeRes, tagsRes] = await Promise.all([
-        authFetch("/api/notes").then((r) => r.json()),
-        authFetch("/api/tasks?hideArchived=1").then((r) => r.json()),
-        authFetch("/api/stats").then((r) => r.json()),
+        authFetch("/api/notes").then((r) => (r.ok ? r.json() : null)),
+        authFetch("/api/tasks?hideArchived=1").then((r) => (r.ok ? r.json() : null)),
+        authFetch("/api/stats").then((r) => (r.ok ? r.json() : null)),
         authFetch("/api/daily-mode").then((r) => (r.ok ? r.json() : null)).catch(() => null),
         authFetch("/api/tags").then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
@@ -242,6 +247,28 @@ export default function App() {
   useEffect(() => {
     void fetchData();
   }, [fetchData]);
+
+  // What the computer worked out from this device's records: next dates, new tasks, statistics.
+  useEffect(() => {
+    const onSynced = (e: Event) => {
+      void fetchData();
+      const skipped = (e as CustomEvent<number>).detail;
+      if (skipped > 0) {
+        notifyInfo(
+          lang === "zh-Hant"
+            ? `已同步；${skipped} 筆在電腦上已完成或刪除，沒有重複計入`
+            : `Synced; ${skipped} already done or deleted on the computer and not counted twice`,
+        );
+      }
+    };
+    window.addEventListener(SYNCED_EVENT, onSynced);
+    return () => window.removeEventListener(SYNCED_EVENT, onSynced);
+  }, [fetchData, notifyInfo, lang]);
+
+  const notifyFailure = async (res: Response) => {
+    const { message } = readApiError(await res.json().catch(() => null), `HTTP ${res.status}`);
+    notifyError(message);
+  };
 
   const saveDailyMode = async (settings: DailyModeSettings): Promise<string | null> => {
     try {
@@ -278,7 +305,15 @@ export default function App() {
       params.append("tags", tag);
     }
     authFetch(`/api/stats?${params.toString()}`)
-      .then((res) => (res.ok ? res.json() : null))
+      .then(async (res) => {
+        if (res.ok) return res.json();
+        // Without an answer the totals of every tag would show under the chosen ones.
+        if (!cancelled) {
+          setSelectedStatsTags([]);
+          notifyError(readApiError(await res.json().catch(() => null), `HTTP ${res.status}`).message);
+        }
+        return null;
+      })
       .then((data) => {
         if (!cancelled && data && !data.error) {
           setFilteredStats(data as StatsResponse);
@@ -288,7 +323,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedStatsTags, stats, authFetch]);
+  }, [selectedStatsTags, stats, authFetch, notifyError]);
 
   // --- Google Calendar OAuth & Sync (Firebase loaded lazily on user action) ---
   const handleConnectGoogle = async () => {
@@ -419,6 +454,8 @@ export default function App() {
               : "Review completed",
           );
           await fetchData();
+        } else {
+          await notifyFailure(res);
         }
       } catch (err) {
         console.error("Error completing task:", err);
@@ -447,6 +484,8 @@ export default function App() {
             : "Review completed",
         );
         await fetchData();
+      } else {
+        await notifyFailure(res);
       }
     } catch (err) {
       console.error("Error submitting rating:", err);
@@ -461,6 +500,8 @@ export default function App() {
       if (res.ok) {
         notifyInfo(lang === "zh-Hant" ? "已恢復為待辦任務" : "Task marked as pending");
         await fetchData();
+      } else {
+        await notifyFailure(res);
       }
     } catch (err) {
       console.error("Error uncompleting task:", err);
@@ -503,6 +544,8 @@ export default function App() {
             : "Completed tasks cleared",
         );
         await fetchData();
+      } else {
+        await notifyFailure(res);
       }
     } catch (err) {
       console.error("Error clearing completed:", err);
@@ -882,6 +925,7 @@ export default function App() {
 
       {/* RIGHT MAIN WORKSPACE */}
       <main className="flex-1 flex flex-col min-w-0 pb-[var(--mobile-nav-h)] md:h-screen md:overflow-hidden" id="app-workspace">
+        <OfflineStatusBar lang={lang} onOpenSettings={() => setSettingsOpen(true)} />
         <div
           id={WORKSPACE_SCROLL_CONTAINER_ID}
           className="flex-1 overflow-y-auto [overflow-anchor:none]"
@@ -951,6 +995,17 @@ export default function App() {
                     onNavigateTab={(tab) => setActiveTab(tab)}
                   />
                 )}
+
+                {(activeTab === "stats" || activeTab === "cover") &&
+                  offlineStatus.enabled &&
+                  offlineStatus.syncedAt &&
+                  (offlineStatus.problem || offlineStatus.pending > 0) && (
+                    <p id="stats-as-of" className="mt-4 text-xs text-zinc-500">
+                      {lang === "zh-Hant"
+                        ? `統計是上次同步時的數字（${new Date(offlineStatus.syncedAt).toLocaleString("zh-TW")}）`
+                        : `Statistics as of the last sync (${new Date(offlineStatus.syncedAt).toLocaleString("en")})`}
+                    </p>
+                  )}
 
                 {activeTab === "stats" && (
                   <StatsView

@@ -13,6 +13,7 @@ import {
 import { AdaptiveMixSettings } from "./AdaptiveMixSettings";
 import { CustomSelect } from "./CustomSelect";
 import { ModalShell } from "./ModalShell";
+import { OfflineSettings } from "./OfflineSettings";
 
 interface SettingsModalProps {
   open: boolean;
@@ -323,6 +324,10 @@ export function SettingsModal({
               />
             </div>
           </div>
+
+          <div className="border-t border-zinc-200" />
+
+          <OfflineSettings lang={lang} />
 
           <div className="border-t border-zinc-200" />
 

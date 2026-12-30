@@ -229,3 +229,13 @@ Schema 定義於 `backend/app/schemas/note_ai.py`，整理與解析邏輯位於 
 - `POST /api/questions/{question_id}/blanks/accept`：填空題於揭曉後由使用者確認「算我答對並加入答案」時，將尚未匹配的作答以 `|` 附加至 `blanks` 作為可接受別名，並把最後一筆答錯改成答對、從那次作答前的 FSRS 狀態重算成評分 3（舊欄位 `previous_mastery_score` 已移除，送了也會被忽略）。題目有 `variables` 時只更正作答，不新增別名（作答是這次抽到的數字，不能寫進模板）。
 - `GET /api/questions/mastery?note_id=<id>`：取得使用者各題熟練度（0–6）、`stability`、`difficulty`、`last_practiced_at` 與 `next_review_date`。
 - `GET /api/stats`：支援重複 `?tags=<id>` 多選過濾（符合任一）；回傳 `completedSeries`（目前熟練度 6 的筆記數，加上舊版畢業紀錄保留的歷史數）、`todayDueRevisionsCompleted`／`todayDueRevisionsTotal`（到期複習清空率）、`todayStudyLoad`（`{ points, newCount, revisionCount, practiceCount }`，由後端 `study_completions` 依實際完成日計算：`New +2`、`Revision +1`、`Practice +1`）、`availableTags`、`selectedTags`、`tagStats`、`timeByTag`（每篇計入它的每個標籤，加總可能大於總數；篩選時只列所選標籤）、`totalQuestionsAnswered`、`questionsByDifficulty`（`1`–`5` 星各完成題數）與近一年 `activityHeatmap`、`activeDays`、`currentStreak`、`maxStreak`。
+
+## 離線同步（Offline sync）
+
+規則見 [phone-access-spec.md](specs/phone-access-spec.md)，Schema 在 `backend/app/schemas/sync.py`。
+
+- `GET /api/sync` → `{ version }`：確認連得到，而且兩邊版本相同。
+- `POST /api/sync`：`{ version, library_hash?, batch?: { id, ops[] } }`。`ops` 依發生順序，每筆有 `kind`（`attempt`、`accept_blanks`、`complete_task`、`practice_log`）與 `at`（沒有時區的當地時間）；`payload` 和對應的線上端點相同。
+  - 整批在一個交易裡套用；`batch.id` 送過就不再套用，回傳當時的 `skipped`。
+  - 回傳 `{ version, skipped[], library_hash, library, state }`。`library`（筆記內文、題目、圖片清單）只在內容和 `library_hash` 不同時才有，否則是 `null`。
+  - 版本不同回 `409`（`code: "sync_version"`）；任何一筆不合法整批回 `422`，不寫入。
