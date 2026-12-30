@@ -16,6 +16,7 @@ import {
 } from "../utils/quizSelection";
 import { reviewGradeLabel } from "../utils/reviewGrades";
 import { usePaceTargets } from "../utils/usePaceTargets";
+import { CopyIdButton } from "./CopyIdButton";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { QuestionExplainDrawer } from "./QuestionExplainDrawer";
 import { QuestionGradeDrawer } from "./QuestionGradeDrawer";
@@ -1098,6 +1099,7 @@ export function QuizPanel({
                       <span className={`w-2 h-2 rounded-full shrink-0 ${masteryMeta.dotClass}`} />
                       <span>{masteryMeta.label}</span>
                     </span>
+                    <CopyIdButton id={q.id} lang={lang} />
                   </div>
                 </div>
 

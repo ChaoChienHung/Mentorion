@@ -37,6 +37,7 @@ import { readApiError } from "../utils/apiError";
 import { tagLabel, tagText, UNTAGGED_KEY } from "../utils/tags";
 import { toLocalDateStr } from "../utils/date";
 import { getMasteryDotMeta, getQuestionTypeLabel } from "../utils/questionMeta";
+import { CopyIdButton } from "./CopyIdButton";
 import { TagPicker } from "./TagPicker";
 import { TagFilterDropdown } from "./TagFilterDropdown";
 import { CustomSelect } from "./CustomSelect";
@@ -1014,6 +1015,7 @@ const QuestionRow = memo(function QuestionRow({
                 </span>
               </span>
             )}
+            <CopyIdButton id={q.id} lang={lang} />
           </div>
           <div className="flex sm:hidden items-center justify-end gap-0.5 -mb-1 -mr-1">{actions}</div>
         </div>

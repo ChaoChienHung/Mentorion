@@ -959,7 +959,8 @@ def query_question_bank(
                 [e.question.prompt, e.question.explanation or ""]
                 + [str(v) for v in (getattr(e.question, "options", None) or [])]
             )
-            if needle not in _normalize_text(hay):
+            # A copied question ID matches only in full, so ordinary words never hit an ID.
+            if needle != _normalize_text(e.question.id or "") and needle not in _normalize_text(hay):
                 return False
         return True
 

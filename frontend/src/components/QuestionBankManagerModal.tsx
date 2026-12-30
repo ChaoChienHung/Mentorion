@@ -12,6 +12,7 @@ import {
   MASTERY_BUCKET_ORDER,
   type MasteryBucket,
 } from "../utils/questionMeta";
+import { CopyIdButton } from "./CopyIdButton";
 import { CustomSelect } from "./CustomSelect";
 import { ManualQuestionComposer } from "./ManualQuestionComposer";
 import { AiQuestionPanel } from "./AiQuestionPanel";
@@ -637,6 +638,7 @@ export function QuestionBankManagerModal({
                                 </span>
                               </>
                             )}
+                            <CopyIdButton id={q.id} lang={lang} />
                           </div>
 
                           <div className="flex items-center gap-1.5">

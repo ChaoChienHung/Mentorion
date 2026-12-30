@@ -78,6 +78,8 @@ def test_list_filters_facets_and_tags():
         assert ids(type="mcq") == {q_bare}
         assert ids(q="reinforce") == {q_rl}
         assert ids(q="7") == {q_bare}  # option text is searchable
+        assert ids(q=q_bare) == {q_bare}  # a copied ID finds its question
+        assert ids(q=q_bare[:-1]) == set()  # only the full ID counts
         assert ids(mastery="unseen") == {q_rl, q_both, q_free, q_bare}
 
         client.post("/api/questions/attempt", json={"question_id": q_free, "is_correct": True})
