@@ -780,6 +780,8 @@ def update_library_note(
             "---",
             f"id: {fm_id}",
             f'title: "{note.title.replace(chr(34), chr(39))}"',
+            # Wiki or Synthesis (domain/note_kind.py)
+            *([f"type: {existing_fm['type']}"] if existing_fm.get("type") else []),
             *_tags_frontmatter(note.tags or []),
             f"created: {fm_created}",
             f"updated: {today_str}",

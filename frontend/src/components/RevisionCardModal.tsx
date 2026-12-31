@@ -23,6 +23,7 @@ import {
   type QuizQuestion,
 } from "./QuizPanel";
 import { QuizProgressNav } from "./QuizProgressNav";
+import { NoteKindLabel } from "./NoteKindLabel";
 import { NoteProse } from "./NoteProse";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
@@ -540,6 +541,7 @@ export function RevisionCardModal({
         <div className="flex justify-between items-start gap-4 px-6 py-5 border-b border-zinc-200">
           <div className="space-y-2 min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
+              <NoteKindLabel kind={note.kind} />
               <span className="px-2 py-0.5 rounded-md bg-zinc-100 border border-zinc-200 text-[11px] font-medium text-zinc-700">
                 {tagText(task.note_tags, lang, tagLabel(UNTAGGED_KEY, lang))}
               </span>

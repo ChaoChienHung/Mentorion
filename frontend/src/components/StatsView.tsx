@@ -4,6 +4,8 @@ import type { StatsResponse, TagTimeStat } from "../types";
 import { ActivityHeatmap } from "./ActivityHeatmap";
 import { TagBarChart } from "./TagBarChart";
 import { StatsTagFilter } from "./StatsTagFilter";
+import { formatMinutes } from "../utils/date";
+import { estimateAnswerSeconds } from "../utils/quizSelection";
 import { tagLabel } from "../utils/tags";
 
 export interface StatsViewProps {
@@ -207,11 +209,17 @@ export function StatsView({
               {displayStats?.totalQuestionsAnswered || 0}
             </p>
           </div>
-          <span className="text-xs text-zinc-400 block">
-            {lang === "zh-Hant"
-              ? "累計作答紀錄"
-              : "Total quiz & revision attempts"}
-          </span>
+          <div>
+            <span className="text-xs text-zinc-500 font-semibold block">
+              {lang === "zh-Hant" ? "總做題時間（估計）" : "Time on questions (estimate)"}
+            </span>
+            <p className="text-2xl font-semibold text-zinc-950 mt-1">
+              {formatMinutes(estimateAnswerSeconds(displayStats?.questionsByType ?? {}), lang)}
+            </p>
+            <span className="text-xs text-zinc-500 block mt-1">
+              {lang === "zh-Hant" ? "依設定裡各題型的每題秒數計算" : "From the seconds per question type in Settings"}
+            </span>
+          </div>
         </div>
 
         <div className="md:col-span-2 bg-white rounded-2xl p-7 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-4">

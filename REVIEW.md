@@ -2,6 +2,11 @@
 
 ## Awaiting review
 
+- [ ] 2026-12-31 Wiki／Synthesis、總做題時間與 `artifacts/`
+  - **Delivered:** 筆記庫、閱讀頁與複習卡標示 Wiki 或 Synthesis，讀自筆記檔的 `type`，不改 Nexus-Vault；編輯自己的筆記會保留 `type`。文件搜尋與 Nexus 的搜尋、相關筆記把 Synthesis 的分數乘 1.2；兩邊 `AGENTS.md` 改成先看 Synthesis。統計頁顯示估計的總做題時間（各題型作答數 × 設定的秒數）。Glimpse、Karen、Gemma4Agent 新增 `artifacts/`，只放行 `.md`、`.csv`、`.json`。Nexus 的 Viewer 同步到新版，並在筆記庫與文章標示類型。
+  - **Evidence:** 倍數用 16 個問題比過：1.2 時 Synthesis 排第一的從 3 題變 5 題，原本的前五名 80 筆保留 77 筆；1.5 只剩 67 筆。`pytest` 313 項、`tsc`、`lint`、`build`、`check_docs.py` 通過；瀏覽器用 Vault 副本在 375px 與 1280px 看過標示與統計（362 題約 2 小時 22 分）。複習卡上的標示沒有另外打開看，**沒有**用真的手機測。
+  - **Review focus:** 顯示的字用英文 Wiki／Synthesis，Nexus 原本的「來源筆記／主題綜述」也一起改了，是否習慣。
+
 - [ ] 2026-12-31 筆記顯示、粗體與大篇筆記的速度
   - **Delivered:** 段落與換行前的空格會顯示成縮排；H1–H6 都比內文大且逐級變小；筆記標題自動編號，不改原文；選取文字可按 **B** 變粗體（存在既有的 `note_highlights`，`color` 多一個值 `bold`，不改資料表）；公式多的筆記打開時間約少一半，API 回應有壓縮。原因與做法：`docs/tech/note-performance.md`。`design-journal.md` 改名為 `journal-design.md`。Viewer 的修改先寫進 Ludwigia 的 `markdown-viewer` Blueprint，再複製過來。
   - **Evidence:** `pytest`、`tsc`、`lint`、`build`、`check_docs.py` 與 Blueprint 案例通過。瀏覽器用 Vault 副本在 375px 與 1280px 看過編號、縮排、字級、目錄跳轉，以及粗體的新增、疊加顏色、重新載入與移除。**沒有**用真的手機測。

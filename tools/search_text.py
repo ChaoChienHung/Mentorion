@@ -106,12 +106,23 @@ def parse_sections(text, fallback=''):
     return title, sections
 
 
-def load_sections(targets):
+def file_weight(text, boost):
+    """frontmatter 欄位符合 boost 時的倍數，例如 {"type": {"synthesis": 1.2}}；都不符合是 1。"""
+    head = re.match(r'---\s*\n(.*?)\n---', text, re.S)
+    weight = 1.0
+    for field, value in re.findall(r'^(\w+):[ \t]*["\']?([\w-]+)', head[1], re.M) if head else ():
+        weight *= boost.get(field, {}).get(value, 1)
+    return weight
+
+
+def load_sections(targets, boost=None):
     """讀進所有段落，id 是「檔案:行號」。沒有內容的段落略過。"""
     out = []
     for file in dict.fromkeys(f for t in targets for f in list_markdown(t)):
-        title, sections = parse_sections(Path(file).read_text(encoding='utf-8', errors='replace'), Path(file).stem)
-        out += [{**s, 'id': f"{file}:{s['line']}", 'title': title} for s in sections if s['body']]
+        text = Path(file).read_text(encoding='utf-8', errors='replace')
+        title, sections = parse_sections(text, Path(file).stem)
+        weight = file_weight(text, boost or {})
+        out += [{**s, 'id': f"{file}:{s['line']}", 'title': title, 'weight': weight} for s in sections if s['body']]
     return out
 
 
@@ -144,9 +155,10 @@ def trim(hits, limit, per_file):
     return out
 
 
-def search_all(engine, queries, limit=8, per_file=2):
-    """每個問法各自排名再合併，所以中英文可以一起問。"""
-    rankings = [engine.search(q) for q in queries if q.strip()]
+def search_all(engine, queries, limit=8, per_file=2, weights=None):
+    """每個問法各自排名再合併，所以中英文可以一起問。weights 是 {id: 倍數}，讓某些檔案排前面。"""
+    weights = weights or {}
+    rankings = [ranked({h['id']: h['score'] * weights.get(h['id'], 1) for h in engine.search(q)}) for q in queries if q.strip()]
     return trim(rankings[0] if len(rankings) == 1 else fuse(rankings), limit, per_file)
 
 
@@ -160,6 +172,12 @@ def snippet(body, terms):
         if hits > best:
             best, at = hits, i
     return ('…' if at else '') + plain[at:at + SNIPPET] + ('…' if at + SNIPPET < len(plain) else '')
+
+
+def boost_of(script):
+    """search.json 的 "boost"：frontmatter 欄位值 → 分數倍數。"""
+    config = Path(script).resolve().with_name('search.json')
+    return json.loads(config.read_text(encoding='utf-8')).get('boost', {}) if config.is_file() else {}
 
 
 def default_targets(script):
@@ -199,9 +217,9 @@ def run_cli(script, description, build, add_options=lambda parser: None):
         for target in targets:
             if not os.path.exists(target):
                 raise SearchError(f'找不到搜尋範圍：{target}')
-        sections = load_sections(targets)
+        sections = load_sections(targets, boost_of(script))
         by_id = {s['id']: s for s in sections}
-        hits = search_all(build(sections, args), args.queries, args.limit, args.per_file)
+        hits = search_all(build(sections, args), args.queries, args.limit, args.per_file, {s['id']: s['weight'] for s in sections})
     except SearchError as error:
         print(error, file=sys.stderr)
         return 2

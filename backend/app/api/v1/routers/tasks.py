@@ -14,6 +14,7 @@ from ....db.models import (
     DailyStudySettings as DBDailyStudySettings,
     JournalEvent as DBJournalEvent,
     Note as DBNote,
+    Question as DBQuestion,
     QuestionAttempt as DBQuestionAttempt,
     ReviewLog as DBReviewLog,
     StudyCompletion as DBStudyCompletion,
@@ -25,6 +26,7 @@ from ....domain.daily_mode import (
     counting_window,
     daily_mode_points_for_completion,
 )
+from ....domain.note_kind import note_kind
 from ....domain.question_bank import question_ids_by_note, unlink_questions_for_note
 from ....domain.schema_source import is_note_editable
 from ....schemas.daily_mode import (
@@ -94,6 +96,7 @@ def get_notes(db: Session = Depends(get_db), current_user: DBUser = Depends(get_
             item.get("pattern"), item.get("stability"), item.get("difficulty"),
             item.get("interval_days"), item.get("ease_factor"),
         )
+        item["kind"] = note_kind(item.get("file_path"))
         item["is_editable"] = is_note_editable(
             item.get("source_id"),
             item.get("source_doc_id"),
@@ -1072,11 +1075,16 @@ def get_stats(
     total_questions_answered = len(attempt_rows)
     questions_by_difficulty = {str(s): 0 for s in range(1, 6)}
     questions_by_note: dict[int, int] = {}
+    # Answers per question type; the page turns them into time with the reader's own seconds per type.
+    questions_by_type: dict[str, int] = {}
+    type_of_question = dict(db.query(DBQuestion.id, DBQuestion.type).filter(DBQuestion.user_id == current_user.id).all())
 
     for att in attempt_rows:
         if att.difficulty_stars is not None and 1 <= int(att.difficulty_stars) <= 5:
             k = str(int(att.difficulty_stars))
             questions_by_difficulty[k] += 1
+        question_type = type_of_question.get(att.question_id, "unknown")
+        questions_by_type[question_type] = questions_by_type.get(question_type, 0) + 1
         if att.note_id is not None:
             questions_by_note[att.note_id] = questions_by_note.get(att.note_id, 0) + 1
         d = str(att.created_at or "")[:10]
@@ -1151,6 +1159,7 @@ def get_stats(
         "selectedTags": sorted(selected_tags),
         "tagStats": tag_stats,
         "totalQuestionsAnswered": total_questions_answered,
+        "questionsByType": questions_by_type,
         "questionsByDifficulty": questions_by_difficulty,
         "activityHeatmap": activity_by_date,
         "activeDays": active_days,

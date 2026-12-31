@@ -333,6 +333,15 @@ export function estimateExpectedSeconds(
   );
 }
 
+/** Estimated seconds spent on answers so far. Deleted questions count as an average one. */
+export function estimateAnswerSeconds(countByType: Readonly<Record<string, number>>, paceTargets = loadPaceTargets()): number {
+  const known = Object.entries(countByType).filter(([type]) => type in paceTargets);
+  const answers = known.reduce((sum, [, count]) => sum + count, 0);
+  const seconds = known.reduce((sum, [type, count]) => sum + count * paceTargets[type as QuizQuestion["type"]], 0);
+  const total = Object.values(countByType).reduce((sum, count) => sum + count, 0);
+  return Math.round(seconds + (total - answers) * (answers ? seconds / answers : DEFAULT_EXPECTED_SECONDS_BY_TYPE.mcq));
+}
+
 export interface SuggestedRatingResult {
   rating: number;
   baseRating: number;

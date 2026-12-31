@@ -26,6 +26,7 @@ import type { Note, QuestionBankInitialFilter, QuizQuestion, Task } from "../typ
 import { NoteQuizModal } from "./NoteQuizModal";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { AiNoteComposerPanel, type StructuredNoteDraft } from "./AiNoteComposerPanel";
+import { NoteKindLabel } from "./NoteKindLabel";
 import { NoteProse } from "./NoteProse";
 import { NoteTextarea } from "./NoteTextarea";
 import { TagPicker } from "./TagPicker";
@@ -801,6 +802,7 @@ export function EditorialReaderView({
                       {note.title}
                     </div>
                     <div className="text-xs font-mono text-zinc-400 flex flex-wrap items-center gap-2">
+                      <NoteKindLabel kind={note.kind} />
                       <span>{tagText(note.tags, lang, tagLabel(UNTAGGED_KEY, lang))}</span>
                       <span>·</span>
                       <span>{note.pattern === "A" ? "2ⁿ" : note.pattern === "B" ? "3ⁿ" : "FSRS"} · {note.interval_days}d</span>
@@ -1250,7 +1252,8 @@ export function EditorialReaderView({
           </h1>
           {!editingNote && (
             <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
-              <span className="mr-1 text-zinc-500">{lang === "zh-Hant" ? "標籤" : "Tags"}</span>
+              <NoteKindLabel kind={activeNote.kind} />
+              <span className="mx-1 text-zinc-500">{lang === "zh-Hant" ? "標籤" : "Tags"}</span>
               {(activeNote.tags?.length ? activeNote.tags : [UNTAGGED_KEY]).map((tag) => (
                 <span
                   key={tag}

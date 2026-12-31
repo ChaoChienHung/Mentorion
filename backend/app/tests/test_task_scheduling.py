@@ -891,6 +891,7 @@ def test_stats_completed_series_and_multi_tag_filter():
         assert all_stats["selectedTags"] == []
         assert all_stats["totalNotes"] == 3
         assert all_stats["totalQuestionsAnswered"] == 3
+        assert sum(all_stats["questionsByType"].values()) == 3
         assert all_stats["todayDueRevisionsCompleted"] == 0
         assert all_stats["todayDueRevisionsTotal"] == 0
 
@@ -899,6 +900,7 @@ def test_stats_completed_series_and_multi_tag_filter():
         assert cv_stats["completedSeries"] == 1
         assert cv_stats["totalNotes"] == 1
         assert cv_stats["totalQuestionsAnswered"] == 1
+        assert sum(cv_stats["questionsByType"].values()) == 1
         assert cv_stats["selectedTags"] == ["computer-vision"]
         assert cv_stats["availableTags"] == ["caching", "computer-vision", "nlp"]
 

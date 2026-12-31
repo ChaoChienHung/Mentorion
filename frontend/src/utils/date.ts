@@ -19,3 +19,11 @@ export function formatQuizDuration(totalSeconds: number): string {
   if (hrs > 0) return `${hrs}:${pad(mins)}:${pad(secs)}`;
   return `${pad(mins)}:${pad(secs)}`;
 }
+
+/** "2 小時 5 分" / "2 h 5 min", for totals where seconds do not matter. */
+export function formatMinutes(totalSeconds: number, lang: "zh-Hant" | "en"): string {
+  const minutes = Math.round(Math.max(0, totalSeconds) / 60);
+  const [hours, rest] = [Math.floor(minutes / 60), minutes % 60];
+  const [h, m] = lang === "zh-Hant" ? ["小時", "分"] : ["h", "min"];
+  return hours > 0 ? `${hours} ${h}${rest ? ` ${rest} ${m}` : ""}` : `${rest} ${m}`;
+}

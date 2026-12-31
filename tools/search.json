@@ -1,1 +1,1 @@
-{"paths": ["../docs", "../../Mentorion-Vault/library", "../../Nexus-Vault/wiki"]}
+{"paths": ["../docs", "../../Mentorion-Vault/library", "../../Nexus-Vault/wiki"], "boost": {"type": {"synthesis": 1.2}}}

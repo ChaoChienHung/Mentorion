@@ -42,14 +42,6 @@
     - 測驗結束畫面顯示一行這次新到 6 的數量與入口；選單顯示待決定的數量。功能上線前就在 6 的也列入。
     - 可以逐個或批次處理。封存沿用現有的題目與筆記封存；刪除要另外確認並顯示影響。
   - **Acceptance:** 限時測驗中不出現通知；批次作答後清單與數量正確；不處理時排程與現在相同；後端測試涵蓋推導、「繼續」、掉下 6 後重新列入與批次封存；桌面與手機寬度都看過。
-- [ ] **P1** 筆記類型：來源整理（wiki）與 Synthesis
-  - **Context:** 作者提出（2026-12-30）。整理單一來源的筆記叫「來源整理」，整合多個來源的叫 Synthesis，資訊應該最完整。Nexus 筆記的 frontmatter 已有 `type: source` / `type: synthesis`，先確認能否直接沿用。
-  - **Decision（2026-12-30）:** Synthesis 是**加權優先**，不是只查它：排在前面，來源整理仍找得到。加權多少用實際問題測過再定。
-  - **Scope:** 每篇筆記顯示是哪一種；BM25 / TF-IDF 搜尋與推薦加權；`AGENTS.md` 的回答規則改成先看 Synthesis。類型存在 frontmatter 還是資料庫，以及既有筆記怎麼歸類，先提方案給作者確認。
-  - **Acceptance:** 同一主題兩種都有時 Synthesis 在前；只有來源整理的主題仍找得到；桌面與手機都看得到類型。
-- [ ] **P3** 實驗相關的 repo 加上 `artifacts/`
-  - **Context:** 作者提出（2026-12-30）。先列出哪些 repo 有實驗，以及哪些產物要 commit、哪些要忽略。提案（2026-12-31）：Latent 已有空的 `artifacts/`；另外只需要 Glimpse（`face-inversion/results`）、Karen（`experiments/`）與 Gemma4Agent（`submission/`）。只 commit 小的結果表與說明，模型權重、資料與快取忽略。
-  - **Acceptance:** 作者確認清單後才新增；大檔與私人資料不進公開 repo。
 - [ ] **P3** 進階複習統計可視化
   - **Scope:** 遺忘曲線、FSRS 間隔與熟練度分布、弱項分類熱圖。
   - **Acceptance:** 統計資料由後端聚合，前端只負責呈現。
@@ -64,6 +56,9 @@
 
 ## Author-driven
 
+- [ ] **P3** 記錄每題實際花的時間
+  - **Decision needed:** 總做題時間目前用設定的秒數估計。要改成實際時間，得在 `question_attempts` 加一個欄位（資料庫格式變動），之後的作答才有，舊紀錄仍用估計。
+  - **Acceptance:** 作者同意加欄位後才實作；畫面分得出實際與估計。
 - [ ] **P1** Library 外接筆記排程策略微調
   - **Decision needed:** 外接筆記如何（手動或條件式）進入 Pattern A/B/C 排程。
   - **Acceptance:** 策略確定且外部庫保持只讀。
@@ -73,13 +68,9 @@
 - [ ] **P3** 題目策略優化
   - **Decision needed:** 難度分級、依弱項自動補題的規則（題型比例已由 適性配題處理，見 `REVIEW.md` 2026-12-27）。
   - **Acceptance:** 出題結果符合決定的分級與補題規則。
-- [ ] **P2** 用一個總做題時間
-  - **Decision needed:** 是顯示累計做題時間，還是用整場時間取代各題型的目標時間（整場的時間上限已經有了）。
-  - **Acceptance:** 作者選定後補上範圍再實作。
 - [ ] **P3** 多使用者模式
   - **Decision needed:** 可選開啟的範圍；單人本地端預設仍維持免登入直入。
   - **Acceptance:** 預設單人免登入行為不退化。
-
 - [ ] **P3** 完成根 `README.md` 與文件搬移
   - **Scope:** 在 `README.md` 補上 Documentation ownership；`docs/api.md` 搬到 `docs/specs/api-spec.md`；刪除 `docs/doc-map.md`；修正所有連結。
   - **Acceptance:** `python3 tools/check_docs.py` 沒有問題，沒有連結指向舊路徑。

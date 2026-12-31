@@ -3,6 +3,8 @@ export interface Note {
   title: string;
   content: string;
   tags: string[];
+  /** One source summed up, or several combined; from the note's file. */
+  kind?: "wiki" | "synthesis";
   type: "new" | "practice";
   pattern: "A" | "B" | "C";
   created_at: string;
@@ -237,6 +239,8 @@ export interface StatsResponse {
   selectedTags?: string[];
   tagStats?: TagStat[];
   totalQuestionsAnswered?: number;
+  /** Answers per question type; `unknown` = the question was deleted. */
+  questionsByType?: Record<string, number>;
   questionsByDifficulty?: Record<string, number>;
   activityHeatmap?: Record<string, ActivityHeatmapDay>;
   activeDays?: number;

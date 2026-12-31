@@ -10,10 +10,10 @@ export interface OutlineOptions {
 const HEADINGS = 'h1, h2, h3, h4, h5, h6';
 const HANDLE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M8 12h12M12 18h8"/></svg>';
 
-/** Scrolls to a heading. Blocks laid out late (`content-visibility: auto`) move it once they appear, so it is checked again. */
-export function jumpTo(heading: HTMLElement, checks = 4): void {
-  heading.scrollIntoView({ behavior: 'instant', block: 'start' });
-  if (checks) requestAnimationFrame(() => jumpTo(heading, checks - 1));
+/** Scrolls to a heading or any other part of the article. Blocks laid out late (`content-visibility: auto`) move it once they appear, so it is checked again. */
+export function jumpTo(target: HTMLElement, block: ScrollLogicalPosition = 'start', checks = 4): void {
+  target.scrollIntoView({ behavior: 'instant', block });
+  if (checks) requestAnimationFrame(() => jumpTo(target, block, checks - 1));
 }
 
 /** Call after the article is on the page; the returned function removes the outline. */
