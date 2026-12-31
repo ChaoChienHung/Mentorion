@@ -276,7 +276,7 @@ export function QuizSetupPanel({
   };
 
   return (
-    <div className="rounded-2xl border border-zinc-200 bg-zinc-50/70 p-5 space-y-5 text-left">
+    <div className="md:rounded-2xl md:border border-zinc-200 md:bg-zinc-50/70 md:p-5 space-y-5 text-left">
       {noteId !== undefined && mix.enabled !== null && (
         <AdaptiveMixCheckbox
           lang={lang}
@@ -342,7 +342,7 @@ export function QuizSetupPanel({
             </span>
           )}
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
             onClick={() => setOrderMode("shuffle")}
@@ -356,7 +356,7 @@ export function QuizSetupPanel({
               <Shuffle size={13} />
               <span>{zh ? "隨機" : "Shuffle"}</span>
             </span>
-            <span className="text-[11px] opacity-70">{zh ? "混合" : "Random"}</span>
+            <span className="max-md:hidden text-[11px] opacity-70">{zh ? "混合" : "Random"}</span>
           </button>
           <button
             type="button"
@@ -371,7 +371,7 @@ export function QuizSetupPanel({
               <Target size={13} />
               <span>{zh ? "弱項優先" : "Weakest First"}</span>
             </span>
-            <span className="text-[11px] opacity-70">{zh ? "低熟練優先" : "Adaptive"}</span>
+            <span className="max-md:hidden text-[11px] opacity-70">{zh ? "低熟練優先" : "Adaptive"}</span>
           </button>
         </div>
 
@@ -414,7 +414,7 @@ export function QuizSetupPanel({
       </div>
 
       {/* 3. Star Difficulty & Count */}
-      <div className="rounded-xl border border-zinc-200 bg-white p-4 space-y-4">
+      <div className="max-md:border-t max-md:pt-5 md:rounded-xl md:border border-zinc-200 bg-white md:p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-semibold tracking-wide text-zinc-500">
             {zh ? "難度與題數" : "Difficulty & Count"}
@@ -680,12 +680,12 @@ export function QuizSetupPanel({
       </div>
 
       {/* Footer Actions */}
-      <div className="flex justify-end gap-2.5 pt-1">
+      <div className="quiz-setup-actions flex justify-end gap-2.5 md:pt-1">
         {onCancel && (
           <button
             type="button"
             onClick={onCancel}
-            className="px-4 py-2.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium cursor-pointer"
+            className="max-md:hidden px-4 py-2.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium cursor-pointer"
           >
             {zh ? "取消" : "Cancel"}
           </button>

@@ -83,12 +83,12 @@ export function StatsView({
       </div>
 
       {/* Stats Main Hero Grid (Monochrome, Generous Scale) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 text-left">
-        <div className="bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
+      <div className="grid grid-cols-3 lg:grid-cols-6 gap-4 max-md:gap-y-6 text-left">
+        <div className="phone-plain bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
           <span className="text-xs text-zinc-500 font-semibold block">
             {lang === "zh-Hant" ? "總筆記數" : "Total Notes"}
           </span>
-          <p className="text-4xl font-semibold font-mono text-zinc-950">
+          <p className="text-2xl md:text-4xl font-semibold font-mono text-zinc-950">
             {displayStats?.totalNotes || 0}
           </p>
           <span className="text-xs text-zinc-400 block">
@@ -96,11 +96,11 @@ export function StatsView({
           </span>
         </div>
 
-        <div className="bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
+        <div className="phone-plain bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
           <span className="text-xs text-zinc-500 font-semibold block">
             {lang === "zh-Hant" ? "已熟練筆記" : "Learned Notes"}
           </span>
-          <p className="text-4xl font-semibold font-mono text-zinc-950">
+          <p className="text-2xl md:text-4xl font-semibold font-mono text-zinc-950">
             {displayStats?.completedSeries || 0}
           </p>
           <span className="text-xs text-zinc-400 block">
@@ -108,41 +108,41 @@ export function StatsView({
           </span>
         </div>
 
-        <div className="bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
+        <div className="phone-plain bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
           <span className="text-xs text-zinc-500 font-semibold block">
             {t.metricNew}
           </span>
-          <p className="text-4xl font-semibold font-mono text-zinc-950">
+          <p className="text-2xl md:text-4xl font-semibold font-mono text-zinc-950">
             {displayStats?.totalCompletedNew || 0}
           </p>
           <span className="text-xs text-zinc-400 block">2 pt</span>
         </div>
 
-        <div className="bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
+        <div className="phone-plain bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
           <span className="text-xs text-zinc-500 font-semibold block">
             {lang === "zh-Hant" ? "已複習次數" : "Revisions"}
           </span>
-          <p className="text-4xl font-semibold font-mono text-zinc-950">
+          <p className="text-2xl md:text-4xl font-semibold font-mono text-zinc-950">
             {displayStats?.totalCompletedRevision || 0}
           </p>
           <span className="text-xs text-zinc-400 block">1 pt</span>
         </div>
 
-        <div className="bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
+        <div className="phone-plain bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
           <span className="text-xs text-zinc-500 font-semibold block">
             {lang === "zh-Hant" ? "練習次數" : "Practice"}
           </span>
-          <p className="text-4xl font-semibold font-mono text-zinc-950">
+          <p className="text-2xl md:text-4xl font-semibold font-mono text-zinc-950">
             {displayStats?.totalCompletedPractice || 0}
           </p>
           <span className="text-xs text-zinc-400 block">1 pt</span>
         </div>
 
-        <div className="bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
+        <div className="phone-plain bg-white rounded-2xl p-5 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
           <span className="text-xs text-zinc-500 font-semibold block">
             {t.overdue}
           </span>
-          <p className="text-4xl font-semibold font-mono text-zinc-950">
+          <p className="text-2xl md:text-4xl font-semibold font-mono text-zinc-950">
             {displayStats?.overdueCount || 0}
           </p>
           <span className="text-xs text-zinc-400 block">
@@ -200,12 +200,12 @@ export function StatsView({
 
       {/* Question Completion & 1-5 Star Difficulty Breakdown */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-left">
-        <div className="bg-white rounded-2xl p-7 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2 flex flex-col justify-between">
+        <div className="phone-plain bg-white rounded-2xl p-7 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2 flex flex-col justify-between">
           <div>
             <span className="text-xs text-zinc-500 font-semibold block">
               {lang === "zh-Hant" ? "總完成題目數" : "Questions Answered"}
             </span>
-            <p className="text-4xl font-semibold font-mono text-zinc-950 mt-2">
+            <p className="text-2xl md:text-4xl font-semibold font-mono text-zinc-950 mt-2">
               {displayStats?.totalQuestionsAnswered || 0}
             </p>
           </div>
@@ -222,7 +222,7 @@ export function StatsView({
           </div>
         </div>
 
-        <div className="md:col-span-2 bg-white rounded-2xl p-7 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-4">
+        <div className="phone-plain md:col-span-2 bg-white rounded-2xl p-7 border border-zinc-200/75 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-4">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-zinc-500 font-semibold">
               {lang === "zh-Hant"

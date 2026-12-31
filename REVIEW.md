@@ -2,6 +2,11 @@
 
 ## Awaiting review
 
+- [ ] 2026-12-31 手機版重新設計與月曆顏色
+  - **Delivered:** 參考 Noema 重做手機版：首頁改成今天的到期清單；筆記庫與題庫的選單收進「篩選」；閱讀、複習與測驗改成全螢幕，次要功能在「⋯」；返回鍵先關視窗。月曆改成深綠（已完成）、深紅（逾期）、黑（待辦），手機和桌面都是。取捨見 `docs/design/frontend-design.md`。
+  - **Evidence:** `tsc`、`lint`、`build`、`check_docs.py` 通過；瀏覽器用 Vault 副本在 375px 操作過各頁、測驗與返回，在 1280px 比對桌面。**沒有**用真的手機測，包括 Android 返回鍵。
+  - **Review focus:** 首頁與各頁收起來的功能是否順手，有沒有常用的被藏太深。
+
 - [ ] 2026-12-31 Wiki／Synthesis、總做題時間與 `artifacts/`
   - **Delivered:** 筆記庫、閱讀頁與複習卡標示 Wiki 或 Synthesis，讀自筆記檔的 `type`，不改 Nexus-Vault；編輯自己的筆記會保留 `type`。文件搜尋與 Nexus 的搜尋、相關筆記把 Synthesis 的分數乘 1.2；兩邊 `AGENTS.md` 改成先看 Synthesis。統計頁顯示估計的總做題時間（各題型作答數 × 設定的秒數）。Glimpse、Karen、Gemma4Agent 新增 `artifacts/`，只放行 `.md`、`.csv`、`.json`。Nexus 的 Viewer 同步到新版，並在筆記庫與文章標示類型。
   - **Evidence:** 倍數用 16 個問題比過：1.2 時 Synthesis 排第一的從 3 題變 5 題，原本的前五名 80 筆保留 77 筆；1.5 只剩 67 筆。`pytest` 313 項、`tsc`、`lint`、`build`、`check_docs.py` 通過；瀏覽器用 Vault 副本在 375px 與 1280px 看過標示與統計（362 題約 2 小時 22 分）。複習卡上的標示沒有另外打開看，**沒有**用真的手機測。

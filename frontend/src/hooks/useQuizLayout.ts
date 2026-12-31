@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { usePhone } from "./usePhone";
 
 const STORAGE_KEY = "mentorion-quiz-fullscreen";
 
@@ -12,7 +13,10 @@ function savedFullscreen(): boolean {
 
 /** Fullscreen (remembered) and the note beside the questions, which needs the full width. */
 export function useQuizLayout() {
-  const [fullscreen, setFullscreenState] = useState(savedFullscreen);
+  const phone = usePhone();
+  const [saved, setFullscreenState] = useState(savedFullscreen);
+  // A phone has no room for a window inside the page.
+  const fullscreen = phone || saved;
   const [split, setSplitState] = useState(false);
 
   const setFullscreen = (next: boolean) => {
@@ -28,5 +32,5 @@ export function useQuizLayout() {
     setSplitState(next);
     if (next) setFullscreen(true);
   };
-  return { fullscreen, split, setFullscreen, setSplit };
+  return { phone, fullscreen, split, setFullscreen, setSplit };
 }

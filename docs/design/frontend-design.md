@@ -86,6 +86,15 @@
   - **取捨**：原 `App.tsx` 高達 2,482 行且靜態綁定 `recharts` 與 `firebase`，導致首屏主 bundle 達 `1,229.27 kB`（gzip `350.88 kB`）。拆出 `OverviewView`、`CalendarScheduleView`、`NewTaskView`、`StatsView` 並將 8 個頁籤視圖與 `RevisionCardModal` 改為 `React.lazy()` + `<Suspense>`；因 Google Calendar OAuth 仍需 `firebase/auth`，決定保留 `firebase` 依賴但於使用者點擊連接時才動態 `import()`。此舉換得主 JS chunk 降至 **`264.36 kB`（gzip `81.57 kB`，-78.5%）**，代價僅為首次切換懶加載分頁時顯示短暫 spinner。
 - **375px 手機版月曆響應式分流**：
   - **取捨**：桌面版 7 欄月曆格子可容納兩筆任務標題膠囊，但 375px 窄螢幕加上內距後單格寬度不足，曾導致兩位數日期（如 `15`、`28`、`31`）被水平裁切。最終決定在保留「7 欄全月視角」的前提下，於 `sm` 以下改渲染緊湊狀態圓點（`flex sm:hidden`）與 `tabular-nums` 等寬數字，桌面端維持任務膠囊（`hidden sm:block`），不以橫向捲動破壞單頁總覽體驗。
+- **手機版不是縮小的桌面版（2026-12-31，參考 Noema）**：
+  - **原則**：打開後先看到要用的內容，次要功能收起來但一定找得到。768px 以下整頁白底、不加外框，桌面版面不變。
+  - **做法**：首頁換成 `TodayView`（到期清單）；清單頁上方只有標題、搜尋與「篩選」、數量三行（`PhoneListHeader`）；其餘選單進 `PhoneSheet`；閱讀與複習用 `PhoneTopBar` 加「⋯」。複習與測驗固定全螢幕，筆記不再放進內層捲動框。「開始測驗」固定在畫面底部，設定可以不看直接開始。
+  - **和 Noema 不同**：評分按鈕放在筆記最後，不固定在底部，因為筆記是長文，要先讀完才評分。
+  - **代價**：改排程日期、題庫、刪除要多點一下。版面順序不同的地方用 `usePhone()` 分開畫，改這些頁面時手機與桌面都要看。
+  - **返回鍵**：`useBackLayer` 讓每一層視窗各佔一筆瀏覽紀錄，Android 返回鍵因此先關視窗，不會直接離開 App。編輯到一半時返回不會丟掉內容。
+  - **資料讀不到時**：首頁顯示讀取失敗，不能顯示「今天沒有到期的複習」。
+- **月曆的任務顏色**：
+  - 深綠是已完成、深紅是逾期、黑色是還沒到期或今天要做。待辦不全部用紅色，否則未來排好的任務也像出了問題，真正逾期的反而不明顯。選中那天的清單另有「已完成／逾期」文字，不只靠顏色。
 - **TS ESLint 覆蓋與共用工具抽離**：
   - **取捨**：舊版 ESLint 僅檢查 `.js`/`.jsx`，使 TypeScript 專案長期累積 22+ 死碼卻零警告。現已引入 `typescript-eslint` 檢查 `**/*.{ts,tsx}` 並強制 `@typescript-eslint/no-unused-vars` error；為避免中斷既有開發流程，將跨元件已存在的 3 處 `react-hooks/set-state-in-effect` 暫設為 `warn` 留待後續清理。同時抽離 `src/utils/apiError.ts` 與 `src/utils/questionMeta.ts` 消除跨面板重複邏輯。
 - **雙重捲動容器同步歸零與建立筆記原子化切換（`resetWorkspaceScroll` + `await onNoteCreated()`）**：

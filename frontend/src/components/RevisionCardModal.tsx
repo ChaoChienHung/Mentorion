@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   CheckCircle2,
   Clock,
@@ -7,6 +7,7 @@ import {
   Minus,
   Play,
   Plus,
+  RotateCcw,
   SlidersHorizontal,
   Trash2,
   X,
@@ -16,6 +17,7 @@ import type { MentorionLang } from "../i18n";
 import { formatQuizDuration, toLocalDateStr } from "../utils/date";
 import { renderMentorionMarkdown } from "../utils/markdown";
 import { REVIEW_GRADES, reviewGradeHint, reviewGradeLabel, type ReviewGrade } from "../utils/reviewGrades";
+import { opensWithTitle } from "../utils/noteTitle";
 import { getMasteryDotMeta } from "../utils/questionMeta";
 import {
   QuizPanel,
@@ -29,6 +31,8 @@ import { QuizSetupPanel } from "./QuizSetupPanel";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { CustomDatePicker } from "./CustomDatePicker";
 import { FullscreenButton } from "./FullscreenButton";
+import { PhoneSheet, SheetAction } from "./PhoneSheet";
+import { PhoneTopBar } from "./PhoneTopBar";
 import { ModalShell } from "./ModalShell";
 import { useQuizLayout } from "../hooks/useQuizLayout";
 import { useActionNotify } from "../hooks/useActionNotify";
@@ -64,7 +68,8 @@ export function RevisionCardModal({
   const zh = lang === "zh-Hant";
   const { notifySuccess, notifyError } = useActionNotify();
   const [mode, setMode] = useState<"note" | "setup" | "quiz">(initialMode);
-  const { fullscreen, split, setFullscreen, setSplit } = useQuizLayout();
+  const { phone, fullscreen, split, setFullscreen, setSplit } = useQuizLayout();
+  const [moreOpen, setMoreOpen] = useState(false);
   const [scheduleMode, setScheduleMode] = useState<"grade" | "custom">("grade");
   const [customDays, setCustomDays] = useState<number>(7);
   const [rating, setRating] = useState<ReviewGrade>(3);
@@ -321,7 +326,7 @@ export function RevisionCardModal({
   const isStagePattern = note.pattern === "A" || note.pattern === "B";
 
   const renderCompletionFooter = () => (
-    <div className="pt-4 border-t border-zinc-200 space-y-3">
+    <div className="pt-4 max-md:pb-[env(safe-area-inset-bottom)] border-t border-zinc-200 space-y-3">
       {task.type === "practice" ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs text-zinc-500">
@@ -341,7 +346,7 @@ export function RevisionCardModal({
               type="button"
               disabled={submitting}
               onClick={() => void handleCompleteWithGrade()}
-              className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2 max-md:flex-1 max-md:min-h-[46px] max-md:text-sm rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
             >
               {submitting ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
               <span>{zh ? "完成練習" : "Finish"}</span>
@@ -484,7 +489,7 @@ export function RevisionCardModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium cursor-pointer"
+              className="max-md:hidden px-4 py-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium cursor-pointer"
             >
               {zh ? "關閉" : "Close"}
             </button>
@@ -496,7 +501,7 @@ export function RevisionCardModal({
                   ? handleCompleteWithGrade()
                   : handleQuickCompleteDays(customDays))
               }
-              className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2 max-md:flex-1 max-md:min-h-[46px] max-md:text-sm rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
             >
               {submitting ? (
                 <Loader2 size={14} className="animate-spin" />
@@ -519,6 +524,195 @@ export function RevisionCardModal({
     </div>
   );
 
+  const viewTabs = (
+    <div className="inline-flex items-center p-0.5 rounded-xl bg-zinc-200/75 border border-zinc-200">
+              <button
+                type="button"
+                onClick={() => setMode("note")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  mode === "note"
+                    ? "bg-zinc-950 text-white"
+                    : "text-zinc-600 hover:text-zinc-950"
+                }`}
+              >
+                {zh ? "筆記" : "Notes"}
+              </button>
+              <button
+                type="button"
+                disabled={loadingQs || !hasQuestions}
+                onClick={() => setMode(activeQuizSlice.length > 0 ? "quiz" : "setup")}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  !expectedHasQuestions
+                    ? "text-zinc-400 cursor-not-allowed"
+                    : mode !== "note"
+                      ? "bg-zinc-950 text-white cursor-pointer"
+                      : "text-zinc-600 hover:text-zinc-950 cursor-pointer"
+                }`}
+                title={
+                  !expectedHasQuestions
+                    ? zh
+                      ? "尚無題目，請先於題庫新增"
+                      : "No questions available yet"
+                    : zh
+                      ? `測驗（共 ${expectedQuestionCount} 題）`
+                      : `Quiz (${expectedQuestionCount})`
+                }
+              >
+                {showLoadingQs ? (
+                  <Loader2 size={11} className="animate-spin" />
+                ) : !expectedHasQuestions ? (
+                  <Lock size={11} />
+                ) : (
+                  <Play size={11} />
+                )}
+                <span>
+                  {zh ? "測驗" : "Quiz"}
+                  {expectedHasQuestions ? ` (${expectedQuestionCount})` : ""}
+                </span>
+              </button>
+              {mode === "quiz" && (
+                <button
+                  type="button"
+                  aria-pressed={split}
+                  onClick={() => setSplit(!split)}
+                  className={`hidden lg:block px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    split ? "bg-white text-zinc-950 shadow-xs" : "text-zinc-600 hover:text-zinc-950"
+                  }`}
+                >
+                  {zh ? "並排筆記" : "Note beside"}
+                </button>
+              )}
+            </div>
+  );
+  const quizStatus = mode === "quiz" && !quizSubmitted && quizHud && (() => {
+              const remaining =
+                quizHud.timeLimitSeconds !== null
+                  ? quizHud.timeLimitSeconds - quizHud.elapsedSeconds
+                  : null;
+              const isOvertime = remaining !== null && remaining <= 0;
+              const isWarning = remaining !== null && remaining > 0 && remaining <= 60;
+              const timerLabel =
+                remaining !== null
+                  ? isOvertime
+                    ? `${zh ? "超時" : "Over"} +${formatQuizDuration(-remaining)}`
+                    : formatQuizDuration(remaining)
+                  : formatQuizDuration(quizHud.elapsedSeconds);
+              return (
+                <div className="flex items-center justify-center gap-2">
+                  <QuizProgressNav
+                    variant="external"
+                    answeredCount={quizHud.answeredCount}
+                    totalCount={quizHud.totalCount}
+                    items={quizHud.questions}
+                    onJump={(idx) => quizJumpRef.current?.(idx)}
+                    lang={lang}
+                  />
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-mono font-medium ${
+                      isOvertime
+                        ? "border-rose-300 bg-rose-50 text-rose-700"
+                        : isWarning
+                          ? "border-amber-300 bg-amber-50 text-amber-800"
+                          : "border-zinc-200 bg-white text-zinc-700"
+                    }`}
+                    title={
+                      quizHud.totalCount > 0 && quizHud.answeredCount >= quizHud.totalCount
+                        ? zh
+                          ? "已全部作答，停止計時"
+                          : "All answered; timer stopped"
+                        : quizHud.timeLimitSeconds !== null
+                        ? zh
+                          ? "剩餘時間"
+                          : "Time remaining"
+                        : zh
+                          ? "已作答時間"
+                          : "Elapsed time"
+                    }
+                  >
+                    <Clock size={11} />
+                    <span>{timerLabel}</span>
+                  </span>
+                  <button
+                    type="button"
+                    disabled={quizHud.answeredCount === 0 || quizHud.submittingSession}
+                    onClick={() => quizSubmitRef.current?.()}
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[11px] font-medium cursor-pointer transition-colors"
+                  >
+                    {quizHud.submittingSession ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <CheckCircle2 size={12} />
+                    )}
+                    <span>{phone ? (zh ? "交卷" : "Finish") : zh ? "完成本次測驗" : "Finish Session"}</span>
+                  </button>
+                </div>
+              );
+            })();
+  const progressLine = mode === "quiz" && !quizSubmitted && quizHud && (
+            <div className="h-0.5 w-full bg-zinc-200/70">
+              <div
+                className="h-full bg-zinc-950 transition-all duration-300"
+                style={{
+                  width: `${
+                    quizHud.totalCount > 0
+                      ? Math.round((quizHud.answeredCount / quizHud.totalCount) * 100)
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
+          );
+  const scheduleSwitch = task.type === "practice" ? (
+              <span className="px-2.5 py-1 rounded-lg bg-zinc-100 border border-zinc-200 text-[11px] font-mono text-zinc-600">
+                {zh ? "單次練習" : "Practice"}
+              </span>
+            ) : isStagePattern ? (
+              <span className="px-2.5 py-1 rounded-lg bg-zinc-950 text-white text-[11px] font-medium">
+                {patternLabel}
+              </span>
+            ) : (
+              <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-200/75 border border-zinc-200">
+                <button
+                  type="button"
+                  onClick={() => setScheduleMode("grade")}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                    scheduleMode === "grade"
+                      ? "bg-zinc-950 text-white"
+                      : "text-zinc-600 hover:text-zinc-950"
+                  }`}
+                >
+                  {patternLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScheduleMode("custom")}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                    scheduleMode === "custom"
+                      ? "bg-zinc-950 text-white"
+                      : "text-zinc-600 hover:text-zinc-950"
+                  }`}
+                >
+                  {zh ? "指定" : "Custom"}
+                </button>
+              </div>
+            );
+  const stepLabel =
+    task.revision_number === 0
+      ? zh
+        ? "首次學習"
+        : "First study"
+      : zh
+        ? `第 ${task.revision_number} 次複習`
+        : `Review #${task.revision_number}`;
+  const backToSetup = () => {
+    setActiveQuizSlice([]);
+    setQuizSubmitted(false);
+    setQuizHud(null);
+    setMode("setup");
+  };
+  // Leaving the quiz for the note keeps the answers.
+  const goBack = () => (mode === "note" ? onClose() : setMode("note"));
+
   return (
     <>
       <ModalShell
@@ -526,9 +720,10 @@ export function RevisionCardModal({
         tier="base"
         scrollBackdrop
         fullBleed={fullscreen}
-        closeOnEscape={fullscreen}
+        closeOnEscape={fullscreen && !phone && !deleteDialogOpen}
         closeOnBackdrop={false}
         onClose={() => setFullscreen(false)}
+        onBack={goBack}
         backdropClassName="fixed inset-0 z-[60] overflow-y-auto bg-black/50 backdrop-blur-xs"
       >
         <div
@@ -537,6 +732,27 @@ export function RevisionCardModal({
             fullscreen ? "min-h-dvh" : "rounded-2xl shadow-2xl border border-zinc-200 max-w-3xl my-auto"
           }`}
         >
+        {phone ? (
+          <>
+            <PhoneTopBar
+              lang={lang}
+              onBack={goBack}
+              onMore={() => setMoreOpen(true)}
+              below={progressLine}
+            >
+              {quizStatus || viewTabs}
+            </PhoneTopBar>
+            {mode === "note" && (
+              <div className="px-5 pt-5">
+                <h3 className="text-[22px] font-bold font-display leading-snug">{task.note_title}</h3>
+                <p className="mt-1.5 truncate text-xs text-zinc-500">
+                  {[stepLabel, masteryMeta.label, tagText(task.note_tags, lang, tagLabel(UNTAGGED_KEY, lang))].join(" · ")}
+                </p>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
         {/* Header */}
         <div className="flex justify-between items-start gap-4 px-6 py-5 border-b border-zinc-200">
           <div className="space-y-2 min-w-0 flex-1">
@@ -636,167 +852,10 @@ export function RevisionCardModal({
         {/* Compact Segmented View Tabs (Note vs Quiz) + Centered Quiz HUD + Schedule Mode + Delete */}
         <div className="sticky top-0 z-20 bg-zinc-50/95 backdrop-blur-md border-b border-zinc-200">
           <div className="px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-            {/* Clean Segmented View Switcher */}
-            <div className="inline-flex items-center p-0.5 rounded-xl bg-zinc-200/75 border border-zinc-200">
-              <button
-                type="button"
-                onClick={() => setMode("note")}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                  mode === "note"
-                    ? "bg-zinc-950 text-white"
-                    : "text-zinc-600 hover:text-zinc-950"
-                }`}
-              >
-                {zh ? "筆記" : "Notes"}
-              </button>
-              <button
-                type="button"
-                disabled={loadingQs || !hasQuestions}
-                onClick={() => setMode(activeQuizSlice.length > 0 ? "quiz" : "setup")}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                  !expectedHasQuestions
-                    ? "text-zinc-400 cursor-not-allowed"
-                    : mode !== "note"
-                      ? "bg-zinc-950 text-white cursor-pointer"
-                      : "text-zinc-600 hover:text-zinc-950 cursor-pointer"
-                }`}
-                title={
-                  !expectedHasQuestions
-                    ? zh
-                      ? "尚無題目，請先於題庫新增"
-                      : "No questions available yet"
-                    : zh
-                      ? `測驗（共 ${expectedQuestionCount} 題）`
-                      : `Quiz (${expectedQuestionCount})`
-                }
-              >
-                {showLoadingQs ? (
-                  <Loader2 size={11} className="animate-spin" />
-                ) : !expectedHasQuestions ? (
-                  <Lock size={11} />
-                ) : (
-                  <Play size={11} />
-                )}
-                <span>
-                  {zh ? "測驗" : "Quiz"}
-                  {expectedHasQuestions ? ` (${expectedQuestionCount})` : ""}
-                </span>
-              </button>
-              {mode === "quiz" && (
-                <button
-                  type="button"
-                  aria-pressed={split}
-                  onClick={() => setSplit(!split)}
-                  className={`hidden lg:block px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                    split ? "bg-white text-zinc-950 shadow-xs" : "text-zinc-600 hover:text-zinc-950"
-                  }`}
-                >
-                  {zh ? "並排筆記" : "Note beside"}
-                </button>
-              )}
-            </div>
-
-            {mode === "quiz" && !quizSubmitted && quizHud && (() => {
-              const remaining =
-                quizHud.timeLimitSeconds !== null
-                  ? quizHud.timeLimitSeconds - quizHud.elapsedSeconds
-                  : null;
-              const isOvertime = remaining !== null && remaining <= 0;
-              const isWarning = remaining !== null && remaining > 0 && remaining <= 60;
-              const timerLabel =
-                remaining !== null
-                  ? isOvertime
-                    ? `${zh ? "超時" : "Over"} +${formatQuizDuration(-remaining)}`
-                    : formatQuizDuration(remaining)
-                  : formatQuizDuration(quizHud.elapsedSeconds);
-              return (
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <QuizProgressNav
-                    variant="external"
-                    answeredCount={quizHud.answeredCount}
-                    totalCount={quizHud.totalCount}
-                    items={quizHud.questions}
-                    onJump={(idx) => quizJumpRef.current?.(idx)}
-                    lang={lang}
-                  />
-                  <span
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-mono font-medium ${
-                      isOvertime
-                        ? "border-rose-300 bg-rose-50 text-rose-700"
-                        : isWarning
-                          ? "border-amber-300 bg-amber-50 text-amber-800"
-                          : "border-zinc-200 bg-white text-zinc-700"
-                    }`}
-                    title={
-                      quizHud.totalCount > 0 && quizHud.answeredCount >= quizHud.totalCount
-                        ? zh
-                          ? "已全部作答，停止計時"
-                          : "All answered; timer stopped"
-                        : quizHud.timeLimitSeconds !== null
-                        ? zh
-                          ? "剩餘時間"
-                          : "Time remaining"
-                        : zh
-                          ? "已作答時間"
-                          : "Elapsed time"
-                    }
-                  >
-                    <Clock size={11} />
-                    <span>{timerLabel}</span>
-                  </span>
-                  <button
-                    type="button"
-                    disabled={quizHud.answeredCount === 0 || quizHud.submittingSession}
-                    onClick={() => quizSubmitRef.current?.()}
-                    className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[11px] font-medium cursor-pointer transition-colors"
-                  >
-                    {quizHud.submittingSession ? (
-                      <Loader2 size={12} className="animate-spin" />
-                    ) : (
-                      <CheckCircle2 size={12} />
-                    )}
-                    <span>{zh ? "完成本次測驗" : "Finish Session"}</span>
-                  </button>
-                </div>
-              );
-            })()}
-
+            {viewTabs}
+            {quizStatus}
             <div className="flex flex-wrap items-center gap-1.5">
-            {/* Schedule Mode Switch: Pattern C allows Custom; Pattern A/B show stage badge only */}
-            {task.type === "practice" ? (
-              <span className="px-2.5 py-1 rounded-lg bg-zinc-100 border border-zinc-200 text-[11px] font-mono text-zinc-600">
-                {zh ? "單次練習" : "Practice"}
-              </span>
-            ) : isStagePattern ? (
-              <span className="px-2.5 py-1 rounded-lg bg-zinc-950 text-white text-[11px] font-medium">
-                {patternLabel}
-              </span>
-            ) : (
-              <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-200/75 border border-zinc-200">
-                <button
-                  type="button"
-                  onClick={() => setScheduleMode("grade")}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                    scheduleMode === "grade"
-                      ? "bg-zinc-950 text-white"
-                      : "text-zinc-600 hover:text-zinc-950"
-                  }`}
-                >
-                  {patternLabel}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScheduleMode("custom")}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                    scheduleMode === "custom"
-                      ? "bg-zinc-950 text-white"
-                      : "text-zinc-600 hover:text-zinc-950"
-                  }`}
-                >
-                  {zh ? "指定" : "Custom"}
-                </button>
-              </div>
-            )}
+            {scheduleSwitch}
 
             <button
               type="button"
@@ -817,21 +876,10 @@ export function RevisionCardModal({
             </button>
           </div>
           </div>
-          {mode === "quiz" && !quizSubmitted && quizHud && (
-            <div className="h-0.5 w-full bg-zinc-200/70">
-              <div
-                className="h-full bg-zinc-950 transition-all duration-300"
-                style={{
-                  width: `${
-                    quizHud.totalCount > 0
-                      ? Math.round((quizHud.answeredCount / quizHud.totalCount) * 100)
-                      : 0
-                  }%`,
-                }}
-              />
-            </div>
-          )}
+          {progressLine}
         </div>
+          </>
+        )}
 
         {errorMsg && (
           <div className="mx-6 mt-4 px-4 py-2.5 rounded-xl border border-zinc-300 bg-zinc-100 text-xs text-zinc-800">
@@ -841,13 +889,18 @@ export function RevisionCardModal({
 
         {/* STAGE 1: NOTE CONTENT (Unified Markdown + KaTeX Renderer) + Direct Rating Bar */}
         {/* Hidden instead of removed, so the reading position survives a look at the quiz */}
-          <div className={mode === "note" ? "px-6 py-5 space-y-5 max-w-4xl mx-auto" : "hidden"}>
+          <div className={mode === "note" ? "px-5 md:px-6 py-3 md:py-5 space-y-5 max-w-4xl mx-auto" : "hidden"}>
             <div
               className={
                 fullscreen ? "py-2" : "bg-zinc-50/70 border border-zinc-200 rounded-xl px-6 py-5 max-h-[44vh] overflow-y-auto"
               }
             >
-              <NoteProse noteId={note.id} html={renderedNoteHtml} lang={lang} />
+              <NoteProse
+                noteId={note.id}
+                html={renderedNoteHtml}
+                lang={lang}
+                className={phone && opensWithTitle(note.content, task.note_title) ? "hide-title" : undefined}
+              />
             </div>
 
             {/* Direct Completion Bar (Four-level Grade OR Custom Interval) */}
@@ -856,8 +909,8 @@ export function RevisionCardModal({
 
         {/* STAGE 2: UNIFIED QUIZ SETUP GATE */}
         {mode === "setup" && (
-          <div className="px-6 py-6 space-y-5 max-w-4xl mx-auto">
-            <div className="flex items-center justify-between">
+          <div className="px-5 md:px-6 pt-5 md:py-6 space-y-5 max-w-4xl mx-auto">
+            <div className="max-md:hidden flex items-center justify-between">
               <button
                 type="button"
                 onClick={() => setMode("note")}
@@ -886,16 +939,11 @@ export function RevisionCardModal({
         {/* STAGE 3: ACTIVE RECALL QUIZ + GRADED COMPLETION (kept mounted across Note switches) */}
         {activeQuizSlice.length > 0 && (
           <div className={mode === "quiz" ? (split ? "lg:grid lg:grid-cols-2" : "max-w-4xl mx-auto") : "hidden"}>
-          <div className="min-w-0 px-6 pb-6 space-y-5">
-            <div className="pt-4 flex items-center justify-between">
+          <div className="min-w-0 px-5 md:px-6 max-md:pt-4 pb-6 space-y-5">
+            <div className="max-md:hidden pt-4 flex items-center justify-between">
               <button
                 type="button"
-                onClick={() => {
-                  setActiveQuizSlice([]);
-                  setQuizSubmitted(false);
-                  setQuizHud(null);
-                  setMode("setup");
-                }}
+                onClick={backToSetup}
                 className="text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer"
               >
                 ← {zh ? "返回題目設定" : "Back to Quiz Setup"}
@@ -942,9 +990,83 @@ export function RevisionCardModal({
           </div>
         )}
 
-        {/* CUSTOM MONOCHROME 3-MODE DELETE DIALOG (Zero native window.confirm) */}
-        {deleteDialogOpen && (
-          <div className="absolute inset-0 z-20 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
+        </div>
+      </ModalShell>
+
+      <PhoneSheet
+        open={phone && moreOpen}
+        onClose={() => setMoreOpen(false)}
+        title={zh ? "這次複習" : "This review"}
+        lang={lang}
+      >
+        <dl className="space-y-3 pb-3 text-sm">
+          {(
+            [
+              [
+                task.is_completed ? (zh ? "完成日期" : "Completed") : zh ? "本次排程" : "Scheduled",
+                task.is_completed ? (
+                  (task.completed_at || task.scheduled_date).slice(0, 10)
+                ) : onRescheduleTask ? (
+                  <CustomDatePicker
+                    variant="inline"
+                    value={task.scheduled_date}
+                    disabled={savingDate}
+                    onChange={(val) => void handleDateChange(val)}
+                    lang={lang}
+                    ariaLabel={zh ? "修改排程日期" : "Change scheduled date"}
+                  />
+                ) : (
+                  task.scheduled_date
+                ),
+              ],
+              task.is_completed
+                ? [zh ? "下次排程" : "Next", nextScheduledDisplay]
+                : [zh ? "上次複習" : "Last reviewed", lastReviewedDisplay],
+              [zh ? "系列累計完成" : "Series done", seriesCompletedCount],
+              [zh ? "間隔" : "Interval", `${task.interval_days || note.interval_days || 0}d`],
+              [zh ? "排程方式" : "Scheduling", scheduleSwitch],
+            ] as [string, ReactNode][]
+          ).map(([label, value]) => (
+            <div key={label} className="flex min-h-8 items-center justify-between gap-4">
+              <dt className="text-zinc-500">{label}</dt>
+              <dd className="font-medium">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="border-t border-zinc-200 pt-2">
+          {mode === "quiz" && (
+            <SheetAction
+              icon={<RotateCcw size={17} />}
+              label={zh ? "重新選題" : "Choose questions again"}
+              onClick={() => {
+                setMoreOpen(false);
+                backToSetup();
+              }}
+            />
+          )}
+          <SheetAction
+            icon={<SlidersHorizontal size={17} />}
+            label={zh ? "題庫" : "Question bank"}
+            detail={String(expectedQuestionCount)}
+            onClick={() => {
+              setMoreOpen(false);
+              setQuestionManagerOpen(true);
+            }}
+          />
+          <SheetAction
+            danger
+            icon={<Trash2 size={17} />}
+            label={zh ? "刪除排程" : "Delete schedule"}
+            onClick={() => {
+              setMoreOpen(false);
+              setDeleteDialogOpen(true);
+            }}
+          />
+        </div>
+      </PhoneSheet>
+
+      {deleteDialogOpen && (
+          <ModalShell open tier="nested" dismissDisabled={!!deletingScope} onClose={() => setDeleteDialogOpen(false)}>
             <div className="bg-white border border-zinc-200 rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4">
               <div className="flex items-start justify-between gap-2">
                 <div>
@@ -1026,10 +1148,8 @@ export function RevisionCardModal({
                 </button>
               </div>
             </div>
-          </div>
-        )}
-        </div>
-      </ModalShell>
+          </ModalShell>
+      )}
 
       {questionManagerOpen && (
         <QuestionBankManagerModal

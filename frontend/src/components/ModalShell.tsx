@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useBackLayer } from "../hooks/useBackLayer";
 
 export type ModalTier = "base" | "nested" | "confirm";
 
@@ -16,6 +17,8 @@ export interface ModalShellProps {
   fullBleed?: boolean;
   ariaLabelledBy?: string;
   backdropClassName?: string;
+  /** The phone's Back button; `onClose` when left out. */
+  onBack?: () => void;
 }
 
 const TIER_Z_CLASS: Record<ModalTier, string> = {
@@ -36,7 +39,11 @@ export function ModalShell({
   fullBleed = false,
   ariaLabelledBy,
   backdropClassName,
+  onBack = onClose,
 }: ModalShellProps) {
+  useBackLayer(open, () => {
+    if (!dismissDisabled) onBack();
+  });
   useEffect(() => {
     if (!open || !closeOnEscape) return;
     const handleKeyDown = (e: KeyboardEvent) => {

@@ -29,6 +29,14 @@ export interface CalendarScheduleViewProps {
   onGoToAddTask: () => void;
 }
 
+type TaskState = "done" | "overdue" | "todo";
+const DOT_CLASS: Record<TaskState, string> = { done: "bg-emerald-700", overdue: "bg-rose-700", todo: "bg-zinc-900" };
+const PILL_CLASS: Record<TaskState, string> = {
+  done: "bg-emerald-50 text-emerald-800 border-emerald-200 line-through",
+  overdue: "bg-rose-50 text-rose-800 border-rose-200",
+  todo: "bg-zinc-100 text-zinc-900 border-zinc-200",
+};
+
 export function CalendarScheduleView({
   tasks,
   currentCalendarDate,
@@ -46,21 +54,23 @@ export function CalendarScheduleView({
   onUncompleteTask,
   onGoToAddTask,
 }: CalendarScheduleViewProps) {
+  const today = toLocalDateStr();
+  const stateOf = (t: Task): TaskState => (t.is_completed ? "done" : t.scheduled_date < today ? "overdue" : "todo");
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 text-left mentorion-view-enter" id="view-calendar">
       {/* Left Column Calendar Grid */}
-      <div className="lg:col-span-2 bg-white rounded-3xl border border-zinc-200/75 p-3.5 sm:p-6 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-4 sm:space-y-6">
+      <div className="phone-plain lg:col-span-2 bg-white rounded-3xl border border-zinc-200/75 p-3.5 sm:p-6 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-4 sm:space-y-6">
         {/* Header Controls */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center space-x-3">
-            <div className="p-2.5 bg-zinc-100 text-zinc-900 border border-zinc-200/75 rounded-xl">
+            <div className="max-md:hidden p-2.5 bg-zinc-100 text-zinc-900 border border-zinc-200/75 rounded-xl">
               <CalendarIcon size={18} />
             </div>
             <div>
-              <h3 className="font-bold text-zinc-900 text-sm font-display">
+              <h3 className="font-bold text-zinc-900 text-sm max-md:text-2xl font-display">
                 {currentCalendarDate.toLocaleString("zh-TW", { year: "numeric", month: "long" })}
               </h3>
-              <span className="text-[10px] text-zinc-400 font-semibold uppercase tracking-wider block">
+              <span className="max-md:hidden text-[10px] text-zinc-400 font-semibold uppercase tracking-wider block">
                 Interactive Review Schedule
               </span>
             </div>
@@ -124,16 +134,17 @@ export function CalendarScheduleView({
             const isSelected = selectedDateStr === dateStr;
             const isToday = dateStr === toLocalDateStr();
 
-            const allDone = dateTasks.length > 0 && dateTasks.every((t) => t.is_completed);
             const visibleDayTasks = hideCompleted ? dateTasks.filter((t) => !t.is_completed) : dateTasks;
             const hasTasks = visibleDayTasks.length > 0;
+            // Unfinished tasks sort first, so the first one speaks for the day.
+            const dayState = hasTasks ? stateOf(visibleDayTasks[0]) : "todo";
 
             return (
               <button
                 type="button"
                 key={idx}
                 onClick={() => onSelectDateStr(dateStr)}
-                className={`min-h-[58px] sm:min-h-[96px] min-w-0 w-full overflow-hidden p-1 sm:p-2.5 rounded-xl sm:rounded-2xl border flex flex-col justify-between items-stretch text-left transition-all cursor-pointer ${
+                className={`min-h-[50px] sm:min-h-[96px] min-w-0 w-full overflow-hidden p-1 sm:p-2.5 rounded-xl sm:rounded-2xl border flex flex-col justify-between items-stretch text-left transition-all cursor-pointer ${
                   isSelected
                     ? "border-zinc-950 bg-zinc-50 ring-1 ring-zinc-950"
                     : "border-zinc-200/80 hover:border-zinc-400 hover:bg-zinc-50"
@@ -157,7 +168,7 @@ export function CalendarScheduleView({
                   {hasTasks && (
                     <span
                       className={`hidden sm:inline-block w-2 h-2 rounded-full shrink-0 ${
-                        allDone ? "bg-zinc-950" : "bg-zinc-400"
+                        DOT_CLASS[dayState]
                       }`}
                     />
                   )}
@@ -169,9 +180,7 @@ export function CalendarScheduleView({
                     <div
                       key={tid}
                       className={`w-full min-w-0 px-1.5 py-0.5 rounded truncate border ${
-                        t.is_completed
-                          ? "bg-zinc-100 text-zinc-400 border-zinc-200 line-through"
-                          : "bg-zinc-100 text-zinc-900 border-zinc-200"
+                        PILL_CLASS[stateOf(t)]
                       }`}
                     >
                       {t.note_title}
@@ -190,7 +199,7 @@ export function CalendarScheduleView({
                     <span
                       key={tid}
                       className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        t.is_completed ? "bg-zinc-300" : "bg-zinc-900"
+                        DOT_CLASS[stateOf(t)]
                       }`}
                     />
                   ))}
@@ -206,7 +215,7 @@ export function CalendarScheduleView({
 
       {/* Right Column: Daily Schedule Details & Complete checklist */}
       <div className="space-y-6">
-        <div className="bg-white rounded-3xl border border-zinc-200/75 p-6 sm:p-7 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-5">
+        <div className="phone-plain bg-white rounded-3xl border border-zinc-200/75 p-6 sm:p-7 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-5">
           <div className="flex flex-wrap justify-between items-center gap-3 border-b border-zinc-200/80 pb-4">
             <div className="min-w-[9rem]">
               <h4 className="font-bold text-zinc-950 text-base">
@@ -244,7 +253,7 @@ export function CalendarScheduleView({
           </div>
 
           {/* Daily schedule items list */}
-          <div className="space-y-3 max-h-[420px] overflow-y-auto">
+          <div className="space-y-3 md:max-h-[420px] md:overflow-y-auto">
             {selectedDateTasks.length > 0 ? (
               selectedDateTasks.map((t) => (
                 <div
@@ -264,6 +273,12 @@ export function CalendarScheduleView({
                         <span className="px-2 py-0.5 rounded text-[11px] font-semibold uppercase bg-zinc-100 text-zinc-800">
                           {t.type === "new" ? "New" : t.type === "practice" ? "Practice" : `Revision #${t.revision_number}`}
                         </span>
+                        {stateOf(t) === "overdue" && (
+                          <span className="text-xs font-medium text-rose-700">{lang === "zh-Hant" ? "逾期" : "Overdue"}</span>
+                        )}
+                        {stateOf(t) === "done" && (
+                          <span className="text-xs font-medium text-emerald-800">{lang === "zh-Hant" ? "已完成" : "Done"}</span>
+                        )}
                         <span className="text-xs text-zinc-500 font-medium">
                           {tagText(t.note_tags, lang)}
                         </span>
@@ -281,7 +296,7 @@ export function CalendarScheduleView({
                       <button
                         type="button"
                         onClick={() => onUncompleteTask(t.id)}
-                        className="p-1.5 shrink-0 text-white bg-zinc-950 rounded-lg hover:bg-zinc-700 transition-colors cursor-pointer"
+                        className="p-1.5 shrink-0 text-white bg-emerald-800 rounded-lg hover:bg-emerald-900 transition-colors cursor-pointer"
                         title="取消完成"
                       >
                         <Check size={14} />
@@ -306,7 +321,7 @@ export function CalendarScheduleView({
                 <button
                   type="button"
                   onClick={onGoToAddTask}
-                  className="text-zinc-900 font-semibold hover:underline cursor-pointer"
+                  className="text-zinc-900 font-semibold hover:underline cursor-pointer max-md:min-h-11"
                 >
                   + 新增今日任務
                 </button>

@@ -4,6 +4,7 @@ import { Check, CheckCircle2, Clock, Loader2, Lock, SlidersHorizontal, Sparkles,
 import { useToast } from "../context/toastContext";
 import { useDelayedLoading } from "../hooks/useDelayedLoading";
 import type { Note, QuestionMasteryItem, QuizQuestion } from "../types";
+import { usePhone } from "../hooks/usePhone";
 import type { MentorionLang } from "../i18n";
 import { formatQuizDuration, toLocalDateStr } from "../utils/date";
 import { getMasteryDotMeta, getQuestionTypeLabel } from "../utils/questionMeta";
@@ -132,6 +133,7 @@ export function QuizPanel({
   onBackToSetup,
   onClose,
 }: QuizPanelProps) {
+  const phone = usePhone();
   const zh = lang === "zh-Hant";
   const { showToast } = useToast();
   const paceTargets = usePaceTargets();
@@ -887,19 +889,19 @@ export function QuizPanel({
                   : formatQuizDuration(remaining)
                 : formatQuizDuration(elapsedSeconds);
             return (
-              <div className="sticky top-0 z-20 -mx-1 rounded-xl border border-zinc-200/90 bg-white/95 backdrop-blur-md shadow-[0_6px_20px_-12px_rgba(15,23,42,0.14)]">
-                <div className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="sticky top-0 z-20 -mx-1 max-md:-mx-4 rounded-xl border max-md:rounded-none max-md:border-x-0 max-md:border-t-0 max-md:shadow-none border-zinc-200/90 bg-white/95 backdrop-blur-md shadow-[0_6px_20px_-12px_rgba(15,23,42,0.14)]">
+                <div className="px-3.5 py-2 flex md:flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     {!initialQuestions ? (
                       <button
                         type="button"
                         onClick={() => handleRequestLeave("setup")}
-                        className="text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer"
+                        className="text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer max-md:min-h-10"
                       >
-                        ← {zh ? "返回題目設定" : "Back to Setup"}
+                        ← {phone ? (zh ? "設定" : "Setup") : zh ? "返回題目設定" : "Back to Setup"}
                       </button>
                     ) : (
-                      <span className="text-xs font-mono text-zinc-400">
+                      <span className="max-md:hidden text-xs font-mono text-zinc-400">
                         {zh ? `共 ${totalCount} 題` : `${totalCount} qs`}
                       </span>
                     )}
@@ -952,7 +954,7 @@ export function QuizPanel({
                     ) : (
                       <CheckCircle2 size={13} />
                     )}
-                    <span>{zh ? "完成本次測驗" : "Finish Session"}</span>
+                    <span>{phone ? (zh ? "交卷" : "Finish") : zh ? "完成本次測驗" : "Finish Session"}</span>
                   </button>
                 </div>
                 <div className="h-0.5 w-full bg-zinc-100 rounded-b-xl overflow-hidden">
@@ -1028,7 +1030,7 @@ export function QuizPanel({
                 ref={(el) => {
                   questionRefs.current[idx] = el;
                 }}
-                className={`rounded-xl border p-5 space-y-4 scroll-mt-28 transition-all ${
+                className={`rounded-xl border p-5 max-md:rounded-none max-md:border-x-0 max-md:border-t-0 max-md:bg-transparent max-md:px-0 max-md:pt-2 max-md:pb-6 space-y-4 scroll-mt-28 transition-all ${
                   highlightedIdx === idx
                     ? "border-zinc-400 bg-white ring-2 ring-zinc-900/20"
                     : "border-zinc-200 bg-zinc-50/70"
@@ -1083,7 +1085,7 @@ export function QuizPanel({
                       return null;
                     })()}
                     {q.owner_note_pattern && (
-                      <span className="px-1.5 py-0.5 rounded border border-zinc-200 bg-white text-zinc-600">
+                      <span className="max-md:hidden px-1.5 py-0.5 rounded border border-zinc-200 bg-white text-zinc-600">
                         {q.owner_note_pattern === "A"
                           ? "2ⁿ"
                           : q.owner_note_pattern === "B"
@@ -1100,7 +1102,7 @@ export function QuizPanel({
                       <span className={`w-2 h-2 rounded-full shrink-0 ${masteryMeta.dotClass}`} />
                       <span>{masteryMeta.label}</span>
                     </span>
-                    <CopyIdButton id={q.id} lang={lang} />
+                    {!phone && <CopyIdButton id={q.id} lang={lang} />}
                   </div>
                 </div>
 

@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { useAuth } from "./context/AuthContext";
 import { useActionNotify } from "./hooks/useActionNotify";
+import { useBackLayer } from "./hooks/useBackLayer";
+import { usePhone } from "./hooks/usePhone";
 import { ModalShell } from "./components/ModalShell";
 import {
   DailyModeBanner,
@@ -26,6 +28,7 @@ import {
 } from "./components/DailyModePanel";
 import { MobileNav } from "./components/MobileNav";
 import { OfflineStatusBar } from "./components/OfflineStatusBar";
+import { TodayView } from "./components/TodayView";
 import { HelpModal } from "./components/HelpModal";
 import { QuickNotes } from "./components/QuickNotes";
 import { SettingsModal } from "./components/SettingsModal";
@@ -93,6 +96,7 @@ function ViewLoadingFallback() {
 }
 
 export default function App() {
+  const phone = usePhone();
   const { token } = useAuth();
 
   // Custom fetch wrapper injecting Bearer token if present (local single-user mode by default)
@@ -222,6 +226,8 @@ export default function App() {
   const [newTaskFirstDate, setNewTaskFirstDate] = useState(toLocalDateStr());
 
   // Fetch study & schedule data
+  // Until then an empty list does not mean "nothing due".
+  const [tasksLoaded, setTasksLoaded] = useState(false);
   const fetchData = useCallback(async () => {
     try {
       const [notesRes, tasksRes, statsRes, dailyModeRes, tagsRes] = await Promise.all([
@@ -234,7 +240,10 @@ export default function App() {
 
       if (tagsRes) setTagCatalog(tagsRes as TagCatalog);
       if (Array.isArray(notesRes)) setNotes(notesRes);
-      if (Array.isArray(tasksRes)) setTasks(tasksRes);
+      if (Array.isArray(tasksRes)) {
+        setTasks(tasksRes);
+        setTasksLoaded(true);
+      }
       if (statsRes && !statsRes.error) setStats(statsRes);
       if (dailyModeRes && dailyModeRes.phase) setDailyMode(dailyModeRes as DailyModeStatus);
     } catch (err) {
@@ -592,6 +601,12 @@ export default function App() {
   }, [tasks, selectedDateStr, hideCompleted]);
 
   const pendingTasksCount = useMemo(() => tasks.filter((tk) => !tk.is_completed).length, [tasks]);
+  const dueTasksCount = useMemo(() => {
+    const today = toLocalDateStr();
+    return tasks.filter((tk) => !tk.is_completed && !tk.is_archived && tk.scheduled_date <= today).length;
+  }, [tasks]);
+  useBackLayer(activeTab !== "cover", () => setActiveTab("cover"));
+  useBackLayer(mobileMenuOpen, () => setMobileMenuOpen(false));
 
   return (
     <div className="min-h-screen md:h-screen md:overflow-hidden bg-[#f7f7f8] text-[#111827] flex flex-col md:flex-row font-sans" id="applet-root">
@@ -640,7 +655,7 @@ export default function App() {
         <nav className="p-4 md:py-3 flex-1 space-y-1.5 md:space-y-1 md:overflow-y-auto">
           <button
             onClick={() => setActiveTab("cover")}
-            className={`w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
+            className={`max-md:hidden w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
               activeTab === "cover"
                 ? "bg-white text-zinc-900 shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
@@ -652,7 +667,7 @@ export default function App() {
 
           <button
             onClick={() => setActiveTab("reading")}
-            className={`w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
+            className={`max-md:hidden w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
               activeTab === "reading"
                 ? "bg-white text-zinc-900 shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
@@ -682,7 +697,7 @@ export default function App() {
               setActiveTab("calendar");
               setSelectedDateStr(toLocalDateStr());
             }}
-            className={`w-full flex items-center justify-between px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
+            className={`max-md:hidden w-full flex items-center justify-between px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
               activeTab === "calendar"
                 ? "bg-white text-zinc-900 shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
@@ -701,7 +716,7 @@ export default function App() {
 
           <button
             onClick={() => setActiveTab("interleaved")}
-            className={`w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
+            className={`max-md:hidden w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
               activeTab === "interleaved"
                 ? "bg-white text-zinc-900 shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
@@ -913,7 +928,7 @@ export default function App() {
       <MobileNav
         activeTab={activeTab}
         menuOpen={mobileMenuOpen}
-        pendingCount={pendingTasksCount}
+        dueCount={dueTasksCount}
         lang={lang}
         onSelectTab={(tab) => {
           setMobileMenuOpen(false);
@@ -928,7 +943,7 @@ export default function App() {
         <OfflineStatusBar lang={lang} onOpenSettings={() => setSettingsOpen(true)} />
         <div
           id={WORKSPACE_SCROLL_CONTAINER_ID}
-          className="flex-1 overflow-y-auto [overflow-anchor:none]"
+          className="flex-1 max-md:overflow-x-clip md:overflow-y-auto [overflow-anchor:none]"
         >
           {loading ? (
             <div className="p-4 sm:p-8 md:p-12 flex flex-col items-center justify-center h-96 text-zinc-400">
@@ -936,11 +951,27 @@ export default function App() {
               <p className="text-xs tracking-wide">Loading Mentorion...</p>
             </div>
           ) : (
-            <div className="p-4 sm:p-8 md:p-12">
-              <DailyModeBanner status={dailyMode} lang={lang} onScheduleOn={scheduleNewTaskOn} />
+            <div className="p-4 max-md:pt-[max(1rem,env(safe-area-inset-top))] md:p-12">
+              {(!phone || activeTab === "cover") && (
+                <DailyModeBanner status={dailyMode} lang={lang} onScheduleOn={scheduleNewTaskOn} />
+              )}
 
               <Suspense fallback={<ViewLoadingFallback />}>
-                {activeTab === "cover" && (
+                {activeTab === "cover" && phone && (
+                  <TodayView
+                    loaded={tasksLoaded}
+                    onRetry={() => void fetchData()}
+                    tasks={tasks}
+                    stats={stats}
+                    lang={lang}
+                    onOpenTask={(task) => {
+                      setRevisionCardInitialMode("note");
+                      setActiveRevisionCardTask(task);
+                    }}
+                    onNavigateTab={setActiveTab}
+                  />
+                )}
+                {activeTab === "cover" && !phone && (
                   <OverviewView
                     notesCount={notes.length}
                     pendingTasksCount={pendingTasksCount}

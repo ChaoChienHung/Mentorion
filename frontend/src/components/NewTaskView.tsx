@@ -130,18 +130,18 @@ export function NewTaskView({
 
   return (
     <div
-      className="max-w-3xl mx-auto bg-white rounded-3xl border border-zinc-200/75 p-6 sm:p-9 shadow-[0_1px_3px_rgba(15,23,42,0.04)] text-left space-y-7 mentorion-view-enter"
+      className="phone-plain max-w-3xl mx-auto bg-white rounded-3xl border border-zinc-200/75 p-6 sm:p-9 shadow-[0_1px_3px_rgba(15,23,42,0.04)] text-left space-y-7 mentorion-view-enter"
       id="view-add-task"
     >
       <div className="flex items-center gap-4 border-b border-zinc-200/80 pb-5">
-        <div className="p-3 bg-zinc-100 text-zinc-900 rounded-xl">
+        <div className="max-md:hidden p-3 bg-zinc-100 text-zinc-900 rounded-xl">
           <PlusCircle size={22} />
         </div>
         <div>
           <h3 className="font-bold text-zinc-950 text-xl font-display">
             {lang === "zh-Hant" ? "從筆記庫排定複習計畫" : "Schedule Review from Library"}
           </h3>
-          <p className="text-xs text-zinc-400 uppercase font-mono tracking-wider mt-0.5">
+          <p className="max-md:hidden text-xs text-zinc-400 uppercase font-mono tracking-wider mt-0.5">
             Schedule Study Trajectory
           </p>
         </div>

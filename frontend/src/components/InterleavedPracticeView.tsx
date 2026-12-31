@@ -15,6 +15,8 @@ import { useDelayedLoading } from "../hooks/useDelayedLoading";
 import { FullscreenButton } from "./FullscreenButton";
 import { useQuizLayout } from "../hooks/useQuizLayout";
 import { QuizPanel } from "./QuizPanel";
+import { useBackLayer } from "../hooks/useBackLayer";
+import { PhoneSheet } from "./PhoneSheet";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 
 interface InterleavedPracticeViewProps {
@@ -31,7 +33,9 @@ export function InterleavedPracticeView({
   onRefresh,
 }: InterleavedPracticeViewProps) {
   const zh = lang === "zh-Hant";
-  const { fullscreen, setFullscreen } = useQuizLayout();
+  const { phone, fullscreen, setFullscreen } = useQuizLayout();
+  // Phones show the chosen notes as one line; the list opens on demand.
+  const [picking, setPicking] = useState(false);
   const todayStr = toLocalDateStr();
 
   const notesWithQuestions = useMemo(
@@ -197,6 +201,8 @@ export function InterleavedPracticeView({
     };
   }, [hasSelection, selectedNoteIds, includeUnlinked, selectionKey]);
 
+  useBackLayer(stage === "quiz", () => setStage("setup"));
+
   const isNoteListFiltered = activeNoteTags !== null || searchQuery.trim().length > 0;
 
   const filteredNotes = useMemo(() => {
@@ -255,35 +261,8 @@ export function InterleavedPracticeView({
     );
   }
 
-  return (
-    <div className="max-w-4xl mx-auto space-y-6 text-left">
-      {/* Header */}
-      <div className="bg-white rounded-2xl border border-zinc-200 p-7 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-2xl font-bold font-display tracking-tight text-zinc-950">
-              {zh ? "綜合練習" : "Interleaved Recall"}
-            </h2>
-            <p className="text-xs text-zinc-500 mt-1">
-              {zh
-                ? "跨筆記抽取當日待複習題目，混合交錯練習。"
-                : "Mix eligible questions across multiple notes in one session."}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="px-3 py-1 rounded-full border border-zinc-200 bg-zinc-50 text-xs font-mono text-zinc-600">
-              {zh
-                ? `${selectedNoteIds.length} 篇${includeUnlinked ? " + 獨立題" : ""} · ${poolQuestions.length} 題`
-                : `${selectedNoteIds.length} notes${includeUnlinked ? " + standalone" : ""} · ${poolQuestions.length} qs`}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {stage === "setup" ? (
-        <div className="space-y-5">
-          {/* Multi-Note / Multi-Task Selector Card */}
-          <div className="bg-white rounded-2xl border border-zinc-200 p-6 space-y-4">
+  const notePicker = (
+    <>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-xs font-semibold tracking-wide text-zinc-500">
                 {zh ? "選擇筆記" : "Select Notes"}
@@ -354,7 +333,7 @@ export function InterleavedPracticeView({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pr-1">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:max-h-72 md:overflow-y-auto md:pr-1">
               {unlinkedCount > 0 && (
                 <div
                   className={`w-full text-left p-3.5 rounded-xl border transition-colors flex flex-col justify-between ${
@@ -490,7 +469,74 @@ export function InterleavedPracticeView({
                 );
               })}
             </div>
+    </>
+  );
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-6 text-left">
+      {/* Header */}
+      <div className="phone-plain bg-white rounded-2xl border border-zinc-200 p-7 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-2xl font-bold font-display tracking-tight text-zinc-950">
+              {zh ? "綜合練習" : "Interleaved Recall"}
+            </h2>
+            <p className="max-md:hidden text-xs text-zinc-500 mt-1">
+              {zh
+                ? "跨筆記抽取當日待複習題目，混合交錯練習。"
+                : "Mix eligible questions across multiple notes in one session."}
+            </p>
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="max-md:hidden px-3 py-1 rounded-full border border-zinc-200 bg-zinc-50 text-xs font-mono text-zinc-600">
+              {zh
+                ? `${selectedNoteIds.length} 篇${includeUnlinked ? " + 獨立題" : ""} · ${poolQuestions.length} 題`
+                : `${selectedNoteIds.length} notes${includeUnlinked ? " + standalone" : ""} · ${poolQuestions.length} qs`}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {stage === "setup" ? (
+        <div className="space-y-5">
+          {/* Multi-Note / Multi-Task Selector Card */}
+          {phone && (
+            <button
+              type="button"
+              onClick={() => setPicking(true)}
+              className="flex min-h-14 w-full items-center gap-3 border-y border-zinc-200 py-3 text-left"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-base font-semibold text-zinc-950">
+                  {zh
+                    ? `${selectedNoteIds.length} 篇筆記${includeUnlinked ? "＋獨立題" : ""} · ${poolQuestions.length} 題`
+                    : `${selectedNoteIds.length} notes${includeUnlinked ? " + standalone" : ""} · ${poolQuestions.length} questions`}
+                </span>
+                <span className="mt-0.5 block truncate text-xs text-zinc-500">
+                  {notesWithQuestions
+                    .filter((n) => selectedNoteIds.includes(n.id))
+                    .slice(0, 3)
+                    .map((n) => n.title)
+                    .join(zh ? "、" : ", ") || (zh ? "選擇要練習的筆記" : "Choose the notes to practise")}
+                </span>
+              </span>
+              <span className="shrink-0 text-sm font-medium text-zinc-900 underline underline-offset-4">{zh ? "更改" : "Change"}</span>
+            </button>
+          )}
+          <PhoneSheet
+            open={phone && picking}
+            onClose={() => setPicking(false)}
+            title={zh ? "選擇筆記" : "Choose notes"}
+            lang={lang}
+            footer={
+              <button type="button" onClick={() => setPicking(false)} className="min-h-11 w-full rounded-xl bg-zinc-950 text-sm font-medium text-white">
+                {zh ? `用這 ${poolQuestions.length} 題` : `Use these ${poolQuestions.length}`}
+              </button>
+            }
+          >
+            <div className="space-y-4">{notePicker}</div>
+          </PhoneSheet>
+          {!phone && <div className="bg-white rounded-2xl border border-zinc-200 p-6 space-y-4">{notePicker}</div>}
 
           {poolError && (
             <div className="px-4 py-3 rounded-xl border border-zinc-300 bg-zinc-100 text-xs text-zinc-700">
@@ -523,12 +569,12 @@ export function InterleavedPracticeView({
           )}
         </div>
       ) : (
-        <div className={`${fullscreen ? "fixed inset-0 z-[60] overflow-y-auto bg-white p-4 sm:px-[max(1.5rem,calc(50vw-28rem))] sm:py-6" : "bg-white rounded-2xl border border-zinc-200 p-6"} space-y-5`}>
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-200">
+        <div className={`${fullscreen ? "fixed inset-0 z-[60] overflow-y-auto bg-white px-4 pb-4 max-md:pt-[env(safe-area-inset-top)] sm:px-[max(1.5rem,calc(50vw-28rem))] md:py-6" : "bg-white rounded-2xl border border-zinc-200 p-6"} space-y-5`}>
+          <div className="flex flex-wrap items-center justify-between gap-2 max-md:mb-0 md:pb-3 md:border-b border-zinc-200">
             <button
               type="button"
               onClick={() => setStage("setup")}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer max-md:min-h-11"
             >
               <ArrowLeft size={13} />
               <span>{zh ? "返回綜合練習設定" : "Back to Interleaved Setup"}</span>

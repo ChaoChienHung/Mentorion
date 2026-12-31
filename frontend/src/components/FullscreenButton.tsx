@@ -18,7 +18,7 @@ export function FullscreenButton({
       onClick={() => onChange(!fullscreen)}
       aria-label={label}
       title={label}
-      className="p-2 rounded-lg text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 cursor-pointer"
+      className="max-md:hidden p-2 rounded-lg text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 cursor-pointer"
     >
       {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
     </button>

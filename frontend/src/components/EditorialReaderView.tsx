@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  History,
   Copy,
   Loader2,
   Lock,
@@ -23,6 +24,11 @@ import {
   Unlink,
 } from "lucide-react";
 import type { Note, QuestionBankInitialFilter, QuizQuestion, Task } from "../types";
+import { useBackLayer } from "../hooks/useBackLayer";
+import { usePhone } from "../hooks/usePhone";
+import { FilterRow, FilterSheetFooter, PhoneListHeader } from "./PhoneListHeader";
+import { PhoneSheet, SheetAction } from "./PhoneSheet";
+import { PhoneTopBar } from "./PhoneTopBar";
 import { NoteQuizModal } from "./NoteQuizModal";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { AiNoteComposerPanel, type StructuredNoteDraft } from "./AiNoteComposerPanel";
@@ -36,6 +42,7 @@ import { ConfirmDialog } from "./FeedbackOverlay";
 import { ScheduleNoteModal } from "./ScheduleNoteModal";
 import { useActionNotify } from "../hooks/useActionNotify";
 import { MENTORION_COPY, type MentorionLang } from "../i18n";
+import { opensWithTitle } from "../utils/noteTitle";
 import { getMasteryDotMeta } from "../utils/questionMeta";
 import {
   buildTagFilterOptions,
@@ -78,6 +85,11 @@ export function EditorialReaderView({
   onOpenQuestionBank,
 }: EditorialReaderViewProps) {
   const t = MENTORION_COPY[lang];
+  const phone = usePhone();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const listScroll = useRef(0);
   const { notifySuccess, notifyError } = useActionNotify();
   // Default to null -> Library Index view (never auto-jumps into the first article)
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -127,7 +139,9 @@ export function EditorialReaderView({
 
   useLayoutEffect(() => {
     resetWorkspaceScroll();
-  }, [creatingNote, composerMode, selectedId, editingNote]);
+    // Back in the list: where the reader left it.
+    if (phone && selectedId === null && !creatingNote) window.scrollTo({ top: listScroll.current, behavior: "instant" });
+  }, [creatingNote, composerMode, selectedId, editingNote, phone]);
 
   // Map each note_id to its earliest pending review task date (fallback to note.next_review_date)
   const nextReviewDateByNote = useMemo(() => {
@@ -266,6 +280,43 @@ export function EditorialReaderView({
     );
     if (heading) jumpTo(heading);
   };
+
+  const openNote = (noteId: number) => {
+    setSelectedId(noteId);
+    setQuizOpen(false);
+    setEditingNote(false);
+    setEditError(null);
+  };
+
+  const goBack = () => {
+    if (creatingNote) {
+      closeComposer();
+    } else if (editingNote) {
+      const changed =
+        editTitle !== activeNote?.title ||
+        editContent !== (activeNote?.content || "") ||
+        editTags.join() !== (activeNote?.tags ?? []).join();
+      if (changed) notifyError(lang === "zh-Hant" ? "還有未儲存的修改，請先儲存或取消" : "Save or cancel your changes first");
+      else setEditingNote(false);
+    } else if (previousNote) {
+      setFollowed((prev) => prev.slice(0, -1));
+      setSelectedId(previousNote.id);
+    } else {
+      setSelectedId(null);
+    }
+  };
+  useBackLayer(activeNote !== null || creatingNote, goBack);
+
+  // The top bar shows the title once the big one has scrolled away.
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const [titleGone, setTitleGone] = useState(false);
+  useEffect(() => {
+    const title = titleRef.current;
+    if (!phone || !title) return;
+    const observer = new IntersectionObserver(([e]) => setTitleGone(!e.isIntersecting), { rootMargin: "-56px 0px 0px" });
+    observer.observe(title);
+    return () => observer.disconnect();
+  }, [phone, selectedId, editingNote, creatingNote]);
 
   const openLinkedNote = (noteId: number, section = "") => {
     if (noteId === selectedId) {
@@ -662,6 +713,133 @@ export function EditorialReaderView({
   }
 
   // --- LIBRARY INDEX PAGE (Default when no article is selected) ---
+  if (!activeNote && phone) {
+    const zh = lang === "zh-Hant";
+    const filterCount = (activeTags === null ? 0 : 1) + (sortBy === "review_date" ? 0 : 1);
+    return (
+      <div className="text-left mentorion-view-enter">
+        <PhoneListHeader
+          lang={lang}
+          title={t.navReading}
+          actions={
+            <button type="button" onClick={() => setCreatingNote(true)} aria-label={zh ? "新增筆記" : "New note"} className="-mr-2 p-3 text-zinc-900">
+              <Plus size={22} />
+            </button>
+          }
+          search={searchQuery}
+          onSearch={setSearchQuery}
+          placeholder={zh ? "搜尋筆記" : "Search notes"}
+          filterCount={filterCount}
+          onOpenFilters={() => setFiltersOpen(true)}
+          count={zh ? `${sortedNotes.length} 篇` : `${sortedNotes.length} notes`}
+        />
+        {sortedNotes.length === 0 ? (
+          <p className="py-16 text-center text-sm text-zinc-500">
+            {notes.length === 0 ? t.readingEmptyDesc : zh ? "沒有符合條件的筆記" : "No notes match"}
+          </p>
+        ) : (
+          <ul className="divide-y divide-zinc-200 border-t border-zinc-200">
+            {sortedNotes.map((note) => {
+              const date = nextReviewDateByNote.get(note.id);
+              const due = Boolean(date && date <= todayStr);
+              const mastery = getMasteryDotMeta(note.mastery_level ?? 0, lang);
+              return (
+                <li key={note.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      listScroll.current = window.scrollY;
+                      openNote(note.id);
+                    }}
+                    className="w-full py-3.5 text-left"
+                  >
+                    <span className="line-clamp-2 text-base font-semibold leading-snug text-zinc-950">{note.title}</span>
+                    <span className="mt-1.5 flex items-center gap-2 overflow-hidden whitespace-nowrap text-xs text-zinc-500">
+                      <NoteKindLabel kind={note.kind} />
+                      <span className={due ? "font-semibold text-zinc-950" : ""}>
+                        {note.status === "archived"
+                          ? zh
+                            ? "封存"
+                            : "Archived"
+                          : due
+                            ? zh
+                              ? "該複習了"
+                              : "Due"
+                            : date
+                              ? date.slice(5).replace("-", "/")
+                              : zh
+                                ? "未排程"
+                                : "Unscheduled"}
+                      </span>
+                      <span className={mastery.textClass}>{mastery.label}</span>
+                      <span className="truncate">{tagText(note.tags, lang, tagLabel(UNTAGGED_KEY, lang))}</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <PhoneSheet
+          open={filtersOpen}
+          onClose={() => setFiltersOpen(false)}
+          title={zh ? "篩選與排序" : "Filter and sort"}
+          lang={lang}
+          footer={
+            <FilterSheetFooter
+              lang={lang}
+              onClear={() => {
+                setRawSelectedTags(null);
+                setSortBy("review_date");
+              }}
+              onDone={() => setFiltersOpen(false)}
+              resultLabel={zh ? `看 ${sortedNotes.length} 篇` : `Show ${sortedNotes.length}`}
+            />
+          }
+        >
+          <FilterRow label={zh ? "標籤" : "Tags"}>
+            <TagFilterDropdown
+              options={noteTagOptions}
+              selectedKeys={activeTags}
+              onChange={setRawSelectedTags}
+              allLabel={zh ? "全部標籤" : "All Tags"}
+              lang={lang}
+              className="w-full"
+            />
+          </FilterRow>
+          <FilterRow label={zh ? "排序" : "Sort"}>
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-zinc-100 p-1">
+              {(
+                [
+                  ["review_date", zh ? "複習日期" : "Review date"],
+                  ["alphabetical", zh ? "標題" : "Title"],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={sortBy === value}
+                  onClick={() => setSortBy(value)}
+                  className={`min-h-10 rounded-lg text-sm font-medium ${sortBy === value ? "bg-white text-zinc-950 shadow-xs" : "text-zinc-600"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </FilterRow>
+          <div className="mt-2 border-t border-zinc-200 pt-1">
+            <SheetAction
+              icon={<Unlink size={17} />}
+              label={zh ? "看未連結筆記的題目" : "Questions without a note"}
+              detail={String(unlinkedCount)}
+              onClick={() => onOpenQuestionBank?.({ link: "unlinked" })}
+            />
+          </div>
+        </PhoneSheet>
+      </div>
+    );
+  }
+
   if (!activeNote) {
     return (
       <div className="max-w-5xl mx-auto space-y-8 mentorion-view-enter">
@@ -839,6 +1017,24 @@ export function EditorialReaderView({
     );
   }
 
+  const dueRevisionTask = tasks
+    .filter(
+      (item) =>
+        item.note_id === activeNote.id &&
+        !item.is_completed &&
+        !item.is_archived &&
+        item.type !== "practice" &&
+        item.scheduled_date <= todayStr,
+    )
+    .sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date) || a.id - b.id)[0];
+  const startStudy = () => {
+    if (dueRevisionTask && onOpenRevisionTask) onOpenRevisionTask(dueRevisionTask);
+    else setQuizOpen(true);
+    setDrawerOpen(false);
+  };
+  const startLabel =
+    dueRevisionTask && onOpenRevisionTask ? (lang === "zh-Hant" ? "開始複習" : "Start Review") : t.startQuiz;
+
   // --- FULL-WIDTH ARTICLE VIEW + LEFT HOVER UTILITY DRAWER ---
   return (
     <div className="relative min-h-[82vh]">
@@ -846,7 +1042,7 @@ export function EditorialReaderView({
       <div
         onMouseEnter={() => setDrawerOpen(true)}
         onClick={() => setDrawerOpen(true)}
-        className="fixed left-0 md:left-72 top-0 bottom-[var(--mobile-nav-h)] w-7 z-30 flex items-center justify-start group cursor-pointer"
+        className="max-md:hidden fixed left-72 top-0 bottom-0 w-7 z-30 flex items-center justify-start group cursor-pointer"
         title={lang === "zh-Hant" ? "移入開啟複習工具列" : "Hover to open review dock"}
       >
         <div className="relative ml-1.5 px-1 py-4 rounded-r-lg bg-zinc-900/10 group-hover:bg-zinc-900 group-hover:text-white text-zinc-500 transition-all">
@@ -864,15 +1060,10 @@ export function EditorialReaderView({
         </div>
       </div>
 
-      {/* Touch screens have no mouse-leave: tap outside to close */}
-      {drawerOpen && (
-        <div aria-hidden="true" onClick={() => setDrawerOpen(false)} className="md:hidden fixed inset-0 z-[35] bg-zinc-950/30" />
-      )}
-
       {/* Left Hover Overlay Drawer (Priority Review Tasks + Note Tasks & Practices + Utilities) */}
       <div
         onMouseLeave={() => setDrawerOpen(false)}
-        className={`fixed left-0 md:left-72 top-0 bottom-[var(--mobile-nav-h)] w-80 max-w-[88vw] z-40 bg-white/95 backdrop-blur-md border-r border-zinc-200 shadow-2xl p-6 flex flex-col justify-between transition-all duration-200 ease-out ${
+        className={`max-md:hidden fixed left-72 top-0 bottom-0 w-80 z-40 bg-white/95 backdrop-blur-md border-r border-zinc-200 shadow-2xl p-6 flex flex-col justify-between transition-all duration-200 ease-out ${
           drawerOpen
             ? "opacity-100 translate-x-0 visible"
             : "opacity-0 -translate-x-4 invisible pointer-events-none"
@@ -1077,43 +1268,14 @@ export function EditorialReaderView({
             </button>
           </div>
 
-          {(() => {
-            const todayStr = toLocalDateStr();
-            const dueRevisionTask = tasks
-              .filter(
-                (item) =>
-                  item.note_id === activeNote.id &&
-                  !item.is_completed &&
-                  !item.is_archived &&
-                  item.type !== "practice" &&
-                  item.scheduled_date <= todayStr,
-              )
-              .sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date) || a.id - b.id)[0];
-
-            return (
-              <button
-                type="button"
-                onClick={() => {
-                  if (dueRevisionTask && onOpenRevisionTask) {
-                    onOpenRevisionTask(dueRevisionTask);
-                  } else {
-                    setQuizOpen(true);
-                  }
-                  setDrawerOpen(false);
-                }}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
-              >
-                <Play size={13} />
-                <span>
-                  {dueRevisionTask && onOpenRevisionTask
-                    ? lang === "zh-Hant"
-                      ? "開始複習"
-                      : "Start Review"
-                    : t.startQuiz}
-                </span>
-              </button>
-            );
-          })()}
+          <button
+            type="button"
+            onClick={startStudy}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
+          >
+            <Play size={13} />
+            <span>{startLabel}</span>
+          </button>
 
           <button
             type="button"
@@ -1180,8 +1342,42 @@ export function EditorialReaderView({
       </div>
 
       {/* Full-Width Distraction-Free Article Surface */}
-      <article className="max-w-4xl mx-auto rounded-2xl px-6 py-8 sm:px-8 sm:py-10 md:px-14 md:py-12 bg-white border border-zinc-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-        <div className="pb-6 mb-8 border-b border-zinc-200/80">
+      {phone && (
+        <PhoneTopBar
+          lang={lang}
+          onBack={goBack}
+          onMore={editingNote ? undefined : () => setMoreOpen(true)}
+          className="-mx-4 -mt-[max(1rem,env(safe-area-inset-top))]"
+        >
+          <span className={`truncate text-sm font-semibold transition-opacity ${titleGone || editingNote ? "opacity-100" : "opacity-0"}`}>
+            {editingNote ? (lang === "zh-Hant" ? "編輯筆記" : "Edit note") : activeNote.title}
+          </span>
+        </PhoneTopBar>
+      )}
+      <article className="phone-plain max-md:pt-5 max-w-4xl mx-auto rounded-2xl px-6 py-8 sm:px-8 sm:py-10 md:px-14 md:py-12 bg-white border border-zinc-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+        {phone && !editingNote && (
+          <div className="mt-5 mb-6 text-left">
+            <h1 ref={titleRef} className="text-[25px] font-bold font-display leading-tight tracking-tight text-zinc-950">
+              {activeNote.title}
+            </h1>
+            <p className="mt-2 flex items-center gap-2 overflow-hidden whitespace-nowrap text-xs text-zinc-500">
+              <NoteKindLabel kind={activeNote.kind} />
+              <span className={getMasteryDotMeta(activeNote.mastery_level ?? 0, lang).textClass}>
+                {getMasteryDotMeta(activeNote.mastery_level ?? 0, lang).label}
+              </span>
+              <span className="truncate">{tagText(activeNote.tags, lang, tagLabel(UNTAGGED_KEY, lang))}</span>
+            </p>
+            <button
+              type="button"
+              onClick={startStudy}
+              className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-zinc-950 text-sm font-medium text-white"
+            >
+              <Play size={15} />
+              {startLabel}
+            </button>
+          </div>
+        )}
+        <div className="max-md:hidden pb-6 mb-8 border-b border-zinc-200/80">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <button
               type="button"
@@ -1314,7 +1510,7 @@ export function EditorialReaderView({
         </div>
 
         {editingNote && activeNote.is_editable ? (
-          <form onSubmit={(e) => void handleSaveNoteEdit(e)} className="space-y-5">
+          <form onSubmit={(e) => void handleSaveNoteEdit(e)} className="max-md:mt-5 space-y-5">
             <div className="space-y-3">
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider">
@@ -1434,6 +1630,7 @@ export function EditorialReaderView({
             noteId={activeNote.id}
             html={renderedHtml}
             lang={lang}
+            className={phone && opensWithTitle(activeNote.content, activeNote.title) ? "hide-title" : undefined}
             onClick={handleProseClick}
           />
         )}
@@ -1458,6 +1655,136 @@ export function EditorialReaderView({
           </div>
         )}
       </article>
+
+      <PhoneSheet
+        open={phone && moreOpen}
+        onClose={() => {
+          setMoreOpen(false);
+          setHistoryOpen(false);
+        }}
+        title={activeNote.title}
+        lang={lang}
+      >
+        <SheetAction
+          icon={<CalendarPlus size={17} />}
+          label={lang === "zh-Hant" ? "加入任務" : "Add task"}
+          onClick={() => {
+            setMoreOpen(false);
+            setScheduleOpen(true);
+          }}
+        />
+        <SheetAction
+          icon={activeNote.is_editable ? <Pencil size={17} /> : <Lock size={17} />}
+          label={lang === "zh-Hant" ? "編輯筆記" : "Edit note"}
+          detail={activeNote.is_editable ? undefined : lang === "zh-Hant" ? "唯讀（外部來源）" : "Read-only"}
+          disabled={!activeNote.is_editable}
+          onClick={() => {
+            setMoreOpen(false);
+            startEditingNote(activeNote);
+          }}
+        />
+        <SheetAction
+          icon={<SlidersHorizontal size={17} />}
+          label={lang === "zh-Hant" ? "題庫" : "Question bank"}
+          detail={String(activeNote.question_ids?.length ?? 0)}
+          onClick={() => {
+            setMoreOpen(false);
+            setQuestionManagerOpen(true);
+          }}
+        />
+        <SheetAction
+          icon={<History size={17} />}
+          label={lang === "zh-Hant" ? "排程與紀錄" : "Schedule and history"}
+          detail={
+            activeNote.status === "archived"
+              ? lang === "zh-Hant"
+                ? "封存中"
+                : "Archived"
+              : (nextReviewDateByNote.get(activeNote.id) ?? "-")
+          }
+          onClick={() => setHistoryOpen((open) => !open)}
+        />
+        {historyOpen && (
+          <div className="mb-2 ml-8 border-l border-zinc-200 pl-4 text-sm">
+            <p className="py-1.5 text-xs text-zinc-500">
+              {lang === "zh-Hant" ? "上次複習 " : "Last reviewed "}
+              {activeNote.last_reviewed_at?.slice(0, 10) ?? "-"} · {lang === "zh-Hant" ? "完成 " : "Done "}
+              {activeNote.completed_tasks ?? activeNote.repetitions} · {lang === "zh-Hant" ? "間隔 " : "Interval "}
+              {activeNote.interval_days}d
+            </p>
+            {activeNoteTasks.map((tk) => (
+              <button
+                key={tk.id}
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  setHistoryOpen(false);
+                  onOpenRevisionTask?.(tk);
+                }}
+                className="flex min-h-11 w-full items-center justify-between gap-3 text-left"
+              >
+                <span>{tk.scheduled_date}</span>
+                <span className={tk.is_completed ? "text-zinc-500" : "font-semibold"}>
+                  {tk.is_completed ? (lang === "zh-Hant" ? "已完成" : "Done") : lang === "zh-Hant" ? "待辦" : "Pending"}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+        <SheetAction
+          icon={copiedId === activeNote.id ? <Check size={17} /> : <Copy size={17} />}
+          label={copiedId === activeNote.id ? t.copied : t.copyPrompt}
+          onClick={() => handleCopyPrompt(activeNote)}
+        />
+        <SheetAction
+          icon={activeNote.status === "archived" ? <ArchiveRestore size={17} /> : <Archive size={17} />}
+          label={
+            activeNote.status === "archived"
+              ? lang === "zh-Hant"
+                ? "取消封存"
+                : "Unarchive"
+              : lang === "zh-Hant"
+                ? "封存筆記"
+                : "Archive note"
+          }
+          disabled={togglingArchive}
+          onClick={() => {
+            setMoreOpen(false);
+            void handleToggleArchive(activeNote);
+          }}
+        />
+        <SheetAction
+          danger
+          icon={<Trash2 size={17} />}
+          label={lang === "zh-Hant" ? "移除筆記" : "Remove note"}
+          onClick={() => {
+            setMoreOpen(false);
+            handleDeleteNoteFromLibrary(activeNote);
+          }}
+        />
+        <div className="mt-2 grid grid-cols-2 gap-2 border-t border-zinc-200 pt-3">
+          {(
+            [
+              [prevNote, lang === "zh-Hant" ? "上一篇" : "Previous"],
+              [nextNote, lang === "zh-Hant" ? "下一篇" : "Next"],
+            ] as const
+          ).map(([target, label]) => (
+            <button
+              key={label}
+              type="button"
+              disabled={!target}
+              onClick={() => {
+                if (!target) return;
+                setMoreOpen(false);
+                openNote(target.id);
+              }}
+              className="min-h-11 rounded-xl border border-zinc-300 text-sm font-medium disabled:opacity-35"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </PhoneSheet>
 
       {quizOpen && (
         <NoteQuizModal

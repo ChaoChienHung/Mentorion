@@ -48,6 +48,9 @@ import { QuestionContentViewer } from "./QuestionContentViewer";
 import { QuestionLinkPickerModal, type LinkMode } from "./QuestionLinkPickerModal";
 import { FullscreenButton } from "./FullscreenButton";
 import { useQuizLayout } from "../hooks/useQuizLayout";
+import { useBackLayer } from "../hooks/useBackLayer";
+import { FilterRow, FilterSheetFooter, PhoneListHeader } from "./PhoneListHeader";
+import { PhoneSheet } from "./PhoneSheet";
 import { QuizPanel } from "./QuizPanel";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 
@@ -114,7 +117,9 @@ async function postJson(url: string, body: unknown, method = "POST") {
 
 export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: QuestionBankViewProps) {
   const zh = lang === "zh-Hant";
-  const { fullscreen, setFullscreen } = useQuizLayout();
+  const { phone, fullscreen, setFullscreen } = useQuizLayout();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [selecting, setSelecting] = useState(false);
   const { notifySuccess, notifyError } = useActionNotify();
 
   const [filters, setFilters] = useState<Filters>(() => ({
@@ -141,6 +146,9 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
     session: QuizQuestion[];
     timeLimit: number | null;
   } | null>(null);
+  useBackLayer(practice !== null, () =>
+    setPractice((p) => (p?.stage === "quiz" ? { ...p, stage: "setup" } : null)),
+  );
   const [practiceLoading, setPracticeLoading] = useState(false);
   const [renderWindow, setRenderWindow] = useState<{ key: string; count: number }>({ key: "", count: PAGE_SIZE });
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -413,14 +421,14 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
   if (practice) {
     return (
       <div className="max-w-4xl mx-auto space-y-5 text-left">
-        <div className={`${fullscreen && practice.stage === "quiz" ? "fixed inset-0 z-[60] overflow-y-auto bg-white p-4 sm:px-[max(1.5rem,calc(50vw-28rem))] sm:py-6" : "bg-white rounded-2xl border border-zinc-200 p-5 sm:p-6"} space-y-5`}>
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-200">
+        <div className={`${fullscreen && practice.stage === "quiz" ? "fixed inset-0 z-[60] overflow-y-auto bg-white px-4 pb-4 max-md:pt-[env(safe-area-inset-top)] sm:px-[max(1.5rem,calc(50vw-28rem))] md:py-6" : "phone-plain bg-white rounded-2xl border border-zinc-200 p-5 sm:p-6"} space-y-5`}>
+          <div className="flex flex-wrap items-center justify-between gap-2 max-md:mb-0 md:pb-3 md:border-b border-zinc-200">
             <button
               type="button"
               onClick={() =>
                 practice.stage === "quiz" ? setPractice({ ...practice, stage: "setup" }) : setPractice(null)
               }
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer max-md:min-h-11"
             >
               <ArrowLeft size={13} />
               <span>
@@ -465,8 +473,155 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
     );
   }
 
+  const filterControls: [string, React.ReactNode][] = [
+    [
+      zh ? "標籤" : "Tags",
+            <TagFilterDropdown
+              options={tagOptions}
+              selectedKeys={filters.tags}
+              onChange={(next) => patchFilters({ tags: next && next.length > 0 ? next : null })}
+              allLabel={zh ? "全部標籤" : "All tags"}
+              lang={lang}
+              className="w-full"
+            />,
+    ],
+    [
+      zh ? "筆記" : "Note",
+            <CustomSelect
+              value={filters.noteId}
+              options={noteOptions}
+              onChange={(v) => patchFilters({ noteId: v, link: v ? "all" : filters.link })}
+              ariaLabel={zh ? "依筆記篩選" : "Filter by note"}
+              size="sm"
+            />,
+    ],
+    [
+      zh ? "連結" : "Links",
+            <CustomSelect
+              value={filters.link}
+              options={linkOptions}
+              onChange={(v) => patchFilters({ link: v as QuestionBankLinkFilter, noteId: v === "unlinked" ? "" : filters.noteId })}
+              ariaLabel={zh ? "連結狀態" : "Link state"}
+              size="sm"
+            />,
+    ],
+    [
+      zh ? "題型" : "Type",
+            <CustomSelect
+              value={filters.type}
+              options={typeOptions}
+              onChange={(v) => patchFilters({ type: v })}
+              ariaLabel={zh ? "題型" : "Type"}
+              size="sm"
+            />,
+    ],
+    [
+      zh ? "熟練度" : "Mastery",
+            <CustomSelect
+              value={filters.mastery}
+              options={masteryOptions}
+              onChange={(v) => patchFilters({ mastery: v as QuestionBankMasteryFilter })}
+              ariaLabel={zh ? "熟練度" : "Mastery"}
+              size="sm"
+            />,
+    ],
+    [
+      zh ? "狀態" : "Status",
+            <CustomSelect
+              value={filters.status}
+              options={statusOptions}
+              onChange={(v) => patchFilters({ status: v as QuestionBankStatusFilter })}
+              ariaLabel={zh ? "複習狀態" : "Review status"}
+              size="sm"
+            />,
+    ],
+    [
+      zh ? "排序" : "Sort",
+            <CustomSelect
+              value={filters.sort}
+              options={sortOptions}
+              onChange={(v) => patchFilters({ sort: v as QuestionBankSort })}
+              ariaLabel={zh ? "排序" : "Sort"}
+              size="sm"
+            />,
+    ],
+  ];
+  const appliedFilters = (Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]).filter(
+    (key) => filters[key] !== DEFAULT_FILTERS[key],
+  ).length;
+
   return (
-    <div className="max-w-5xl mx-auto space-y-5 text-left pb-24 md:pb-6">
+    <div className={`max-w-5xl mx-auto max-md:space-y-0 space-y-5 text-left md:pb-6 ${phone && selected.size > 0 ? "pb-20" : ""}`}>
+      {phone ? (
+        <>
+          <PhoneListHeader
+            lang={lang}
+            title={zh ? "題庫" : "Question Bank"}
+            actions={
+              <>
+                <button
+                  type="button"
+                  aria-pressed={selecting}
+                  onClick={() => {
+                    setSelecting(!selecting);
+                    setSelected(new Set());
+                    setExpanded(new Set());
+                  }}
+                  className="min-h-11 px-3 text-sm font-medium text-zinc-900"
+                >
+                  {selecting ? (zh ? "完成" : "Done") : zh ? "選取" : "Select"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setComposer({ editing: null })}
+                  aria-label={zh ? "新增題目" : "New question"}
+                  className="-mr-2 p-3 text-zinc-900"
+                >
+                  <Plus size={22} />
+                </button>
+              </>
+            }
+            search={searchInput}
+            onSearch={setSearchInput}
+            placeholder={zh ? "搜尋題目" : "Search questions"}
+            filterCount={appliedFilters}
+            onOpenFilters={() => setFiltersOpen(true)}
+            count={zh ? `${data?.count ?? 0} 題` : `${data?.count ?? 0} questions`}
+            countAction={
+              selecting && (
+                <button type="button" onClick={toggleSelectVisible} className="min-h-9 text-sm font-medium text-zinc-900">
+                  {allVisibleSelected ? (zh ? "取消全選" : "Clear all") : zh ? "全選" : "Select all"}
+                </button>
+              )
+            }
+          />
+          <PhoneSheet
+            open={filtersOpen}
+            onClose={() => setFiltersOpen(false)}
+            title={zh ? "篩選與排序" : "Filter and sort"}
+            lang={lang}
+            footer={
+              <FilterSheetFooter
+                lang={lang}
+                onClear={() => setFilters(DEFAULT_FILTERS)}
+                onDone={() => setFiltersOpen(false)}
+                resultLabel={zh ? `看 ${data?.count ?? 0} 題` : `Show ${data?.count ?? 0}`}
+              />
+            }
+          >
+            {filterControls.map(([label, control]) => (
+              <FilterRow key={label} label={label}>
+                {control}
+              </FilterRow>
+            ))}
+            <div className="mt-2 flex items-center justify-between border-t border-zinc-200 pt-3 text-sm">
+              <span className="text-zinc-500">{zh ? "匯出整個題庫" : "Export the whole bank"}</span>
+              <ExportMenu lang={lang} />
+            </div>
+          </PhoneSheet>
+        </>
+      ) : (
+        <>
       {/* Header */}
       <div className="bg-white rounded-2xl border border-zinc-200 p-6 sm:p-7">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -515,70 +670,11 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
           />
         </div>
         <div className="flex flex-wrap gap-2">
-          <div className="grow basis-[8rem] min-w-0">
-            <TagFilterDropdown
-              options={tagOptions}
-              selectedKeys={filters.tags}
-              onChange={(next) => patchFilters({ tags: next && next.length > 0 ? next : null })}
-              allLabel={zh ? "全部標籤" : "All tags"}
-              lang={lang}
-              className="w-full"
-            />
-          </div>
-          <div className="grow basis-[8rem] min-w-0">
-            <CustomSelect
-              value={filters.noteId}
-              options={noteOptions}
-              onChange={(v) => patchFilters({ noteId: v, link: v ? "all" : filters.link })}
-              ariaLabel={zh ? "依筆記篩選" : "Filter by note"}
-              size="sm"
-            />
-          </div>
-          <div className="grow basis-[8rem] min-w-0">
-            <CustomSelect
-              value={filters.link}
-              options={linkOptions}
-              onChange={(v) => patchFilters({ link: v as QuestionBankLinkFilter, noteId: v === "unlinked" ? "" : filters.noteId })}
-              ariaLabel={zh ? "連結狀態" : "Link state"}
-              size="sm"
-            />
-          </div>
-          <div className="grow basis-[8rem] min-w-0">
-            <CustomSelect
-              value={filters.type}
-              options={typeOptions}
-              onChange={(v) => patchFilters({ type: v })}
-              ariaLabel={zh ? "題型" : "Type"}
-              size="sm"
-            />
-          </div>
-          <div className="grow basis-[8rem] min-w-0">
-            <CustomSelect
-              value={filters.mastery}
-              options={masteryOptions}
-              onChange={(v) => patchFilters({ mastery: v as QuestionBankMasteryFilter })}
-              ariaLabel={zh ? "熟練度" : "Mastery"}
-              size="sm"
-            />
-          </div>
-          <div className="grow basis-[8rem] min-w-0">
-            <CustomSelect
-              value={filters.status}
-              options={statusOptions}
-              onChange={(v) => patchFilters({ status: v as QuestionBankStatusFilter })}
-              ariaLabel={zh ? "複習狀態" : "Review status"}
-              size="sm"
-            />
-          </div>
-          <div className="grow basis-[8rem] min-w-0">
-            <CustomSelect
-              value={filters.sort}
-              options={sortOptions}
-              onChange={(v) => patchFilters({ sort: v as QuestionBankSort })}
-              ariaLabel={zh ? "排序" : "Sort"}
-              size="sm"
-            />
-          </div>
+          {filterControls.map(([label, control]) => (
+            <div key={label} className="grow basis-[8rem] min-w-0">
+              {control}
+            </div>
+          ))}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <label className="inline-flex items-center gap-2 text-xs text-zinc-600 cursor-pointer select-none">
@@ -611,6 +707,8 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
           </div>
         </div>
       </div>
+        </>
+      )}
 
       {error && (
         <div className="px-4 py-3 rounded-xl border border-zinc-300 bg-zinc-100 text-xs text-zinc-700">{error}</div>
@@ -639,12 +737,14 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
         </div>
       ) : (
         <>
-          <ul className="space-y-2.5">
+          <ul className="space-y-2.5 max-md:space-y-0 max-md:divide-y max-md:divide-zinc-200 max-md:border-t max-md:border-zinc-200">
             {renderedItems.map((entry) => (
               <QuestionRow
                 key={entry.question.id}
                 entry={entry}
                 lang={lang}
+                phone={phone}
+                selecting={!phone || selecting}
                 selected={selected.has(entry.question.id || "")}
                 expanded={expanded.has(entry.question.id || "")}
                 onToggleSelected={toggleSelected}
@@ -662,7 +762,7 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
               <button
                 type="button"
                 onClick={() => setRenderWindow({ key: loadedKey ?? "", count: renderCount + PAGE_SIZE })}
-                className="text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer"
+                className="text-xs font-medium text-zinc-500 hover:text-zinc-950 cursor-pointer max-md:min-h-11"
               >
                 {zh
                   ? `顯示更多（${renderCount} / ${items.length}）`
@@ -677,7 +777,7 @@ export function QuestionBankView({ notes, lang, initialFilter, onRefresh }: Ques
       {selected.size > 0 && (
         // Below md the window scrolls (fixed); from md up the workspace pane scrolls (sticky keeps it clear of the sidebar).
         <div className="fixed inset-x-3 bottom-[calc(var(--mobile-nav-h)+0.75rem)] z-40 md:sticky md:inset-x-auto md:bottom-5 md:z-30">
-          <div className="max-w-3xl mx-auto rounded-2xl bg-zinc-950 text-white shadow-2xl px-3 py-2.5 flex flex-wrap items-center gap-1.5">
+          <div className="max-w-3xl mx-auto rounded-2xl bg-zinc-950 text-white shadow-2xl px-3 py-2.5 flex md:flex-wrap items-center gap-1.5 max-md:overflow-x-auto max-md:whitespace-nowrap max-md:*:shrink-0">
             <span className="px-2 text-xs font-mono">
               {zh ? `已選 ${selected.size} 題` : `${selected.size} selected`}
             </span>
@@ -893,6 +993,8 @@ function ExportMenu({ lang }: { lang: MentorionLang }) {
 const QuestionRow = memo(function QuestionRow({
   entry,
   lang,
+  phone,
+  selecting,
   selected,
   expanded,
   onToggleSelected,
@@ -905,6 +1007,9 @@ const QuestionRow = memo(function QuestionRow({
 }: {
   entry: QuestionBankEntry;
   lang: MentorionLang;
+  phone: boolean;
+  /** Checkboxes; on a phone only after "Select" */
+  selecting: boolean;
   selected: boolean;
   expanded: boolean;
   onToggleSelected: (id: string) => void;
@@ -936,30 +1041,40 @@ const QuestionRow = memo(function QuestionRow({
 
   return (
     <li
-      className={`rounded-2xl border bg-white transition-colors ${
+      className={`${phone ? "phone-plain" : ""} rounded-2xl border bg-white transition-colors ${
         selected ? "border-zinc-950 ring-1 ring-zinc-950" : "border-zinc-200"
       }`}
     >
-      <div className="flex items-start gap-3 p-3.5 sm:p-4">
-        <input
-          type="checkbox"
-          checked={selected}
-          onChange={() => id && onToggleSelected(id)}
-          aria-label={zh ? "選取題目" : "Select question"}
-          className="mt-1 w-4 h-4 shrink-0 accent-zinc-950 cursor-pointer"
-        />
+      <div className="flex items-start gap-3 max-md:py-3.5 md:p-4">
+        {selecting && (
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={() => id && onToggleSelected(id)}
+            aria-label={zh ? "選取題目" : "Select question"}
+            className="mt-1 w-4 h-4 max-md:size-5 shrink-0 accent-zinc-950 cursor-pointer"
+          />
+        )}
         <div className="min-w-0 flex-1 space-y-2">
           <button
             type="button"
-            onClick={() => id && onToggleExpanded(id)}
+            onClick={() => id && (phone && selecting ? onToggleSelected(id) : onToggleExpanded(id))}
             aria-expanded={expanded}
             className="w-full text-left cursor-pointer"
           >
             <MathText
               text={q.prompt}
-              className={`text-sm text-zinc-900 leading-relaxed ${expanded ? "" : "line-clamp-2"}`}
+              className={`text-sm text-zinc-900 leading-relaxed ${expanded && !phone ? "" : "line-clamp-2"}`}
             />
           </button>
+          {phone && !expanded ? (
+            <p className="flex items-center gap-2 overflow-hidden whitespace-nowrap text-xs text-zinc-500">
+              <span>{getQuestionTypeLabel(q.type, lang)}</span>
+              <span className={mastery.textClass}>{mastery.label}</span>
+              {archived && <span>{zh ? "封存" : "Archived"}</span>}
+              <span className="truncate">{entry.linked_notes[0]?.title ?? (zh ? "未連結" : "Unlinked")}</span>
+            </p>
+          ) : (
           <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
             <span className="px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-700 font-medium">
               {getQuestionTypeLabel(q.type, lang)}
@@ -1017,13 +1132,14 @@ const QuestionRow = memo(function QuestionRow({
             )}
             <CopyIdButton id={q.id} lang={lang} />
           </div>
-          <div className="flex sm:hidden items-center justify-end gap-0.5 -mb-1 -mr-1">{actions}</div>
+          )}
+          {phone && expanded && <div className="-ml-2 flex items-center gap-1">{actions}</div>}
         </div>
-        {/* Desktop: actions on the right; mobile: under the metadata so the prompt keeps full width. */}
-        <div className="hidden sm:flex shrink-0 items-center gap-0.5">{actions}</div>
+        {/* Phones show the actions only once the question is open. */}
+        <div className="hidden md:flex shrink-0 items-center gap-0.5">{actions}</div>
       </div>
       {expanded && (
-        <div className="border-t border-zinc-100 px-4 sm:px-5 py-4 bg-zinc-50/60 rounded-b-2xl">
+        <div className="border-t border-zinc-100 px-4 sm:px-5 py-4 bg-zinc-50/60 rounded-b-2xl max-md:mb-3 max-md:rounded-xl max-md:border-0">
           <QuestionContentViewer question={q} lang={lang} compact />
           {entry.attempts > 0 && (
             <p className="mt-3 text-[11px] font-mono text-zinc-400">

@@ -81,7 +81,7 @@ export function QuizProgressNav({
         }`;
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="md:relative">
       <button
         type="button"
         onClick={() => totalCount > 0 && setOpen((prev) => !prev)}
@@ -100,7 +100,7 @@ export function QuizProgressNav({
       </button>
 
       {open && totalCount > 0 && (
-        <div className="absolute left-1/2 -translate-x-1/2 top-full mt-2 z-30 w-[min(90vw,320px)] rounded-xl border border-zinc-200 bg-white shadow-xl p-3 space-y-2.5 text-left">
+        <div className="absolute top-full mt-2 z-30 max-md:inset-x-3 md:left-1/2 md:-translate-x-1/2 md:w-[320px] rounded-xl border border-zinc-200 bg-white shadow-xl p-3 space-y-2.5 text-left">
           {/* Filter tab strip */}
           <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-zinc-100 border border-zinc-200/70">
             {(
@@ -165,7 +165,7 @@ export function QuizProgressNav({
                       setOpen(false);
                     }}
                     title={`#${item.index + 1} · ${statusText}`}
-                    className={`h-8 rounded-lg border font-mono text-xs font-medium cursor-pointer transition-colors flex items-center justify-center ${tileStyle}`}
+                    className={`h-8 max-md:h-10 rounded-lg border font-mono text-xs font-medium cursor-pointer transition-colors flex items-center justify-center ${tileStyle}`}
                   >
                     {item.index + 1}
                   </button>

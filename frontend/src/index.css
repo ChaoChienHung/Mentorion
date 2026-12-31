@@ -53,6 +53,68 @@ html {
   select {
     font-size: 16px !important;
   }
+
+  /* Small text and flat buttons that suit a mouse are hard to read and hit on a phone */
+  :is(main, [role="dialog"]) :is(.text-\[9px\], .text-\[10px\], .text-\[10\.5px\], .text-\[11px\], .text-\[11\.5px\]) {
+    font-size: 12px;
+  }
+  /* The page already shows the title above the note. Kept for screen readers, the contents list and highlights. */
+  .hide-title > h1:first-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* One white page with space between parts, instead of cards on grey */
+  #app-workspace {
+    background: #fff;
+  }
+  .phone-plain {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  /* The start button stays in reach under a long list of quiz settings */
+  .quiz-setup-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    padding: 12px 0 max(12px, env(safe-area-inset-bottom));
+    background: #fff;
+    border-top: 1px solid var(--ed-border-subtle);
+  }
+  main .quiz-setup-actions {
+    bottom: var(--mobile-nav-h);
+    padding-bottom: 12px;
+  }
+  .quiz-setup-actions > button:last-child {
+    flex: 1;
+    justify-content: center;
+    min-height: 46px;
+    font-size: 14px;
+  }
+
+  .phone-sheet > div {
+    animation: phone-sheet-in 0.2s ease-out;
+  }
+}
+
+@keyframes phone-sheet-in {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phone-sheet > div {
+    animation: none;
+  }
 }
 
 .editorial-prose {
@@ -259,6 +321,51 @@ html {
 
 .math-text-block li {
   margin-bottom: 3px;
+}
+
+@media (max-width: 767px) {
+  .editorial-prose {
+    line-height: 1.75;
+  }
+  .editorial-prose h1 {
+    font-size: 27px;
+  }
+  .editorial-prose h2 {
+    font-size: 23px;
+    margin-top: 36px;
+  }
+  .editorial-prose h3 {
+    font-size: 20.5px;
+  }
+  .editorial-prose h4 {
+    font-size: 19px;
+  }
+  .editorial-prose h5 {
+    font-size: 18px;
+  }
+  .editorial-prose h6 {
+    font-size: 17.5px;
+  }
+  /* Room for the bar that stays at the top */
+  .editorial-prose :is(h1, h2, h3, h4, h5, h6) {
+    scroll-margin-top: 72px;
+  }
+}
+
+/* In a layer, so `hidden` on a button still hides it */
+@layer components {
+  @media (max-width: 767px) {
+    :is(main, [role="dialog"]) button:is(.py-0\.5, .py-1, .py-1\.5, .py-2) {
+      min-height: 38px;
+    }
+    :is(main, [role="dialog"]) button:is(.p-1, .p-1\.5, .p-2) {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 38px;
+      min-height: 38px;
+    }
+  }
 }
 
 /* Markdown viewer (src/markdown-viewer/) in Mentorion's colors */

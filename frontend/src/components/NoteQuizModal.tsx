@@ -18,7 +18,7 @@ interface NoteQuizModalProps {
 /** Practice quiz of one note. Both panes stay mounted, so switching keeps answers and scroll positions. */
 export function NoteQuizModal({ note, lang, onPracticeLogged, onClose }: NoteQuizModalProps) {
   const zh = lang === "zh-Hant";
-  const { fullscreen, split, setFullscreen, setSplit } = useQuizLayout();
+  const { phone, fullscreen, split, setFullscreen, setSplit } = useQuizLayout();
   const [tab, setTab] = useState<"quiz" | "note">("quiz");
   const noteHtml = useMemo(() => renderMentorionMarkdown(note.content || "", note.id), [note.content, note.id]);
 
@@ -36,7 +36,7 @@ export function NoteQuizModal({ note, lang, onPracticeLogged, onClose }: NoteQui
       open
       tier="base"
       closeOnBackdrop={!fullscreen}
-      onClose={() => (fullscreen ? setFullscreen(false) : onClose())}
+      onClose={() => (fullscreen && !phone ? setFullscreen(false) : onClose())}
       backdropClassName={fullscreen ? "fixed inset-0 z-[60] flex bg-white" : undefined}
     >
       <div
@@ -44,7 +44,7 @@ export function NoteQuizModal({ note, lang, onPracticeLogged, onClose }: NoteQui
           fullscreen ? "h-full" : "max-w-3xl max-h-[90dvh] rounded-2xl border border-zinc-200 shadow-2xl overflow-hidden"
         }`}
       >
-        <div className="flex items-center gap-3 px-4 sm:px-6 py-2.5 border-b border-zinc-200 bg-zinc-50">
+        <div className="flex items-center gap-3 px-4 sm:px-6 py-2.5 border-b border-zinc-200 bg-zinc-50 max-md:pt-[max(0.625rem,env(safe-area-inset-top))]">
           <div className="inline-flex shrink-0 items-center p-0.5 rounded-xl bg-zinc-200/75 border border-zinc-200">
             <button type="button" aria-pressed={!split && tab === "quiz"} onClick={() => showTab("quiz")} className={tabClass(!split && tab === "quiz")}>
               {zh ? "測驗" : "Quiz"}
@@ -69,8 +69,8 @@ export function NoteQuizModal({ note, lang, onPracticeLogged, onClose }: NoteQui
         </div>
 
         <div className="flex flex-1 min-h-0">
-          <div className={tab === "quiz" ? "flex-1 min-w-0 overflow-y-auto p-4 sm:p-6" : "hidden"}>
-            <div className="mx-auto max-w-3xl">
+          <div className={tab === "quiz" ? "flex-1 min-w-0 overflow-y-auto md:p-6" : "hidden"}>
+            <div className="mx-auto max-w-3xl max-md:p-4 max-md:pb-0">
               <QuizPanel
                 note={note}
                 lang={lang}
