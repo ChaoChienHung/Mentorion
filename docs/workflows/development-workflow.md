@@ -8,7 +8,7 @@
 
 ```bash
 pip install -e '.[dev]'
-./venv/bin/uvicorn backend.app.main:app --reload
+./venv/bin/uvicorn backend.app.main:app --reload --reload-dir backend
 ```
 
 ### Frontend

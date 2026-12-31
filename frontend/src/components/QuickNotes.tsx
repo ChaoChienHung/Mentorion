@@ -3,6 +3,8 @@ import { ArrowLeft, NotebookPen, Pencil, Pin, Plus, Search, Trash2, X } from "lu
 import type { MentorionLang } from "../i18n";
 import { readApiError } from "../utils/apiError";
 import { renderMentorionMarkdown } from "../utils/markdown";
+import { useKeyboardInset } from "../hooks/useKeyboardInset";
+import { usePhone } from "../hooks/usePhone";
 import { ModalShell } from "./ModalShell";
 
 interface QuickNote {
@@ -49,9 +51,9 @@ const COPY = {
     emptyHint: "記下還不需要排進複習的想法。",
     noMatch: "沒有符合的筆記。",
     noContent: "這則筆記沒有內容。",
-    title: "筆記標題",
+    title: "標題（可以不填）",
     content: "用 Markdown 寫筆記...",
-    titleRequired: "請輸入筆記標題。",
+    needsText: "先寫一點內容再儲存。",
     hint: "支援 Markdown 與 LaTeX · ⌘S / Ctrl+S 儲存",
     conflict: "這則筆記已在別處修改。請先複製你的內容，取消編輯並重新開啟筆記，即可看到最新版本。",
     failed: "操作失敗，請確認後端是否正在執行。",
@@ -77,9 +79,9 @@ const COPY = {
     emptyHint: "Jot down ideas that do not need a review schedule yet.",
     noMatch: "No matching notes.",
     noContent: "This note is empty.",
-    title: "Note title",
+    title: "Title (optional)",
     content: "Write in Markdown...",
-    titleRequired: "Please enter a note title.",
+    needsText: "Write something before saving.",
     hint: "Markdown and LaTeX · ⌘S / Ctrl+S to save",
     conflict:
       "This note was changed elsewhere. Copy your text, cancel editing and reopen the notes to see the latest version.",
@@ -118,6 +120,10 @@ const previewOf = (source: string) =>
     .trim()
     .slice(0, 160);
 
+/** A note without a title is named after its first line. */
+const titleFrom = (content: string) =>
+  previewOf(content.split("\n").find((line) => previewOf(line)) ?? "").slice(0, 60);
+
 /**
  * Quick notes over the current view. The component stays mounted while closed,
  * so unsaved drafts survive closing the window and changing views.
@@ -134,6 +140,8 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
   const [error, setError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
+  const phone = usePhone();
+  const keyboard = useKeyboardInset(open && phone);
 
   const request = useCallback(
     async (path = "", method = "GET", body?: unknown) => {
@@ -237,6 +245,13 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
     });
   };
 
+  // On a phone it opens on an empty note, ready to type; the list is one tap away.
+  const [wasOpen, setWasOpen] = useState(false);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open && phone) startNew();
+  }
+
   const discard = (id: NoteId) => {
     setDraft(id, undefined);
     setError(null);
@@ -261,12 +276,13 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
 
   const save = () => {
     if (!draft || activeId === null || !isDirty(draft)) return;
-    if (!draft.title.trim()) {
-      setError(t.titleRequired);
+    const title = draft.title.trim() || titleFrom(draft.content);
+    if (!title) {
+      setError(t.needsText);
       return;
     }
     void run(async () => {
-      const { title, content, baseContent } = draft;
+      const { content, baseContent } = draft;
       const saved: QuickNote =
         activeId === "new"
           ? await request("", "POST", { title, content, pinned: draft.pinned })
@@ -357,13 +373,14 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
       onClose={onClose}
       tier="nested"
       ariaLabelledBy="quick-notes-title"
-      backdropClassName="fixed inset-0 z-[65] flex items-center justify-center bg-zinc-950/45 backdrop-blur-[2px] md:p-6"
+      backdropClassName="phone-sheet fixed inset-0 z-[65] flex items-center justify-center bg-zinc-950/45 max-md:items-end md:backdrop-blur-[2px] md:p-6"
     >
       <div
         ref={panelRef}
         tabIndex={-1}
         onKeyDown={handleKeyDown}
-        className="flex h-full w-full flex-col overflow-hidden bg-white outline-none md:h-[min(760px,100%)] md:max-w-[1040px] md:rounded-2xl md:border md:border-zinc-200 md:shadow-2xl"
+        style={phone ? { height: `min(72dvh, calc(100dvh - ${keyboard}px - 1.5rem))`, marginBottom: keyboard } : undefined}
+        className="flex w-full flex-col overflow-hidden bg-white outline-none max-md:rounded-t-2xl max-md:pb-[env(safe-area-inset-bottom)] md:h-[min(760px,100%)] md:max-w-[1040px] md:rounded-2xl md:border md:border-zinc-200 md:shadow-2xl"
       >
         <div className="flex shrink-0 items-center justify-between border-b border-zinc-200 py-3 pl-5 pr-3">
           <h2 id="quick-notes-title" className="font-display text-lg font-bold text-zinc-900">
@@ -448,7 +465,7 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
                         value={draft.title}
                         maxLength={200}
                         readOnly={busy}
-                        autoFocus={activeId === "new"}
+                        autoFocus={activeId === "new" && !phone}
                         placeholder={t.title}
                         aria-label={t.title}
                         onChange={(e) => setDraft(activeId, { ...draft, title: e.target.value })}
@@ -538,7 +555,7 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
                         key={`${activeId}-content`}
                         value={draft.content}
                         readOnly={busy}
-                        autoFocus={activeId !== "new"}
+                        autoFocus={activeId !== "new" || phone}
                         placeholder={t.content}
                         aria-label={t.content}
                         onChange={(e) => setDraft(activeId, { ...draft, content: e.target.value })}

@@ -9,6 +9,7 @@ export function PhoneTopBar({
   lang,
   children,
   below,
+  action,
   className = "",
 }: {
   onBack: () => void;
@@ -16,6 +17,8 @@ export function PhoneTopBar({
   lang: MentorionLang;
   children?: ReactNode;
   below?: ReactNode;
+  /** One more button, left of "⋯". */
+  action?: ReactNode;
   className?: string;
 }) {
   const zh = lang === "zh-Hant";
@@ -26,6 +29,7 @@ export function PhoneTopBar({
           <ArrowLeft size={19} />
         </button>
         <div className="flex min-w-0 flex-1 items-center justify-center gap-2">{children}</div>
+        {action}
         {onMore ? (
           <button type="button" onClick={onMore} aria-label={zh ? "更多" : "More"} className="shrink-0 p-3 text-zinc-700">
             <Ellipsis size={19} />

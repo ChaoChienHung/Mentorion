@@ -20,6 +20,7 @@
 | 複習與排程 UX（FSRS 後端排程、Review Mode、每日學習模式、Calendar / Review Journal） | `backend/app/`、`frontend/src/` | [specs/review-mode-spec.md](specs/review-mode-spec.md)、[design/review-journal-design.md](design/review-journal-design.md)、[guide/user-guide.md](guide/user-guide.md) |
 | 手機連線與離線（Tailscale、放行的主機、離線與同步規則） | `frontend/vite.config.ts`、`frontend/src/offline/`、`backend/app/api/v1/routers/sync.py` | 步驟見根目錄 `README.md`（用手機連到電腦）；行為見 [specs/phone-access-spec.md](specs/phone-access-spec.md) |
 | 適性配題（依熟練度分配題型） | `backend/app/domain/quiz_mix.py`、`backend/app/schemas/quiz_mix.py`、`frontend/src/components/AdaptiveMixSettings.tsx` | [specs/review-mode-spec.md](specs/review-mode-spec.md) §4.7、[api.md](api.md)（適性配題） |
+| 載入速度（ETag、程式拆分、字型） | `backend/app/core/etag.py`、`frontend/src/App.tsx`、`frontend/index.html` | [tech/loading-performance.md](tech/loading-performance.md) |
 | Markdown 顯示（表格、圖、放大、網址） | `frontend/src/markdown-viewer/`、`frontend/src/utils/markdown.ts` | [tech/ui-component-patterns.md](tech/ui-component-patterns.md)、[tech/note-performance.md](tech/note-performance.md)（大篇筆記的效能）、[api.md](api.md)（筆記圖檔） |
 | 快速筆記（彈出視窗、`quick_notes`） | `backend/app/api/v1/routers/quick_notes.py`、`frontend/src/components/QuickNotes.tsx` | [api.md](api.md)（快速筆記） |
 | Agent 工程規範與文件 | repo root、`docs/agents/` | `docs/agents/`（[guardrails.md](agents/guardrails.md)、[provenance.md](agents/provenance.md)、[evals.md](agents/evals.md)、[workflows.md](agents/workflows.md)）；重構紀錄見 [tech/refactor-log.md](tech/refactor-log.md)；里程碑見 [design/journal-design.md](design/journal-design.md) |

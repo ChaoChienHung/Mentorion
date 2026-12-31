@@ -12,6 +12,7 @@ import {
 } from "../utils/tags";
 import { TagFilterDropdown } from "./TagFilterDropdown";
 import { useDelayedLoading } from "../hooks/useDelayedLoading";
+import { QuickNotesButton } from "./QuickNotesButton";
 import { FullscreenButton } from "./FullscreenButton";
 import { useQuizLayout } from "../hooks/useQuizLayout";
 import { QuizPanel } from "./QuizPanel";
@@ -680,6 +681,7 @@ export function InterleavedPracticeView({
             </div>
           </div>
 
+          {phone && <QuickNotesButton lang={lang} place="fullscreen" />}
           <QuizPanel
             note={placeholderNote}
             lang={lang}

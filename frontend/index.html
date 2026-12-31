@@ -10,6 +10,9 @@
     <meta name="apple-mobile-web-app-title" content="Mentorion" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Mentorion — Active Recall &amp; Study Scheduler</title>
+    <!-- Not an @import: a stylesheet from another server would hold back the first paint. System fonts show until it arrives. -->
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;600;700&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap" />
   </head>
   <body>
     <div id="root"></div>

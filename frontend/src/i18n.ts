@@ -45,7 +45,7 @@ export const MENTORION_COPY = {
     notesList: (n: number) => `閱讀清單 (${n})`,
     startQuiz: "開始測驗",
     hideQuiz: "收起測驗",
-    copyPrompt: "複製提示詞",
+    copyPrompt: "讓外部 AI 考我",
     copied: "已複製",
     schemaTitle: "匯入筆記",
     schemaDesc:
@@ -100,7 +100,7 @@ export const MENTORION_COPY = {
     notesList: (n: number) => `Notes (${n})`,
     startQuiz: "Start Quiz",
     hideQuiz: "Hide Quiz",
-    copyPrompt: "Copy Prompt",
+    copyPrompt: "Quiz me in another AI",
     copied: "Copied",
     schemaTitle: "Import Notes",
     schemaDesc:

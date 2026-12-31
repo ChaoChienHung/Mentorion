@@ -25,7 +25,7 @@ pip install -e '.[dev]'
 # 預設 port 8000，或透過 MENTORION_PORT / --port 任意指定
 MENTORION_PORT=8000 ./venv/bin/python -m backend.app.main
 # 或使用 uvicorn 熱重載
-./venv/bin/uvicorn backend.app.main:app --reload --port 8000
+./venv/bin/uvicorn backend.app.main:app --reload --reload-dir backend --port 8000
 ```
 > 後端啟動時會自動在 `backend/` 下建立 `app.db`，並將實際 URL 寫入 `~/.mentorion/runtime.json` 供前端與 Nexus 自動發現（API 文件位於 `http://localhost:8000/docs`）。
 

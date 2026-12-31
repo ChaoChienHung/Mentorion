@@ -32,6 +32,7 @@ import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { CustomDatePicker } from "./CustomDatePicker";
 import { FullscreenButton } from "./FullscreenButton";
 import { PhoneSheet, SheetAction } from "./PhoneSheet";
+import { QuickNotesButton } from "./QuickNotesButton";
 import { PhoneTopBar } from "./PhoneTopBar";
 import { ModalShell } from "./ModalShell";
 import { useQuizLayout } from "../hooks/useQuizLayout";
@@ -734,6 +735,7 @@ export function RevisionCardModal({
         >
         {phone ? (
           <>
+            <QuickNotesButton lang={lang} place="fullscreen" />
             <PhoneTopBar
               lang={lang}
               onBack={goBack}

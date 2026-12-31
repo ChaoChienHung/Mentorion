@@ -27,6 +27,7 @@ import type { Note, QuestionBankInitialFilter, QuizQuestion, Task } from "../typ
 import { useBackLayer } from "../hooks/useBackLayer";
 import { usePhone } from "../hooks/usePhone";
 import { FilterRow, FilterSheetFooter, PhoneListHeader } from "./PhoneListHeader";
+import { PhoneOutline } from "./PhoneOutline";
 import { PhoneSheet, SheetAction } from "./PhoneSheet";
 import { PhoneTopBar } from "./PhoneTopBar";
 import { NoteQuizModal } from "./NoteQuizModal";
@@ -342,9 +343,10 @@ export function EditorialReaderView({
   }, [selectedId]);
 
   useEffect(() => {
-    if (!proseRef.current) return;
+    // Phones have a button for it in the top bar.
+    if (!proseRef.current || phone) return;
     return attachOutline(proseRef.current, { label: lang === "zh-Hant" ? "目錄" : "Contents" });
-  }, [renderedHtml, editingNote, creatingNote, lang]);
+  }, [renderedHtml, editingNote, creatingNote, lang, phone]);
 
   const editPreviewHtml = useMemo(
     () => (editingNote && editPreview ? renderMentorionMarkdown(editContent || "", activeNote?.id, undefined, editImages.previews) : ""),
@@ -1292,6 +1294,7 @@ export function EditorialReaderView({
           <button
             type="button"
             onClick={() => handleCopyPrompt(activeNote)}
+            title={lang === "zh-Hant" ? "複製整篇筆記和出題指令，貼到 ChatGPT 等 AI，它會考你並給回饋；結果不會記錄在 Mentorion" : "Copies the note with instructions. Paste it into an AI chat and it quizzes you; results are not recorded here"}
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-800 text-xs font-medium cursor-pointer"
           >
             {copiedId === activeNote.id ? (
@@ -1347,6 +1350,7 @@ export function EditorialReaderView({
           lang={lang}
           onBack={goBack}
           onMore={editingNote ? undefined : () => setMoreOpen(true)}
+          action={!editingNote && <PhoneOutline articleRef={proseRef} lang={lang} />}
           className="-mx-4 -mt-[max(1rem,env(safe-area-inset-top))]"
         >
           <span className={`truncate text-sm font-semibold transition-opacity ${titleGone || editingNote ? "opacity-100" : "opacity-0"}`}>
@@ -1734,6 +1738,7 @@ export function EditorialReaderView({
         <SheetAction
           icon={copiedId === activeNote.id ? <Check size={17} /> : <Copy size={17} />}
           label={copiedId === activeNote.id ? t.copied : t.copyPrompt}
+          detail={lang === "zh-Hant" ? "貼到 ChatGPT 等" : "for ChatGPT etc."}
           onClick={() => handleCopyPrompt(activeNote)}
         />
         <SheetAction

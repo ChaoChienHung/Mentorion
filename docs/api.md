@@ -192,6 +192,10 @@ Schema 定義於 `backend/app/schemas/note_ai.py`，整理與解析邏輯位於 
 - `GET /api/daily-mode` → `DailyModeStatus`；`PUT /api/daily-mode`（body `DailyModeSettings`：`enabled`、`start_date`、`end_date?`（`null` = 沒有結束日）、`daily_target` 1–50，預設 `5`；`end_date < start_date` 回 `422`）→ 存入 SQLite `daily_study_settings`（每位使用者一筆）並回傳最新 `DailyModeStatus`。Schema 在 `backend/app/schemas/daily_mode.py`，計算在 `backend/app/domain/daily_mode.py`。
 - `DailyModeStatus`：`settings`、`today`、`phase`（`off`／`upcoming`／`active`／`ended`）、`today_completed`／`today_target`／`today_remaining`、`debt`、`debt_days[]`（`{date, completed, target, shortfall}`，只列有缺額的過去日期）、`completed_in_range`。規則見 [specs/review-mode-spec.md](specs/review-mode-spec.md) §4.5。
 
+## 快取（ETag）
+
+所有 `GET` 的 JSON 回應都帶 `ETag` 與 `Cache-Control: private, no-cache`。請求帶著相同的 `If-None-Match` 時回 `304`，沒有內容；瀏覽器會自動處理，前端程式不用改。原因見 [tech/loading-performance.md](tech/loading-performance.md)。
+
 ## 快速筆記（Quick Notes）
 
 不需要排進複習的 Markdown 筆記，存在 SQLite `quick_notes`。它和學習筆記 `notes` 是兩張表：不出現在筆記庫、不出題、不排程、不計學分，也不會寫進外部 Vault。Schema 在 `backend/app/schemas/quick_note.py`；所有端點只存取目前使用者的筆記，別人的或不存在的回 `404`。

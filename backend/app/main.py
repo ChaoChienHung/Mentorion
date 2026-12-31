@@ -9,6 +9,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 # Routers
 # -------
 from .api.v1.dependencies import rate_limit
+from .core.etag import JsonEtagMiddleware
 from .core.errors import register_error_handlers
 from .api.v1.routes import _sync_study_completions_for_user, router as v1_router
 
@@ -129,6 +130,9 @@ register_error_handlers(app)
 # Rate Limiter
 # ------------
 app.middleware("http")(rate_limit)
+
+# Unchanged data is not sent again. Added before gzip, so it compares the plain body.
+app.add_middleware(JsonEtagMiddleware)
 
 # The list of notes is over 1 MB; a phone on a mobile network feels that.
 app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)

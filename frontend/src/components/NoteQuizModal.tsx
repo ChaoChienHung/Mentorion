@@ -3,6 +3,7 @@ import type { Note } from "../types";
 import type { MentorionLang } from "../i18n";
 import { useQuizLayout } from "../hooks/useQuizLayout";
 import { renderMentorionMarkdown } from "../utils/markdown";
+import { QuickNotesButton } from "./QuickNotesButton";
 import { FullscreenButton } from "./FullscreenButton";
 import { ModalShell } from "./ModalShell";
 import { NoteProse } from "./NoteProse";
@@ -68,6 +69,7 @@ export function NoteQuizModal({ note, lang, onPracticeLogged, onClose }: NoteQui
           <FullscreenButton fullscreen={fullscreen} onChange={setFullscreen} lang={lang} />
         </div>
 
+        {phone && <QuickNotesButton lang={lang} place="fullscreen" />}
         <div className="flex flex-1 min-h-0">
           <div className={tab === "quiz" ? "flex-1 min-w-0 overflow-y-auto md:p-6" : "hidden"}>
             <div className="mx-auto max-w-3xl max-md:p-4 max-md:pb-0">

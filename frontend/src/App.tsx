@@ -31,9 +31,7 @@ import { MobileNav } from "./components/MobileNav";
 import { PhoneMorePage } from "./components/PhoneMorePage";
 import { OfflineStatusBar } from "./components/OfflineStatusBar";
 import { TodayView } from "./components/TodayView";
-import { HelpModal } from "./components/HelpModal";
-import { QuickNotes } from "./components/QuickNotes";
-import { SettingsModal } from "./components/SettingsModal";
+import { QuickNotesButton } from "./components/QuickNotesButton";
 import { MENTORION_COPY, type MentorionLang } from "./i18n";
 import { setTagCatalog, tagText, useTagCatalog, type TagCatalog } from "./utils/tags";
 import type {
@@ -46,17 +44,31 @@ import type {
 } from "./types";
 import { SYNCED_EVENT } from "./offline/mentorion";
 import { useOffline } from "./offline/useOffline";
+import { QUICK_NOTES_EVENT } from "./utils/quickNotes";
 import { readApiError } from "./utils/apiError";
 import { copyToClipboard } from "./utils/clipboard";
 import { toLocalDateStr } from "./utils/date";
 import { REVIEW_GRADES, reviewGradeHint, reviewGradeLabel, type ReviewGrade } from "./utils/reviewGrades";
 import { resetWorkspaceScroll, WORKSPACE_SCROLL_CONTAINER_ID } from "./utils/scroll";
 
+const loadReader = () => import("./components/EditorialReaderView");
+const loadBank = () => import("./components/QuestionBankView");
+const loadPractice = () => import("./components/InterleavedPracticeView");
+const loadRevisionCard = () => import("./components/RevisionCardModal");
+const loadCalendar = () => import("./components/CalendarScheduleView");
+const loadQuickNotes = () => import("./components/QuickNotes");
+const loadSettings = () => import("./components/SettingsModal");
+/** Fetched once the first page is up, so the first tap on a tab does not wait. */
+const LIKELY_NEXT = [loadRevisionCard, loadReader, loadPractice, loadBank, loadCalendar, loadQuickNotes, loadSettings];
+
 const OverviewView = lazy(() =>
   import("./components/OverviewView").then((m) => ({ default: m.OverviewView })),
 );
+const HelpModal = lazy(() => import("./components/HelpModal").then((m) => ({ default: m.HelpModal })));
+const QuickNotes = lazy(() => loadQuickNotes().then((m) => ({ default: m.QuickNotes })));
+const SettingsModal = lazy(() => loadSettings().then((m) => ({ default: m.SettingsModal })));
 const CalendarScheduleView = lazy(() =>
-  import("./components/CalendarScheduleView").then((m) => ({ default: m.CalendarScheduleView })),
+  loadCalendar().then((m) => ({ default: m.CalendarScheduleView })),
 );
 const NewTaskView = lazy(() =>
   import("./components/NewTaskView").then((m) => ({ default: m.NewTaskView })),
@@ -65,13 +77,13 @@ const StatsView = lazy(() =>
   import("./components/StatsView").then((m) => ({ default: m.StatsView })),
 );
 const EditorialReaderView = lazy(() =>
-  import("./components/EditorialReaderView").then((m) => ({ default: m.EditorialReaderView })),
+  loadReader().then((m) => ({ default: m.EditorialReaderView })),
 );
 const QuestionBankView = lazy(() =>
-  import("./components/QuestionBankView").then((m) => ({ default: m.QuestionBankView })),
+  loadBank().then((m) => ({ default: m.QuestionBankView })),
 );
 const InterleavedPracticeView = lazy(() =>
-  import("./components/InterleavedPracticeView").then((m) => ({ default: m.InterleavedPracticeView })),
+  loadPractice().then((m) => ({ default: m.InterleavedPracticeView })),
 );
 const SchemaSourcePanel = lazy(() =>
   import("./components/SchemaSourcePanel").then((m) => ({ default: m.SchemaSourcePanel })),
@@ -80,7 +92,7 @@ const CoachPanel = lazy(() =>
   import("./components/CoachPanel").then((m) => ({ default: m.CoachPanel })),
 );
 const RevisionCardModal = lazy(() =>
-  import("./components/RevisionCardModal").then((m) => ({ default: m.RevisionCardModal })),
+  loadRevisionCard().then((m) => ({ default: m.RevisionCardModal })),
 );
 
 interface GoogleProfile {
@@ -136,6 +148,9 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [quickNotesOpen, setQuickNotesOpen] = useState(false);
+  // Stays mounted after the first use, so unsaved drafts survive closing it.
+  const [quickNotesUsed, setQuickNotesUsed] = useState(false);
+  if (quickNotesOpen && !quickNotesUsed) setQuickNotesUsed(true);
   // Below md the sidebar is replaced by the bottom tabs and the "More" page.
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -147,8 +162,13 @@ export default function App() {
         setQuickNotesOpen((open) => !open);
       }
     };
+    const onAsked = () => setQuickNotesOpen(true);
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener(QUICK_NOTES_EVENT, onAsked);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener(QUICK_NOTES_EVENT, onAsked);
+    };
   }, []);
   const [llmAvailable, setLlmAvailable] = useState<boolean>(false);
   const t = MENTORION_COPY[lang];
@@ -187,6 +207,7 @@ export default function App() {
   const [dailyMode, setDailyMode] = useState<DailyModeStatus | null>(null);
   const [dailyModeOpen, setDailyModeOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [notesLoading, setNotesLoading] = useState(true);
 
   // Calendar view parameters
   const [currentCalendarDate, setCurrentCalendarDate] = useState<Date>(new Date());
@@ -231,9 +252,19 @@ export default function App() {
   // Until then an empty list does not mean "nothing due".
   const [tasksLoaded, setTasksLoaded] = useState(false);
   const fetchData = useCallback(async () => {
+    // Every note with its full text: by far the largest answer. A phone starts on a page that does without it, so there
+    // it is asked for last and does not compete with the rest.
+    const loadNotes = () =>
+      authFetch("/api/notes")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((list) => {
+          if (Array.isArray(list)) setNotes(list);
+        })
+        .catch((err) => console.error("Error fetching notes:", err))
+        .finally(() => setNotesLoading(false));
+    const early = window.matchMedia("(max-width: 767px)").matches ? undefined : loadNotes();
     try {
-      const [notesRes, tasksRes, statsRes, dailyModeRes, tagsRes] = await Promise.all([
-        authFetch("/api/notes").then((r) => (r.ok ? r.json() : null)),
+      const [tasksRes, statsRes, dailyModeRes, tagsRes] = await Promise.all([
         authFetch("/api/tasks?hideArchived=1").then((r) => (r.ok ? r.json() : null)),
         authFetch("/api/stats").then((r) => (r.ok ? r.json() : null)),
         authFetch("/api/daily-mode").then((r) => (r.ok ? r.json() : null)).catch(() => null),
@@ -241,7 +272,6 @@ export default function App() {
       ]);
 
       if (tagsRes) setTagCatalog(tagsRes as TagCatalog);
-      if (Array.isArray(notesRes)) setNotes(notesRes);
       if (Array.isArray(tasksRes)) {
         setTasks(tasksRes);
         setTasksLoaded(true);
@@ -253,11 +283,23 @@ export default function App() {
     } finally {
       setLoading(false);
     }
+    await (early ?? loadNotes());
   }, [authFetch]);
 
   useEffect(() => {
     void fetchData();
   }, [fetchData]);
+
+  // Today and the calendar show tasks only.
+  const waiting = loading || (notesLoading && !(phone && (activeTab === "cover" || activeTab === "calendar")));
+  useEffect(() => {
+    if (waiting) return;
+    const timer = window.setTimeout(() => {
+      // Offline or a new version on the computer: the view itself tries again when it is opened.
+      for (const load of LIKELY_NEXT) load().catch(() => undefined);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [waiting]);
 
   // What the computer worked out from this device's records: next dates, new tasks, statistics.
   useEffect(() => {
@@ -938,6 +980,8 @@ export default function App() {
         onToggleMenu={() => setMobileMenuOpen((open) => !open)}
       />
 
+      {phone && <QuickNotesButton lang={lang} place={activeTab === "interleaved" || activeTab === "bank" ? "raised" : "page"} />}
+
       {phone && mobileMenuOpen && (
         <PhoneMorePage
           lang={lang}
@@ -946,7 +990,6 @@ export default function App() {
           onClose={() => setMobileMenuOpen(false)}
           onNavigateTab={setActiveTab}
           onOpenDailyMode={() => setDailyModeOpen(true)}
-          onOpenQuickNotes={() => setQuickNotesOpen(true)}
           onOpenHelp={() => setHelpOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
         />
@@ -959,7 +1002,7 @@ export default function App() {
           id={WORKSPACE_SCROLL_CONTAINER_ID}
           className="flex-1 max-md:overflow-x-clip md:overflow-y-auto [overflow-anchor:none]"
         >
-          {loading ? (
+          {waiting ? (
             <div className="p-4 sm:p-8 md:p-12 flex flex-col items-center justify-center h-96 text-zinc-400">
               <Loader2 size={24} className="animate-spin mb-3" />
               <p className="text-xs tracking-wide">Loading Mentorion...</p>
@@ -1094,8 +1137,8 @@ export default function App() {
                         if (ok) {
                           notifySuccess(
                             lang === "zh-Hant"
-                              ? "已複製 Prompt"
-                              : "Prompt copied",
+                              ? "已複製，貼到 ChatGPT 等 AI 就會開始考你"
+                              : "Copied. Paste it into an AI chat to be quizzed",
                           );
                         } else {
                           notifyError(
@@ -1394,28 +1437,21 @@ export default function App() {
         onSave={saveDailyMode}
       />
 
-      <SettingsModal
-        open={settingsOpen}
+      <Suspense fallback={null}>
+      {settingsOpen && <SettingsModal
+        open
         lang={lang}
         onChangeLang={handleChangeLang}
         onLlmStatusChanged={refreshLlmStatus}
         calendarConnected={Boolean(googleAccessToken)}
         onOpenCalendar={openCalendarSync}
         onClose={() => setSettingsOpen(false)}
-      />
-
-      <HelpModal
-        open={helpOpen}
-        lang={lang}
-        onClose={() => setHelpOpen(false)}
-      />
-
-      <QuickNotes
-        open={quickNotesOpen}
-        lang={lang}
-        authFetch={authFetch}
-        onClose={() => setQuickNotesOpen(false)}
-      />
+      />}
+      {helpOpen && <HelpModal open lang={lang} onClose={() => setHelpOpen(false)} />}
+      {quickNotesUsed && (
+        <QuickNotes open={quickNotesOpen} lang={lang} authFetch={authFetch} onClose={() => setQuickNotesOpen(false)} />
+      )}
+      </Suspense>
     </div>
   );
 }
