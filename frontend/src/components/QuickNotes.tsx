@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, NotebookPen, Pencil, Pin, Plus, Search, Trash2, X } from "lucide-react";
 import type { MentorionLang } from "../i18n";
+import { SYNCED_EVENT } from "../offline/mentorion";
 import { readApiError } from "../utils/apiError";
 import { renderMentorionMarkdown } from "../utils/markdown";
 import { useKeyboardInset } from "../hooks/useKeyboardInset";
@@ -140,6 +141,8 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
   const [error, setError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
+  /** Goes up when a change starts and when it ends, so a list asked for before that is not used. */
+  const changes = useRef(0);
   const phone = usePhone();
   const keyboard = useKeyboardInset(open && phone);
 
@@ -161,18 +164,25 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
   useEffect(() => {
     if (!open) return;
     let current = true;
-    request()
-      .then((list: QuickNote[]) => {
-        if (!current) return;
-        setNotes(sortNotes(list));
-        setLoaded(true);
-        setError(null);
-      })
-      .catch((err: Error) => {
-        if (current) setError(err.message);
-      });
+    const load = (): Promise<void> => {
+      const before = changes.current;
+      return request()
+        .then((list: QuickNote[]) => {
+          if (!current) return;
+          if (before !== changes.current) return load();
+          setNotes(sortNotes(list));
+          setLoaded(true);
+          setError(null);
+        })
+        .catch((err: Error) => {
+          if (current) setError(err.message);
+        });
+    };
+    void load();
+    window.addEventListener(SYNCED_EVENT, load);
     return () => {
       current = false;
+      window.removeEventListener(SYNCED_EVENT, load);
     };
   }, [open, request]);
 
@@ -184,15 +194,19 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
     return () => window.removeEventListener("beforeunload", warn);
   }, [hasUnsaved]);
 
+  const [wasOpen, setWasOpen] = useState(false);
+  const [openedFrom, setOpenedFrom] = useState<Element | null>(null);
+
   // Move focus into the window, and back to where it was afterwards.
   useEffect(() => {
     if (!open) return;
-    const previous = document.activeElement;
-    panelRef.current?.focus();
+    const panel = panelRef.current;
+    // On a phone the text field already has it, and with it the keyboard.
+    if (!phone || !panel?.contains(document.activeElement)) panel?.focus();
     return () => {
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+      if (openedFrom instanceof HTMLElement && openedFrom.isConnected) openedFrom.focus();
     };
-  }, [open]);
+  }, [open, phone, openedFrom]);
 
   const setDraft = (id: NoteId, draft: Draft | undefined) =>
     setDrafts((all) => ({ ...all, [id]: draft }));
@@ -246,9 +260,9 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
   };
 
   // On a phone it opens on an empty note, ready to type; the list is one tap away.
-  const [wasOpen, setWasOpen] = useState(false);
   if (open !== wasOpen) {
     setWasOpen(open);
+    if (open) setOpenedFrom(document.activeElement);
     if (open && phone) startNew();
   }
 
@@ -261,12 +275,14 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
   const run = async (action: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
+    changes.current++;
     setError(null);
     try {
       await action();
     } catch (err) {
       setError(err instanceof Error ? err.message : t.failed);
     } finally {
+      changes.current++;
       setBusy(false);
     }
   };
@@ -367,6 +383,25 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
     </button>
   );
 
+  const mainActions = draft && activeId !== null ? (
+    <>
+      {/* On a phone an empty new note has nothing to cancel; × closes it. */}
+      {(!phone || activeId !== "new" || isDirty(draft)) && (
+        <button type="button" onClick={() => discard(activeId)} disabled={busy} className={PLAIN_BUTTON}>
+          {t.cancel}
+        </button>
+      )}
+      <button type="button" onClick={save} disabled={busy || !isDirty(draft)} className={PRIMARY_BUTTON}>
+        {busy ? t.saving : t.save}
+      </button>
+    </>
+  ) : note && (
+    <button type="button" onClick={() => startEditing(note)} className={`${PLAIN_BUTTON} border border-zinc-200`}>
+      <Pencil size={15} /> {t.edit}
+    </button>
+  );
+  const phoneDetail = phone && detailOpen;
+
   return (
     <ModalShell
       open={open}
@@ -382,16 +417,25 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
         style={phone ? { height: `min(72dvh, calc(100dvh - ${keyboard}px - 1.5rem))`, marginBottom: keyboard } : undefined}
         className="flex w-full flex-col overflow-hidden bg-white outline-none max-md:rounded-t-2xl max-md:pb-[env(safe-area-inset-bottom)] md:h-[min(760px,100%)] md:max-w-[1040px] md:rounded-2xl md:border md:border-zinc-200 md:shadow-2xl"
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-zinc-200 py-3 pl-5 pr-3">
-          <h2 id="quick-notes-title" className="font-display text-lg font-bold text-zinc-900">
+        <div className="flex shrink-0 items-center justify-between border-b border-zinc-200 py-3 pl-5 pr-3 max-md:gap-1 max-md:py-2">
+          <h2 id="quick-notes-title" className={phoneDetail ? "sr-only" : "font-display text-lg font-bold text-zinc-900"}>
             {t.heading}
           </h2>
+          {phoneDetail && (
+            <>
+              <button type="button" onClick={() => setDetailOpen(false)} className={`${PLAIN_BUTTON} -ml-3 mr-auto`}>
+                <ArrowLeft size={16} /> {t.all}
+              </button>
+              {mainActions}
+            </>
+          )}
           <button type="button" onClick={onClose} className={ICON_BUTTON} aria-label={t.close} title={t.close}>
             <X size={20} />
           </button>
         </div>
 
-        {!loaded ? (
+        {/* A phone starts writing at once; only the list has to wait. */}
+        {!loaded && !(phoneDetail && draft) ? (
           <p role={error ? "alert" : "status"} className="p-6 text-sm text-zinc-600">
             {error ?? t.loading}
           </p>
@@ -420,7 +464,7 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
                 </button>
               </div>
               <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
-                {drafts.new &&
+                {drafts.new && (!phone || isDirty(drafts.new)) &&
                   renderItem("new", drafts.new.title.trim() || t.create, "", t.unsaved, true, drafts.new.pinned)}
                 {visibleNotes.map((n) => {
                   const unsaved = isDirty(drafts[n.id]);
@@ -440,14 +484,6 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
             </aside>
 
             <section className={`min-h-0 min-w-0 flex-1 flex-col md:flex ${detailOpen ? "flex" : "hidden"}`}>
-              <button
-                type="button"
-                onClick={() => setDetailOpen(false)}
-                className={`${PLAIN_BUTTON} ml-2 mt-2 self-start md:hidden`}
-              >
-                <ArrowLeft size={16} /> {t.all}
-              </button>
-
               {activeId === null ? (
                 <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-zinc-600">
                   <NotebookPen size={30} aria-hidden="true" />
@@ -458,7 +494,7 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
                 </div>
               ) : (
                 <>
-                  <div className="flex flex-col gap-2 px-5 pb-2 pt-3 md:flex-row md:items-start md:justify-between md:gap-4 md:pl-7 md:pr-4">
+                  <div className="flex items-start justify-between gap-2 px-5 pb-1 pt-2 max-md:pr-3 md:gap-4 md:pb-2 md:pl-7 md:pr-4 md:pt-3">
                     {draft ? (
                       <input
                         key={activeId}
@@ -469,7 +505,7 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
                         placeholder={t.title}
                         aria-label={t.title}
                         onChange={(e) => setDraft(activeId, { ...draft, title: e.target.value })}
-                        className="min-w-0 flex-1 border-b border-zinc-300 bg-transparent py-1 text-xl font-semibold text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-zinc-900"
+                        className="min-w-0 flex-1 border-b border-zinc-300 max-md:border-transparent bg-transparent py-1 text-xl font-semibold text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-zinc-900"
                       />
                     ) : (
                       <h3 className="min-w-0 flex-1 py-1 text-xl font-semibold text-zinc-900 [overflow-wrap:anywhere]">
@@ -500,24 +536,7 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
                           <Trash2 size={16} />
                         </button>
                       )}
-                      {draft ? (
-                        <>
-                          <button type="button" onClick={() => discard(activeId)} disabled={busy} className={PLAIN_BUTTON}>
-                            {t.cancel}
-                          </button>
-                          <button type="button" onClick={save} disabled={busy || !isDirty(draft)} className={PRIMARY_BUTTON}>
-                            {busy ? t.saving : t.save}
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => note && startEditing(note)}
-                          className={`${PLAIN_BUTTON} border border-zinc-200`}
-                        >
-                          <Pencil size={15} /> {t.edit}
-                        </button>
-                      )}
+                      {!phone && mainActions}
                     </div>
                   </div>
 
@@ -552,7 +571,8 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
                   {draft ? (
                     <>
                       <textarea
-                        key={`${activeId}-content`}
+                        // Coming back from the list on a phone focuses it again.
+                        key={`${activeId}-content-${phoneDetail}`}
                         value={draft.content}
                         readOnly={busy}
                         autoFocus={activeId !== "new" || phone}
@@ -561,7 +581,9 @@ export function QuickNotes({ open, lang, authFetch, onClose }: QuickNotesProps) 
                         onChange={(e) => setDraft(activeId, { ...draft, content: e.target.value })}
                         className="min-h-0 w-full flex-1 resize-none bg-transparent px-5 py-2 text-base leading-relaxed text-zinc-900 outline-none placeholder:text-zinc-400 md:px-7"
                       />
-                      <p className="shrink-0 border-t border-zinc-200 px-5 py-2.5 text-[13px] text-zinc-500 md:px-7">{t.hint}</p>
+                      {!phone && (
+                        <p className="shrink-0 border-t border-zinc-200 px-7 py-2.5 text-[13px] text-zinc-500">{t.hint}</p>
+                      )}
                     </>
                   ) : html ? (
                     <div

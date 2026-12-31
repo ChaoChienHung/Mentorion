@@ -31,7 +31,10 @@ from ....schemas.sync import (
     AcceptBlanksOp,
     AttemptOp,
     CompleteTaskOp,
+    DeleteQuickNoteOp,
+    PinQuickNoteOp,
     PracticeLogOp,
+    SaveQuickNoteOp,
     SkippedOp,
     SyncBatchIn,
     SyncHello,
@@ -43,6 +46,7 @@ from ....schemas.sync import (
 )
 from ..dependencies import get_current_user_optional
 from .helpers import _utc_now_iso
+from .quick_notes import apply_offline_quick_note, list_quick_notes
 from .quiz import _mastery_dict, apply_offline_attempt, apply_offline_blanks
 from .tasks import complete_task, get_daily_mode, get_notes, get_stats, get_tasks, log_practice
 
@@ -93,6 +97,9 @@ def _apply_op(db: Session, user_id: int, op: SyncOp) -> SkippedOp | None:
             )
         else:
             log_practice(db, user_id, payload, at)
+    elif isinstance(op, (SaveQuickNoteOp, PinQuickNoteOp, DeleteQuickNoteOp)):
+        if apply_offline_quick_note(db, user_id, op):
+            return SkippedOp(reason="quick_note_conflict", title=getattr(op, "title", ""))
     return None
 
 
@@ -155,6 +162,7 @@ def _snapshot(db: Session, user: DBUser) -> tuple[SyncLibrary, SyncState]:
         mastery={row.question_id: {**_mastery_dict(row), "note_id": row.note_id} for row in mastery},
         highlights=highlights,
         variable_questions=[serve_question_dict(q) for q in questions if q.get("variables")],
+        quick_notes=list_quick_notes(db=db, current_user=user),
     )
     return library, state
 

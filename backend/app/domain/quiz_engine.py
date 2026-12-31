@@ -21,6 +21,7 @@ from ..schemas.quiz import (
     QuizQuestionItem,
     QuestionsSidecarFile,
 )
+from .question_export import TYPE_LABELS
 from .schema_source import DocumentSchemaMapping, scan_markdown_source
 
 _QUESTION_LIST_ADAPTER = TypeAdapter(List[QuizQuestionItem])
@@ -883,6 +884,71 @@ def parse_pasted_questions(text: str) -> tuple[List[QuizQuestionItem], List[Dict
                     field = "answer"
                 issues.append({"index": i + 1, "field": field, "message": message})
     return questions, issues
+
+
+_CHAT_QUIZ_TEXT: Dict[str, Dict[str, str]] = {
+    "zh-Hant": {
+        "intro": "你是一位專精間隔重複學習的導師。請根據下方的學習筆記考我，總共 {count} 題。\n\n",
+        "types": "- 只用這些題型：{types}。題數夠的話每種都要出到。\n",
+        "turns": "- 一次只出一題，等我回答後先說對錯、正確答案與原因，再出下一題。我回答之前不要透露答案。\n",
+        "source": "- 題目要能用筆記內容回答，不要考筆記沒提到的事。公式用 LaTeX。\n",
+        "end": "- 全部答完後，告訴我答對幾題，以及哪些觀念該回去複習。\n- 全程使用繁體中文，專有名詞可保留英文。\n",
+    },
+    "en": {
+        "intro": "You are an expert spaced-repetition tutor. Quiz me on the study note below, {count} questions in total.\n\n",
+        "types": "- Use only these question types: {types}. Use every type if there are enough questions.\n",
+        "turns": "- Ask one question at a time. After I answer, say whether I was right, the correct answer and why, then ask the next one. Never reveal an answer before I reply.\n",
+        "source": "- Every question must be answerable from the note; do not ask about anything it does not cover. Write formulas in LaTeX.\n",
+        "end": "- At the end, tell me how many I got right and which concepts to review again.\n- Write everything in English.\n",
+    },
+}
+_CHAT_TYPE_NAMES: Dict[str, Dict[QuestionType, str]] = {
+    "zh-Hant": TYPE_LABELS,
+    "en": {
+        "mcq": "multiple choice",
+        "multi_select": "multiple answers",
+        "true_false": "true or false",
+        "fill_in_blank": "fill in the blank",
+        "short_answer": "short answer",
+        "open": "open question",
+        "short_essay": "short essay",
+        "essay": "essay",
+    },
+}
+
+
+def build_chat_quiz_prompt(
+    *,
+    title: str,
+    content: str,
+    count: int,
+    question_types: Sequence[QuestionType],
+    difficulties: Sequence[QuestionDifficulty] = (),
+    language: str = "zh-Hant",
+) -> str:
+    """Asks an AI chat to quiz the user turn by turn. Level and option rules are the ones question generation uses."""
+    text, rules = _CHAT_QUIZ_TEXT[language], _rules_text(language)
+    levels = _normalize_difficulties(None, difficulties)
+    target = ""
+    if len(levels) == 1:
+        target = "- " + rules["target"].format(difficulty=levels[0])
+    elif levels:
+        target = "- " + rules["target_multi"].format(difficulties=", ".join(map(str, levels)))
+    names = [f"{_CHAT_TYPE_NAMES[language][qt]} (`{qt}`)" for qt in dict.fromkeys(question_types)]
+    return (
+        text["intro"].format(count=count)
+        + text["types"].format(types=("、" if language == "zh-Hant" else ", ").join(names))
+        + rules["levels"]
+        + target
+        + _options_rule(rules, question_types)
+        + text["turns"]
+        + text["source"]
+        + text["end"]
+        + "\n"
+        # Many notes already open with their title.
+        + ("" if content.lstrip().startswith(f"# {title}") else f"# {title}\n\n")
+        + content.lstrip()
+    )
 
 
 def build_question_explain_prompt(

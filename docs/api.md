@@ -113,6 +113,7 @@ Request body（概念）：
 
 - `POST /api/quiz/prompt`：`QuizPromptRequest`（`note_id?`、`title`、`content`、`count` 1–100、`question_types`、`language?`、`prompt_language?`、`difficulties?` 多選 / 相容 `difficulty?`、`related_concepts?`、`avoid_duplicates` 預設 `true`）→ `{ "prompt": str }`。`language` 是題目語言；`prompt_language`（`en`／`zh-Hant`，省略時跟 `language`，沒有對應版本則用英文）只決定 Prompt 說明文字的語言，要求回傳的 JSON 範例與欄位名稱在兩種語言下完全相同。出題規則與 `/api/quiz/generate` 共用（`quiz_engine._question_rules`，中英兩版文字在 `_RULES_TEXT`；Function Calling 固定用英文版）；當 `avoid_duplicates=true` 時會自動帶入該筆記最多 100 題既有題目避免重複或換句話說（設為 `false` 則不帶入，方便用不同題型重考同一批概念），但要求模型直接回覆 `{"questions": [...]}` JSON，而非呼叫 Function。內容空白回 `400`。
 - `POST /api/quiz/parse`：`QuizParseRequest`（`note_id?`、`text`、`save`、`standalone?`、`tags?`）。`text` 是外部 LLM 的整段回答，可包在 ```` ```json ```` 區塊或前後有說明文字；接受 `{"questions": [...]}` 或直接的題目陣列；填空題除 `___` + `blanks` 外也接受 `{{答案}}` 標記。每題以 `QuizQuestionItem` 驗證（`source` 為 `llm`）。任何一題錯就整批拒絕：`422`，`{ detail: message, code: "validation_error", issues: [{ index, field, message }] }`（`index` 為 1 起算題號，`null` 表示整段回答）。`save=false` 只回傳預覽 `QuizParseResponse { questions }`；`save=true` 需提供 `note_id`（經 `append_questions_for_note` 去重存入）或帶 `standalone=true`＋選填 `tags`（經 `append_standalone_questions` 去重存為獨立題目；兩者皆缺回 `400`、筆記找不到回 `404`），回傳 `{ questions: 新增的題目, added, skipped }`。
+- `POST /api/quiz/chat-prompt`：`QuizChatPromptRequest`（`note_id`、`question_types` 至少一種、`difficulties?` 空的代表不限、`count` 1–50、`language` `zh-Hant`／`en`）→ `{ "prompt": str }`。給外部 AI 聊天用：內含整篇筆記，要求一次出一題、答完才給回饋。結果不會回到 Mentorion，所以不要求 JSON。難度與選項規則和出題共用 `_RULES_TEXT`。找不到筆記回 `404`，筆記沒有內容回 `400`。
 - `POST /api/quiz/explain-prompt`：`QuestionExplainRequest`（`note_id?`、`title`、`content?`、`question_type`、`prompt`、`options`、`correct_answer`、`user_answer`、`is_correct?`、`existing_explanation`、`followup_question`、`language?`）→ `{ "prompt": str }`。免 API Key 即可組合含題目、所有選項、正答、使用者作答與選填追問／筆記上下文的深度解題 Prompt（當 `content` 留空且帶 `note_id` 時自動由資料庫補入該筆記內容）。
 - `POST /api/quiz/explain`：`QuestionExplainRequest` → `{ "explanation": str }`。經由 `BaseLLMProvider.generate_text` 即時生成單題深度解析，支援在前端渲染 Markdown 與 LaTeX；無可用 API Key 回 `503`。
 - `POST /api/quiz/grade-essay-prompt`：`EssayGradeRequest`（`note_id?`、`title?`、`content?`、`prompt`、`user_answer`、`reference_answer?`、`reference_points?`、`language?`）→ `{ "prompt": str }`。免 API Key 即可組合含題目、參考答案／要點、學生作答與筆記上下文的 0–5 分制 AI 評比 Prompt（當 `content` 留空且帶 `note_id` 時自動由資料庫補入筆記）。
@@ -205,7 +206,7 @@ Schema 定義於 `backend/app/schemas/note_ai.py`，整理與解析邏輯位於 
 - `PATCH /api/quick-notes/{id}`：只更新有送的欄位；只改釘選不會更新 `updated_at`。送 `content` 時可附 `base_content`（開始編輯時的內文），和目前內文不同就回 `409`、不覆蓋。
 - `DELETE /api/quick-notes/{id}` → `204`，永久刪除。
 
-前端 `components/QuickNotes.tsx` 是常駐的彈出視窗（側欄或 `⌘.` / `Ctrl+.`），未儲存的草稿在關閉視窗後仍保留，重新整理頁面則會消失（離開前瀏覽器會提醒）。內文用 `renderMentorionMarkdown` 顯示。
+前端 `components/QuickNotes.tsx` 是常駐的彈出視窗（側欄或 `⌘.` / `Ctrl+.`），打開離線使用的裝置會先存在手機再同步。未儲存的草稿在關閉視窗後仍保留，重新整理頁面則會消失（離開前瀏覽器會提醒）。內文用 `renderMentorionMarkdown` 顯示。
 
 ## Practice 記錄、單題熟練度與統計
 
@@ -239,7 +240,7 @@ Schema 定義於 `backend/app/schemas/note_ai.py`，整理與解析邏輯位於 
 規則見 [phone-access-spec.md](specs/phone-access-spec.md)，Schema 在 `backend/app/schemas/sync.py`。
 
 - `GET /api/sync` → `{ version }`：確認連得到，而且兩邊版本相同。
-- `POST /api/sync`：`{ version, library_hash?, batch?: { id, ops[] } }`。`ops` 依發生順序，每筆有 `kind`（`attempt`、`accept_blanks`、`complete_task`、`practice_log`）與 `at`（沒有時區的當地時間）；`payload` 和對應的線上端點相同。
+- `POST /api/sync`：`{ version, library_hash?, batch?: { id, ops[] } }`。`ops` 依發生順序，每筆有 `kind`（`attempt`、`accept_blanks`、`complete_task`、`practice_log`、`quick_note_save`、`quick_note_pin`、`quick_note_delete`）與 `at`（沒有時區的當地時間）；`payload` 和對應的線上端點相同；快速筆記的三種沒有 `payload`，用 `created_at` 指定是哪一則。
   - 整批在一個交易裡套用；`batch.id` 送過就不再套用，回傳當時的 `skipped`。
   - 回傳 `{ version, skipped[], library_hash, library, state }`。`library`（筆記內文、題目、圖片清單）只在內容和 `library_hash` 不同時才有，否則是 `null`。
   - 版本不同回 `409`（`code: "sync_version"`）；任何一筆不合法整批回 `422`，不寫入。

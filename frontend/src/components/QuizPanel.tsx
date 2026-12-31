@@ -254,7 +254,8 @@ export function QuizPanel({
 
   useEffect(() => {
     onHudStateChange?.({
-      answeredCount,
+      // Answers of a session that was left for the setup page no longer count.
+      answeredCount: stage === "quiz" ? answeredCount : 0,
       totalCount,
       questions: hudQuestions,
       elapsedSeconds,
@@ -264,6 +265,7 @@ export function QuizPanel({
     });
   }, [
     onHudStateChange,
+    stage,
     answeredCount,
     totalCount,
     hudQuestions,
@@ -775,7 +777,8 @@ export function QuizPanel({
 
   return (
     <div className="space-y-5">
-      {!initialQuestions && (
+      {/* On a phone the bar above has the tabs and the X. */}
+      {!initialQuestions && !phone && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-lg font-semibold font-display text-zinc-950">
@@ -819,7 +822,7 @@ export function QuizPanel({
         />
       )}
 
-      {!llmAvailable && !initialQuestions && (
+      {!llmAvailable && !initialQuestions && !phone && (
         <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 text-xs text-zinc-600">
           <Lock size={13} className="shrink-0 text-zinc-500" />
           <span>{zh ? "未偵測到任何 LLM API Key" : "No LLM API key detected"}</span>
@@ -841,6 +844,7 @@ export function QuizPanel({
 
       {(loadedOnce || (!llmAvailable && Boolean(error && /api key/i.test(error)))) &&
         questions.length === 0 &&
+        (isInterleaved || Boolean(initialQuestions) || note.id <= 0) &&
         !loading && (
           <div className="px-5 py-6 rounded-xl border border-zinc-200 bg-zinc-50 text-sm text-zinc-500">
             {zh ? (
@@ -856,7 +860,7 @@ export function QuizPanel({
         )}
 
       {/* UNIFIED STAGE A: QUIZ SETUP PANEL */}
-      {!initialQuestions && stage === "setup" && questions.length > 0 && !loading && (
+      {!initialQuestions && stage === "setup" && !loading && (questions.length > 0 || (loadedOnce && !isInterleaved && note.id > 0)) && (
         <QuizSetupPanel
           noteId={!isInterleaved && note.id > 0 ? note.id : undefined}
           questions={questions}

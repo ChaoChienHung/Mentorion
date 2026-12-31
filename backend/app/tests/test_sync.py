@@ -281,3 +281,81 @@ def test_the_library_is_sent_only_when_it_changed(api, tmp_path):
     assert ok(send(client, library_hash=first["library_hash"]))["library"] is None
     client.post("/api/questions/batch/status", json={"question_ids": [qid], "status": "archived"})
     assert ok(send(client, library_hash=first["library_hash"]))["library"]["questions"] == []
+
+
+# --- Quick notes -------------------------------------------------------------------------------------------------
+
+MADE = "2026-12-10T01:02:03.000417"
+
+
+def save_note(content, base=None, created_at=MADE, title="Idea", **extra):
+    return {
+        "kind": "quick_note_save",
+        "at": at(),
+        "created_at": created_at,
+        "updated_at": "2026-12-10T01:05:00.000001",
+        "title": title,
+        "content": content,
+        "base_content": base,
+        **extra,
+    }
+
+
+def delete_note(base, created_at=MADE):
+    return {"kind": "quick_note_delete", "at": at(), "created_at": created_at, "title": "Idea", "base_content": base}
+
+
+def quick_notes(client):
+    return {n["title"]: n["content"] for n in client.get("/api/quick-notes").json()}
+
+
+def test_a_quick_note_written_edited_and_pinned_offline(api):
+    client, _ = api
+    data = ok(send(client, save_note("a"), save_note("b", "a"), {"kind": "quick_note_pin", "at": at(), "created_at": MADE, "pinned": True}))
+    assert data["skipped"] == []
+    [note] = data["state"]["quick_notes"]
+    assert (note["content"], note["pinned"], note["created_at"]) == ("b", True, MADE)
+    # A later batch still finds it, although the device never learned its id.
+    assert ok(send(client, save_note("c", "b"), delete_note("c")))["state"]["quick_notes"] == []
+
+
+def test_resending_a_new_quick_note_does_not_duplicate_it(api):
+    client, _ = api
+    for _ in range(2):
+        ok(send(client, save_note("a"), batch_id="same-batch"))
+    assert quick_notes(client) == {"Idea": "a"}
+
+
+def test_a_quick_note_changed_on_both_sides_keeps_both(api):
+    client, _ = api
+    note = client.post("/api/quick-notes", json={"title": "Idea", "content": "a"}).json()
+    client.patch(f"/api/quick-notes/{note['id']}", json={"content": "computer"})
+    made = note["created_at"]
+    data = ok(send(client, save_note("phone", "a", made), save_note("phone 2", "phone", made)))
+    assert {s["reason"] for s in data["skipped"]} == {"quick_note_conflict"}
+    assert quick_notes(client) == {"Idea": "computer", "Idea (2)": "phone 2"}
+
+
+def test_a_quick_note_edited_on_the_computer_is_not_deleted(api):
+    client, _ = api
+    note = client.post("/api/quick-notes", json={"title": "Idea", "content": "a"}).json()
+    client.patch(f"/api/quick-notes/{note['id']}", json={"content": "computer"})
+    data = ok(send(client, delete_note("a", note["created_at"])))
+    assert [s["reason"] for s in data["skipped"]] == ["quick_note_conflict"]
+    assert quick_notes(client) == {"Idea": "computer"}
+
+
+def test_a_quick_note_deleted_on_the_computer_comes_back_with_the_edit(api):
+    client, _ = api
+    note = client.post("/api/quick-notes", json={"title": "Idea", "content": "a"}).json()
+    client.delete(f"/api/quick-notes/{note['id']}")
+    ok(send(client, save_note("phone", "a", note["created_at"]), delete_note("x", "2026-01-01T00:00:00")))
+    assert quick_notes(client) == {"Idea": "phone"}
+
+
+def test_an_odd_quick_note_title_does_not_hold_back_other_records(api):
+    client, SessionLocal = api
+    qid = _question(client, "Q?")
+    ok(send(client, save_note("a", title=" "), attempt(qid, True, at())))
+    assert quick_notes(client) == {"Untitled": "a"}
+    assert count(SessionLocal, QuestionAttempt) == 1

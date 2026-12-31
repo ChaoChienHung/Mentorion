@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, NaiveDatetime
+from pydantic import BaseModel, Field, NaiveDatetime, field_validator
 
 from .library import PracticeLogRequest
+from .quick_note import QuickNoteResponse
 from .quiz import QuestionAttemptRequest
 
 # Bump when a device running an older page could no longer sync safely; the frontend holds the same number
@@ -52,7 +53,43 @@ class PracticeLogOp(_Op):
     payload: PracticeLogRequest
 
 
-SyncOp = Annotated[Union[AttemptOp, AcceptBlanksOp, CompleteTaskOp, PracticeLogOp], Field(discriminator="kind")]
+class _QuickNoteOp(_Op):
+    # Names the note: the device creates notes before any id exists. UTC, to the microsecond, like `quick_notes`.
+    created_at: str = Field(min_length=19, max_length=40)
+
+
+class SaveQuickNoteOp(_QuickNoteOp):
+    kind: Literal["quick_note_save"]
+    title: str
+    content: str
+    pinned: bool = False
+    updated_at: str = Field(min_length=19, max_length=40)
+    # The text the edit started from; `None` for a new note.
+    base_content: Optional[str] = None
+
+    @field_validator("title")
+    @classmethod
+    def _fit_title(cls, value: str) -> str:
+        # Refusing it would hold back every other record in the batch.
+        return value.strip()[:200] or "Untitled"
+
+
+class PinQuickNoteOp(_QuickNoteOp):
+    kind: Literal["quick_note_pin"]
+    pinned: bool
+
+
+class DeleteQuickNoteOp(_QuickNoteOp):
+    kind: Literal["quick_note_delete"]
+    title: str = ""
+    base_content: str
+
+
+QuickNoteOp = Union[SaveQuickNoteOp, PinQuickNoteOp, DeleteQuickNoteOp]
+SyncOp = Annotated[
+    Union[AttemptOp, AcceptBlanksOp, CompleteTaskOp, PracticeLogOp, SaveQuickNoteOp, PinQuickNoteOp, DeleteQuickNoteOp],
+    Field(discriminator="kind"),
+]
 
 
 class SyncBatchIn(BaseModel):
@@ -71,7 +108,7 @@ class SyncHello(BaseModel):
 
 
 class SkippedOp(BaseModel):
-    reason: Literal["task_already_done", "task_gone", "question_gone"]
+    reason: Literal["task_already_done", "task_gone", "question_gone", "quick_note_conflict"]
     title: str = ""
 
 
@@ -101,6 +138,8 @@ class SyncState(BaseModel):
     highlights: Dict[int, List[Dict[str, Any]]]
     # Parameterized questions with numbers filled in for this download.
     variable_questions: List[Dict[str, Any]]
+    # Its presence also tells a device that this computer accepts the quick note operations.
+    quick_notes: List[QuickNoteResponse]
 
 
 class SyncResponse(BaseModel):

@@ -338,6 +338,16 @@ class QuizPromptResponse(BaseModel):
     prompt: str
 
 
+class QuizChatPromptRequest(BaseModel):
+    """Prompt Bridge: have an external AI chat quiz the user on one note. Nothing comes back to Mentorion."""
+    note_id: int
+    count: int = Field(default=5, ge=1, le=50)
+    question_types: List[QuestionType] = Field(min_length=1)
+    # Empty means any level.
+    difficulties: List[QuestionDifficulty] = Field(default_factory=list)
+    language: Literal["en", "zh-Hant"] = "zh-Hant"
+
+
 class QuizParseRequest(BaseModel):
     """Prompt Bridge: parse an external LLM reply (JSON, optionally inside ```json fences).
 

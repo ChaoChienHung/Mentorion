@@ -547,3 +547,25 @@ def test_coach_remediate_prompt_bridge_and_parse_roundtrip(tmp_path, monkeypatch
         assert save_res.json()["added"] == 1
     finally:
         app.dependency_overrides.clear()
+
+
+def test_chat_quiz_prompt_follows_the_chosen_types_levels_and_count(tmp_path, monkeypatch):
+    client, note_id, app = _isolated_quiz_client(tmp_path, monkeypatch)
+    try:
+        def ask(**body):
+            return client.post("/api/quiz/chat-prompt", json={"note_id": note_id, "question_types": ["mcq", "open"], **body})
+
+        zh = ask(count=7, difficulties=[4, 2]).json()["prompt"]
+        assert "總共 7 題" in zh and "選擇題 (`mcq`)、開放題 (`open`)" in zh
+        assert "僅出 2, 4 星難度" in zh and "一次只出一題" in zh
+        assert "`mcq` 的選項要難以分辨" in zh  # the same option rules as question generation
+        assert "Some content." in zh and "JSON" not in zh
+
+        en = ask(language="en", question_types=["essay"]).json()["prompt"]
+        assert "5 questions in total" in en and "essay (`essay`)" in en
+        assert "Target difficult" not in en and "options" not in en
+
+        assert ask(question_types=[]).status_code == 422
+        assert ask(note_id=note_id + 99).status_code == 404
+    finally:
+        app.dependency_overrides.clear()

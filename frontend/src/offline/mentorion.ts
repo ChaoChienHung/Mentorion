@@ -8,12 +8,19 @@ import type { TagCatalog } from "../utils/tags";
 import { readApiError } from "../utils/apiError";
 import { toLocalDateStr } from "../utils/date";
 import { isFillInBlankCorrect } from "../utils/quizSelection";
+import { applyQuickNoteOps, savedNote, type QuickNote, type QuickNoteOp } from "./quickNotes";
 import { OfflineStore, type Attachment, type SyncReply } from "./store";
 
 /** Same number as `backend/app/schemas/sync.py` (checked by test_sync.py). */
 export const SYNC_VERSION = 1;
-/** Fired after a sync; `detail` is how many operations the computer skipped. */
+/** Fired after a sync. */
 export const SYNCED_EVENT = "mentorion-synced";
+export interface SyncedDetail {
+  /** Records the computer already had, or whose task or question is gone. */
+  skipped: number;
+  /** Quick notes changed on both sides; nothing was overwritten. */
+  conflicts: number;
+}
 
 type AttemptPayload = {
   question_id: string;
@@ -27,6 +34,7 @@ type Op = { at: string } & (
   | { kind: "accept_blanks"; question_id: string; user_blanks: string[] }
   | { kind: "complete_task"; task_id: number; title: string; payload: { rating?: number } }
   | { kind: "practice_log"; payload: Record<string, unknown> }
+  | QuickNoteOp
 );
 
 interface Library {
@@ -43,6 +51,8 @@ interface State {
   mastery: Record<string, QuestionMasteryItem & { note_id: number | null }>;
   highlights: Record<string, unknown[]>;
   variable_questions: QuizQuestion[];
+  /** Missing in a snapshot from a computer that does not accept quick notes yet. */
+  quick_notes?: QuickNote[];
 }
 interface Reply extends SyncReply<Library, State> {
   skipped: { reason: string; title: string }[];
@@ -232,6 +242,33 @@ function poolOf(view: View, body: { note_ids?: number[]; question_ids?: string[]
 
 // --- Answering requests ------------------------------------------------------------------------------------------
 
+/** Quick notes as `/quick-notes` answers them. Their ids are only valid on this device (see quickNotes.ts). */
+async function answerQuickNote(method: string, id: number | undefined, view: View, body: Record<string, unknown>, at: string) {
+  const notes = applyQuickNoteOps(view.state.quick_notes ?? [], view.ops);
+  const store = (op: QuickNoteOp) => offline.append([{ ...op, at }], "soon");
+  if (method === "GET") return json(notes);
+  if (method === "POST") {
+    const { op, note } = savedNote(undefined, body);
+    await store(op);
+    return json(note, 201);
+  }
+  const note = notes.find((n) => n.id === id);
+  if (!note) return json({ detail: zh() ? "找不到這則筆記，可能已經刪除。" : "This note is gone; it may have been deleted." }, 404);
+  if (method === "DELETE") {
+    await store({ kind: "quick_note_delete", created_at: note.created_at, title: note.title, base_content: note.content });
+    return new Response(null, { status: 204 });
+  }
+  if (typeof body.base_content === "string" && body.base_content !== note.content) return json({ detail: "changed" }, 409);
+  if (typeof body.content !== "string" && typeof body.title !== "string") {
+    const pinned = Boolean(body.pinned);
+    await store({ kind: "quick_note_pin", created_at: note.created_at, pinned });
+    return json({ ...note, pinned });
+  }
+  const saved = savedNote(note, body);
+  await store(saved.op);
+  return json(saved.note);
+}
+
 /** The local answer, or `undefined` when only the computer can answer. */
 async function answer(method: string, url: URL, body: Record<string, unknown>): Promise<Response | undefined> {
   const route = `${method} ${url.pathname.replace(/^\/api/, "")}`;
@@ -239,7 +276,9 @@ async function answer(method: string, url: URL, body: Record<string, unknown>): 
   const taskId = /^POST \/tasks\/(\d+)\/complete$/.exec(route)?.[1];
   const blanksId = /^POST \/questions\/([^/]+)\/blanks\/accept$/.exec(route)?.[1];
   const highlightsOf = /^GET \/library\/notes\/(\d+)\/highlights$/.exec(route)?.[1];
+  const quickNote = /^(GET|POST|PATCH|DELETE) \/quick-notes(?:\/(-?\d+))?$/.exec(route);
   const known =
+    quickNote ||
     (taskId && !("gcalEventId" in body)) ||
     blanksId ||
     highlightsOf ||
@@ -258,10 +297,16 @@ async function answer(method: string, url: URL, body: Record<string, unknown>): 
       "POST /tasks/practice-log",
     ].includes(route);
   if (!known) return undefined;
-  const writes = Boolean(taskId || blanksId) || /attempt|practice-log/.test(route);
+  const writes = Boolean(taskId || blanksId || (quickNote && method !== "GET")) || /attempt|practice-log/.test(route);
   const view = await offline.view(!writes);
   if (!view) return undefined;
   const at = localIso();
+
+  if (quickNote) {
+    // An older backend would refuse the whole batch, study records included: let it answer directly.
+    if (!view.state.quick_notes) return undefined;
+    return answerQuickNote(method, quickNote[2] ? Number(quickNote[2]) : undefined, view, body, at);
+  }
 
   if (highlightsOf) return json(view.state.highlights[highlightsOf] ?? []);
   if (taskId) {
@@ -418,7 +463,10 @@ export function startOffline() {
     }
     return fromComputer(input, init, method, url.pathname);
   };
-  offline.onSynced = (reply) =>
-    window.dispatchEvent(new CustomEvent<number>(SYNCED_EVENT, { detail: reply.skipped.length }));
+  offline.onSynced = (reply) => {
+    const conflicts = reply.skipped.filter((s) => s.reason === "quick_note_conflict").length;
+    const detail: SyncedDetail = { skipped: reply.skipped.length - conflicts, conflicts };
+    window.dispatchEvent(new CustomEvent(SYNCED_EVENT, { detail }));
+  };
   offline.start();
 }

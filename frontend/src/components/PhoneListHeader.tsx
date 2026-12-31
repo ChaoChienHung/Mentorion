@@ -15,7 +15,8 @@ export function PhoneListHeader({
   countAction,
   lang,
 }: {
-  title: string;
+  /** Left out when a bar above already names the page. */
+  title?: string;
   actions?: ReactNode;
   search: string;
   onSearch: (value: string) => void;
@@ -29,10 +30,12 @@ export function PhoneListHeader({
   const zh = lang === "zh-Hant";
   return (
     <div className="space-y-2.5">
-      <div className="flex min-h-11 items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold font-display text-zinc-950">{title}</h1>
-        <div className="flex items-center gap-1">{actions}</div>
-      </div>
+      {title && (
+        <div className="flex min-h-11 items-center justify-between gap-3">
+          <h1 className="text-2xl font-bold font-display text-zinc-950">{title}</h1>
+          <div className="flex items-center gap-1">{actions}</div>
+        </div>
+      )}
       <div className="flex gap-2">
         <div className="relative min-w-0 flex-1">
           <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400" />
@@ -58,7 +61,7 @@ export function PhoneListHeader({
         </button>
       </div>
       <div className="flex min-h-9 items-center justify-between gap-3 text-xs text-zinc-500">
-        <span>{count}</span>
+        <span className="min-w-0 truncate">{count}</span>
         {countAction}
       </div>
     </div>

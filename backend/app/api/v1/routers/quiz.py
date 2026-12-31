@@ -48,6 +48,7 @@ from ....domain.question_schedule import attempt_grade, schedule_question
 from ....domain.quiz_mix import default_levels, draw_counts, level_weights, mix_counts
 from ....domain.quiz_engine import (
     build_bridge_prompt,
+    build_chat_quiz_prompt,
     build_grade_essay_prompt,
     build_question_explain_prompt,
     explain_question_via_llm,
@@ -90,6 +91,7 @@ from ....schemas.quiz import (
     QuizParseRequest,
     QuizParseResponse,
     QuizPoolRequest,
+    QuizChatPromptRequest,
     QuizPromptRequest,
     QuizPromptResponse,
     QuizQuestionItem,
@@ -527,6 +529,30 @@ def _resolve_note_context(
             if not content.strip():
                 content = db_note.content or ""
     return clean_title or "Study Note", content
+
+
+@router.post("/quiz/chat-prompt", response_model=QuizPromptResponse)
+def build_quiz_chat_prompt(
+    payload: QuizChatPromptRequest,
+    db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user_optional),
+):
+    """Prompt Bridge: a copyable prompt that makes an external AI chat quiz the user on this note."""
+    note = db.query(DBNote).filter(DBNote.id == payload.note_id, DBNote.user_id == current_user.id).first()
+    if note is None:
+        raise HTTPException(status_code=404, detail="Note not found")
+    if not (note.content or "").strip():
+        raise HTTPException(status_code=400, detail="This note has no content to quiz on.")
+    return QuizPromptResponse(
+        prompt=build_chat_quiz_prompt(
+            title=note.title,
+            content=note.content,
+            count=payload.count,
+            question_types=payload.question_types,
+            difficulties=payload.difficulties,
+            language=payload.language,
+        )
+    )
 
 
 @router.post("/quiz/explain-prompt", response_model=QuestionExplainPromptResponse)

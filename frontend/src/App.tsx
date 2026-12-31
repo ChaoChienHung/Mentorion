@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   BarChart3,
   BookOpen,
@@ -42,11 +43,10 @@ import type {
   StatsResponse,
   Task,
 } from "./types";
-import { SYNCED_EVENT } from "./offline/mentorion";
+import { SYNCED_EVENT, type SyncedDetail } from "./offline/mentorion";
 import { useOffline } from "./offline/useOffline";
 import { QUICK_NOTES_EVENT } from "./utils/quickNotes";
 import { readApiError } from "./utils/apiError";
-import { copyToClipboard } from "./utils/clipboard";
 import { toLocalDateStr } from "./utils/date";
 import { REVIEW_GRADES, reviewGradeHint, reviewGradeLabel, type ReviewGrade } from "./utils/reviewGrades";
 import { resetWorkspaceScroll, WORKSPACE_SCROLL_CONTAINER_ID } from "./utils/scroll";
@@ -148,7 +148,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [quickNotesOpen, setQuickNotesOpen] = useState(false);
-  // Stays mounted after the first use, so unsaved drafts survive closing it.
+  // Mounted once its code is here, so the first tap opens it at once, and kept, so unsaved drafts survive closing it.
   const [quickNotesUsed, setQuickNotesUsed] = useState(false);
   if (quickNotesOpen && !quickNotesUsed) setQuickNotesUsed(true);
   // Below md the sidebar is replaced by the bottom tabs and the "More" page.
@@ -162,7 +162,8 @@ export default function App() {
         setQuickNotesOpen((open) => !open);
       }
     };
-    const onAsked = () => setQuickNotesOpen(true);
+    // At once: an iPhone shows its keyboard only for a field focused during the tap itself.
+    const onAsked = () => flushSync(() => setQuickNotesOpen(true));
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener(QUICK_NOTES_EVENT, onAsked);
     return () => {
@@ -297,6 +298,7 @@ export default function App() {
     const timer = window.setTimeout(() => {
       // Offline or a new version on the computer: the view itself tries again when it is opened.
       for (const load of LIKELY_NEXT) load().catch(() => undefined);
+      loadQuickNotes().then(() => startTransition(() => setQuickNotesUsed(true)), () => undefined);
     }, 300);
     return () => window.clearTimeout(timer);
   }, [waiting]);
@@ -305,7 +307,14 @@ export default function App() {
   useEffect(() => {
     const onSynced = (e: Event) => {
       void fetchData();
-      const skipped = (e as CustomEvent<number>).detail;
+      const { skipped, conflicts } = (e as CustomEvent<SyncedDetail>).detail;
+      if (conflicts > 0) {
+        notifyInfo(
+          lang === "zh-Hant"
+            ? "有快速筆記在手機和電腦都改過，兩份都留著，請看一下"
+            : "A quick note was changed on both sides. Nothing was overwritten; please check your quick notes",
+        );
+      }
       if (skipped > 0) {
         notifyInfo(
           lang === "zh-Hant"
@@ -980,7 +989,7 @@ export default function App() {
         onToggleMenu={() => setMobileMenuOpen((open) => !open)}
       />
 
-      {phone && <QuickNotesButton lang={lang} place={activeTab === "interleaved" || activeTab === "bank" ? "raised" : "page"} />}
+      {phone && <QuickNotesButton lang={lang} place="page" />}
 
       {phone && mobileMenuOpen && (
         <PhoneMorePage
@@ -1130,24 +1139,6 @@ export default function App() {
                     onOpenRevisionTask={(task) => {
                       setRevisionCardInitialMode("setup");
                       setActiveRevisionCardTask(task);
-                    }}
-                    onCopyQuizPrompt={(note) => {
-                      const prompt = `請根據以下筆記內容，為我設計 3 題主動回憶測驗（包含 2 題簡答題與 1 題情境應用題），並在我作答後逐題給予回饋：\n\n# ${note.title}\n\n${note.content}`;
-                      void copyToClipboard(prompt).then((ok) => {
-                        if (ok) {
-                          notifySuccess(
-                            lang === "zh-Hant"
-                              ? "已複製，貼到 ChatGPT 等 AI 就會開始考你"
-                              : "Copied. Paste it into an AI chat to be quizzed",
-                          );
-                        } else {
-                          notifyError(
-                            lang === "zh-Hant"
-                              ? "無法存取剪貼簿，請手動複製"
-                              : "Clipboard unavailable; please copy manually.",
-                          );
-                        }
-                      });
                     }}
                   />
                 )}

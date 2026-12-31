@@ -45,8 +45,6 @@ export const MENTORION_COPY = {
     notesList: (n: number) => `閱讀清單 (${n})`,
     startQuiz: "開始測驗",
     hideQuiz: "收起測驗",
-    copyPrompt: "讓外部 AI 考我",
-    copied: "已複製",
     schemaTitle: "匯入筆記",
     schemaDesc:
       "支援匯入單一 .md 檔案或整個資料夾，並依 Mentorion/schemas/*.json 嚴格驗證格式；匯入後會收錄進筆記庫。",
@@ -100,8 +98,6 @@ export const MENTORION_COPY = {
     notesList: (n: number) => `Notes (${n})`,
     startQuiz: "Start Quiz",
     hideQuiz: "Hide Quiz",
-    copyPrompt: "Quiz me in another AI",
-    copied: "Copied",
     schemaTitle: "Import Notes",
     schemaDesc:
       "Import a single Markdown file or an entire folder using strict schema validation from Mentorion/schemas/*.json into your Library.",

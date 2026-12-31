@@ -104,11 +104,40 @@ html {
     bottom: var(--mobile-nav-h);
     padding-bottom: 12px;
   }
+  /* A short list of settings still leaves the button at the bottom of the window. */
+  [role="dialog"] .quiz-setup {
+    min-height: calc(100dvh - 5.25rem);
+  }
+  [role="dialog"] :is(.quiz-setup, .quiz-setup > div:has(.quiz-setup-actions):not(.hidden), .quiz-setup > div > div:has(> .quiz-setup-actions)) {
+    display: flex;
+    flex-direction: column;
+  }
+  [role="dialog"] .quiz-setup > div:has(.quiz-setup-actions),
+  [role="dialog"] .quiz-setup > div > div:has(> .quiz-setup-actions) {
+    flex: 1;
+  }
+  [role="dialog"] .quiz-setup .quiz-setup-actions {
+    margin-top: auto;
+  }
   .quiz-setup-actions > button:last-child {
     flex: 1;
     justify-content: center;
     min-height: 46px;
     font-size: 14px;
+  }
+
+  /* Quick notes button: one place, moved up only while something is fixed at the bottom of the same page. */
+  .quick-notes-page {
+    bottom: calc(var(--mobile-nav-h) + 1rem);
+  }
+  .quick-notes-fullscreen {
+    bottom: calc(env(safe-area-inset-bottom) + 1rem);
+  }
+  :root:has(main :is(.quiz-setup-actions, .batch-bar):not(.hidden *)) .quick-notes-page {
+    bottom: calc(var(--mobile-nav-h) + 5.25rem);
+  }
+  :root:has([role="dialog"] .quiz-setup-actions:not(.hidden *)) .quick-notes-fullscreen {
+    bottom: calc(env(safe-area-inset-bottom) + 5.25rem);
   }
 
   .phone-sheet > div {

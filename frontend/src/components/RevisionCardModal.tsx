@@ -3,8 +3,7 @@ import {
   CheckCircle2,
   Clock,
   Loader2,
-  Lock,
-  Minus,
+    Minus,
   Play,
   Plus,
   RotateCcw,
@@ -28,6 +27,7 @@ import { QuizProgressNav } from "./QuizProgressNav";
 import { NoteKindLabel } from "./NoteKindLabel";
 import { NoteProse } from "./NoteProse";
 import { QuizSetupPanel } from "./QuizSetupPanel";
+import { LeaveQuizDialog } from "./LeaveQuizDialog";
 import { QuestionBankManagerModal } from "./QuestionBankManagerModal";
 import { CustomDatePicker } from "./CustomDatePicker";
 import { FullscreenButton } from "./FullscreenButton";
@@ -85,6 +85,7 @@ export function RevisionCardModal({
   const [activeQuizSlice, setActiveQuizSlice] = useState<QuizQuestion[]>([]);
   const [quizTimeLimitMinutes, setQuizTimeLimitMinutes] = useState<number | null>(null);
   const [quizSubmitted, setQuizSubmitted] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [quizHud, setQuizHud] = useState<QuizHudState | null>(null);
   const quizSubmitRef = useRef<(() => void) | null>(null);
   const quizJumpRef = useRef<((index: number) => void) | null>(null);
@@ -540,20 +541,18 @@ export function RevisionCardModal({
               </button>
               <button
                 type="button"
-                disabled={loadingQs || !hasQuestions}
+                disabled={loadingQs}
                 onClick={() => setMode(activeQuizSlice.length > 0 ? "quiz" : "setup")}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                  !expectedHasQuestions
-                    ? "text-zinc-400 cursor-not-allowed"
-                    : mode !== "note"
+                  mode !== "note"
                       ? "bg-zinc-950 text-white cursor-pointer"
                       : "text-zinc-600 hover:text-zinc-950 cursor-pointer"
                 }`}
                 title={
                   !expectedHasQuestions
                     ? zh
-                      ? "尚無題目，請先於題庫新增"
-                      : "No questions available yet"
+                      ? "題庫還沒有題目，可以用外部 AI 測驗"
+                      : "The bank is empty; another AI can quiz you"
                     : zh
                       ? `測驗（共 ${expectedQuestionCount} 題）`
                       : `Quiz (${expectedQuestionCount})`
@@ -561,8 +560,6 @@ export function RevisionCardModal({
               >
                 {showLoadingQs ? (
                   <Loader2 size={11} className="animate-spin" />
-                ) : !expectedHasQuestions ? (
-                  <Lock size={11} />
                 ) : (
                   <Play size={11} />
                 )}
@@ -711,8 +708,9 @@ export function RevisionCardModal({
     setQuizHud(null);
     setMode("setup");
   };
-  // Leaving the quiz for the note keeps the answers.
-  const goBack = () => (mode === "note" ? onClose() : setMode("note"));
+  // The tabs switch between note and quiz and keep the answers; closing ends the whole review.
+  const unfinished = activeQuizSlice.length > 0 && !quizSubmitted ? (quizHud?.answeredCount ?? 0) : 0;
+  const requestClose = () => (unfinished > 0 ? setLeaving(true) : onClose());
 
   return (
     <>
@@ -724,7 +722,7 @@ export function RevisionCardModal({
         closeOnEscape={fullscreen && !phone && !deleteDialogOpen}
         closeOnBackdrop={false}
         onClose={() => setFullscreen(false)}
-        onBack={goBack}
+        onBack={requestClose}
         backdropClassName="fixed inset-0 z-[60] overflow-y-auto bg-black/50 backdrop-blur-xs"
       >
         <div
@@ -738,11 +736,17 @@ export function RevisionCardModal({
             <QuickNotesButton lang={lang} place="fullscreen" />
             <PhoneTopBar
               lang={lang}
-              onBack={goBack}
+              onBack={requestClose}
+              close
               onMore={() => setMoreOpen(true)}
-              below={progressLine}
+              below={
+                <>
+                  {quizStatus && <div className="pb-2">{quizStatus}</div>}
+                  {progressLine}
+                </>
+              }
             >
-              {quizStatus || viewTabs}
+              {viewTabs}
             </PhoneTopBar>
             {mode === "note" && (
               <div className="px-5 pt-5">
@@ -843,7 +847,7 @@ export function RevisionCardModal({
             <FullscreenButton fullscreen={fullscreen} onChange={setFullscreen} lang={lang} />
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestClose}
               className="text-zinc-400 hover:text-zinc-900 p-1.5 rounded-lg transition-colors cursor-pointer"
             >
               <X size={18} />
@@ -1152,6 +1156,17 @@ export function RevisionCardModal({
             </div>
           </ModalShell>
       )}
+
+      <LeaveQuizDialog
+        open={leaving}
+        answered={unfinished}
+        lang={lang}
+        onLeave={onClose}
+        onStay={() => {
+          setLeaving(false);
+          setMode("quiz");
+        }}
+      />
 
       {questionManagerOpen && (
         <QuestionBankManagerModal

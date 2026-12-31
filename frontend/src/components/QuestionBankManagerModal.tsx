@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Check, Download, Link2, Loader2, Pencil, Plus, Search, Sparkles, Trash2, Unlink, X } from "lucide-react";
 import { useActionNotify } from "../hooks/useActionNotify";
 import { useDelayedLoading } from "../hooks/useDelayedLoading";
-import type { Note, QuestionMasteryItem, QuizQuestion } from "../types";
+import { usePhone } from "../hooks/usePhone";
+import type { Note, QuestionBankEntry, QuestionMasteryItem, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
 import {
   getMasteryBucket,
@@ -18,7 +19,13 @@ import { ManualQuestionComposer } from "./ManualQuestionComposer";
 import { AiQuestionPanel } from "./AiQuestionPanel";
 import { ConfirmDialog } from "./FeedbackOverlay";
 import { ModalShell } from "./ModalShell";
+import { FilterSheetFooter, PhoneListHeader } from "./PhoneListHeader";
+import { PhoneOptionRow } from "./PhoneOptionRow";
+import { PhoneSheet, SheetAction } from "./PhoneSheet";
+import { PhoneTopBar } from "./PhoneTopBar";
 import { QuestionContentViewer } from "./QuestionContentViewer";
+import { QuestionLinkPickerModal } from "./QuestionLinkPickerModal";
+import { QuestionRow } from "./QuestionRow";
 import { tagSearchText } from "../utils/tags";
 
 interface QuestionBankManagerModalProps {
@@ -37,6 +44,10 @@ export function QuestionBankManagerModal({
   onClose,
 }: QuestionBankManagerModalProps) {
   const zh = lang === "zh-Hant";
+  const phone = usePhone();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const { notifySuccess, notifyError } = useActionNotify();
   const [questions, setQuestions] = useState<QuizQuestion[]>(() => initialQuestions ?? []);
   const [loading, setLoading] = useState(
@@ -292,7 +303,7 @@ export function QuestionBankManagerModal({
     }
   };
 
-  const saveQuestionLinks = async (q: QuizQuestion) => {
+  const saveQuestionLinks = async (q: QuizQuestion, noteIds: number[] = linkDraftIds) => {
     if (!q.id || linkSaving) return;
     setLinkSaving(true);
     setErrorMsg(null);
@@ -301,7 +312,7 @@ export function QuestionBankManagerModal({
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          note_ids: linkDraftIds,
+          note_ids: noteIds,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -310,13 +321,13 @@ export function QuestionBankManagerModal({
       }
       setLinkingQuestionId(null);
       notifySuccess(
-        linkDraftIds.length === 0
+        noteIds.length === 0
           ? zh
             ? "已解除所有連結"
             : "Unlinked from all notes"
           : zh
-            ? `已連結 ${linkDraftIds.length} 篇筆記`
-            : `Updated links (${linkDraftIds.length} note(s))`,
+            ? `已連結 ${noteIds.length} 篇筆記`
+            : `Updated links (${noteIds.length} note(s))`,
       );
       await loadQuestions();
       onChanged();
@@ -330,6 +341,280 @@ export function QuestionBankManagerModal({
   };
 
   const getTypeLabel = (type: string) => getQuestionTypeLabel(type, lang);
+
+  const editor = view === "ai" ? (
+            <AiQuestionPanel
+              note={note}
+              lang={lang}
+              llmAvailable={llmAvailable}
+              defaultType="mcq"
+              difficulty=""
+              existingQuestionCount={questions.length}
+              onCreated={() => {
+                void loadQuestions();
+                onChanged();
+              }}
+            />
+          ) : (
+            <ManualQuestionComposer
+              note={note}
+              lang={lang}
+              embedded
+              editingQuestion={view === "edit" ? editingQuestion : null}
+              onCreated={() => {
+                void loadQuestions();
+                onChanged();
+              }}
+              onSaved={() => {
+                if (view === "edit") {
+                  setView("list");
+                  setEditingQuestion(null);
+                }
+              }}
+              onClose={() => {
+                setView("list");
+                setEditingQuestion(null);
+              }}
+            />
+  );
+  const confirmDeletion = (
+      <ConfirmDialog
+        open={Boolean(deletingQuestion)}
+        title={zh ? "刪除題目" : "Delete Question"}
+        message={
+          deletingQuestion
+            ? zh
+              ? `確定要從此筆記的集中題庫刪除這題嗎？此操作會同步移除該題的熟練度追蹤，外部唯讀筆記檔案不會受到影響。\n\n「${deletingQuestion.prompt.slice(0, 120)}${deletingQuestion.prompt.length > 120 ? "..." : ""}」`
+              : `Delete this question from the centralized question bank? Mastery state for this question will be cleared; external read-only notes are untouched.`
+            : ""
+        }
+        confirmLabel={zh ? "確認刪除" : "Delete"}
+        cancelLabel={zh ? "取消" : "Cancel"}
+        destructive
+        busy={deleteBusy}
+        onConfirm={confirmDelete}
+        onCancel={() => {
+          if (!deleteBusy) setDeletingQuestion(null);
+        }}
+      />
+  );
+
+  if (phone) {
+    const back = () => {
+      if (view === "list") return onClose();
+      setView("list");
+      setEditingQuestion(null);
+    };
+    const filterRow = <K extends string | number>(
+      label: string,
+      entries: [K, string, number][],
+      selected: ReadonlySet<K>,
+      onChange: (next: ReadonlySet<K>) => void,
+    ) => (
+      <PhoneOptionRow
+        multiple
+        label={label}
+        options={[
+          { key: "all", label: zh ? "全部" : "All", selected: selected.size === 0, onSelect: () => onChange(new Set()) },
+          ...entries.map(([key, text, count]) => ({
+            key: String(key),
+            label: text,
+            count,
+            selected: selected.has(key),
+            onSelect: () => onChange(toggled(selected, key, entries.length)),
+          })),
+        ]}
+      />
+    );
+    const sorts: [QuestionSortKey, string][] = [
+      ["default", zh ? "預設" : "Default"],
+      ["mastery_asc", zh ? "最不熟" : "Weakest"],
+      ["mastery_desc", zh ? "最熟" : "Strongest"],
+      ["difficulty_asc", zh ? "由易到難" : "Easiest"],
+      ["difficulty_desc", zh ? "由難到易" : "Hardest"],
+      ["recent", zh ? "最近練習" : "Recent"],
+    ];
+    const clearFilters = () => {
+      setTypeFilter(new Set());
+      setDiffFilter(new Set());
+      setMasteryFilter(new Set());
+      setSortBy("default");
+    };
+    const total = questions.length;
+    const shown = filteredQuestions.length;
+    const linking = questions.find((q) => q.id && q.id === linkingQuestionId);
+    const exportLink = "flex min-h-12 w-full items-center gap-3 text-sm font-medium text-zinc-900";
+    return (
+      <>
+        <ModalShell
+          open
+          closeOnEscape={false}
+          closeOnBackdrop={false}
+          dismissDisabled={Boolean(deletingQuestion)}
+          onClose={onClose}
+          onBack={back}
+          backdropClassName="fixed inset-0 z-[60] flex flex-col bg-white text-left text-zinc-950"
+        >
+          <PhoneTopBar
+            lang={lang}
+            onBack={back}
+            onMore={view === "list" ? () => setMoreOpen(true) : undefined}
+            className="shrink-0"
+            action={
+              view === "list" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingQuestion(null);
+                    setView("create");
+                  }}
+                  aria-label={zh ? "新增題目" : "New question"}
+                  className="shrink-0 p-3 text-zinc-900"
+                >
+                  <Plus size={20} />
+                </button>
+              )
+            }
+          >
+            <span className="truncate text-sm font-semibold">
+              {view === "edit"
+                ? zh ? "編輯題目" : "Edit question"
+                : view === "ai"
+                  ? zh ? "AI 出題" : "Generate with AI"
+                  : view === "create"
+                    ? zh ? "新增題目" : "New question"
+                    : zh ? "題庫" : "Question bank"}
+            </span>
+          </PhoneTopBar>
+          {/* Hidden under the editor, so the list keeps its place */}
+          <div className={view === "list" ? "flex-1 overflow-y-auto overscroll-contain px-5 pt-4 pb-[max(2rem,env(safe-area-inset-bottom))]" : "hidden"}>
+            <PhoneListHeader
+              lang={lang}
+              search={searchQuery}
+              onSearch={setSearchQuery}
+              placeholder={zh ? "搜尋題目" : "Search questions"}
+              filterCount={[typeFilter.size, diffFilter.size, masteryFilter.size].filter(Boolean).length + (sortBy === "default" ? 0 : 1)}
+              onOpenFilters={() => setFiltersOpen(true)}
+              count={`${shown === total ? total : `${shown} / ${total}`} ${zh ? "題" : "questions"} · ${note.title}`}
+            />
+            {errorMsg && <p className="mb-3 rounded-xl bg-zinc-100 px-4 py-3 text-sm text-zinc-800">{errorMsg}</p>}
+            {loading ? (
+              showLoadingSpinner && <Loader2 size={18} className="mx-auto my-16 animate-spin text-zinc-400" />
+            ) : shown === 0 ? (
+              <p className="border-t border-zinc-200 py-16 text-center text-sm text-zinc-500">
+                {total === 0
+                  ? zh ? "這篇筆記還沒有題目，按右上角的＋新增。" : "No questions yet. Tap + to add one."
+                  : zh ? "沒有符合的題目。" : "No matching questions."}
+              </p>
+            ) : (
+              <ul className="divide-y divide-zinc-200 border-t border-zinc-200">
+                {filteredQuestions.map((q, idx) => (
+                  <QuestionRow
+                    key={q.id || idx}
+                    entry={asBankEntry(q, masteryMap)}
+                    lang={lang}
+                    phone
+                    selecting={false}
+                    selected={false}
+                    expanded={expanded.has(q.id ?? "")}
+                    showNotes={false}
+                    onToggleSelected={() => {}}
+                    onToggleExpanded={(id) => setExpanded((prev) => toggled(prev, id))}
+                    onEdit={() => {
+                      setEditingQuestion(q);
+                      setView("edit");
+                    }}
+                    onLinks={() => void openLinkEditor(q)}
+                    onDelete={() => setDeletingQuestion(q)}
+                  />
+                ))}
+              </ul>
+            )}
+          </div>
+          {view !== "list" && (
+            <div className="flex-1 overflow-y-auto overscroll-contain px-5 pt-5 pb-[max(2rem,env(safe-area-inset-bottom))]">{editor}</div>
+          )}
+        </ModalShell>
+
+        <PhoneSheet
+          open={filtersOpen}
+          onClose={() => setFiltersOpen(false)}
+          title={zh ? "篩選與排序" : "Filter and sort"}
+          lang={lang}
+          footer={
+            <FilterSheetFooter
+              lang={lang}
+              onClear={clearFilters}
+              onDone={() => setFiltersOpen(false)}
+              resultLabel={zh ? `看 ${shown} 題` : `Show ${shown}`}
+            />
+          }
+        >
+          {filterRow(zh ? "題型" : "Type", [...typeCounts].map(([type, n]) => [type, getTypeLabel(type), n]), typeFilter, setTypeFilter)}
+          {filterRow(
+            zh ? "難度" : "Level",
+            [...diffCounts].map(([d, n]) => [d, d === 0 ? (zh ? "未分級" : "Unrated") : `${d} ★`, n]),
+            diffFilter,
+            setDiffFilter,
+          )}
+          {filterRow(
+            zh ? "熟練度" : "Mastery",
+            [...masteryCounts].map(([b, n]) => [b, getMasteryBucketLabel(b, lang), n]),
+            masteryFilter,
+            setMasteryFilter,
+          )}
+          <PhoneOptionRow
+            label={zh ? "排序" : "Sort"}
+            options={sorts.map(([key, label]) => ({ key, label, selected: sortBy === key, onSelect: () => setSortBy(key) }))}
+          />
+        </PhoneSheet>
+
+        <PhoneSheet open={moreOpen} onClose={() => setMoreOpen(false)} title={note.title} lang={lang}>
+          <SheetAction
+            icon={<Sparkles size={17} />}
+            label={zh ? "AI 出題" : "Generate with AI"}
+            onClick={() => {
+              setMoreOpen(false);
+              setView("ai");
+            }}
+          />
+          {total > 0 &&
+            (
+              [
+                ["csv", zh ? "匯出 CSV" : "Export CSV", zh ? "試算表、Anki" : "Spreadsheet, Anki"],
+                ["md", zh ? "匯出考卷" : "Export exam", zh ? "Markdown，附解答" : "Markdown with answers"],
+              ] as const
+            ).map(([format, label, detail]) => (
+              <a
+                key={format}
+                href={`/api/notes/${note.id}/questions/export?format=${format}`}
+                download
+                onClick={() => setMoreOpen(false)}
+                className={exportLink}
+              >
+                <Download size={17} className="shrink-0 text-zinc-500" />
+                <span className="flex-1">{label}</span>
+                <span className="text-xs text-zinc-500">{detail}</span>
+              </a>
+            ))}
+        </PhoneSheet>
+
+        {linking && (
+          <QuestionLinkPickerModal
+            open
+            notes={allNotes ?? [note]}
+            lang={lang}
+            questionCount={1}
+            initialNoteIds={linkDraftIds}
+            saving={linkSaving}
+            onSubmit={(noteIds) => void saveQuestionLinks(linking, noteIds)}
+            onClose={() => setLinkingQuestionId(null)}
+          />
+        )}
+        {confirmDeletion}
+      </>
+    );
+  }
 
   return (
     <ModalShell
@@ -780,65 +1065,37 @@ export function QuestionBankManagerModal({
                 </div>
               )}
             </>
-          ) : view === "ai" ? (
-            <AiQuestionPanel
-              note={note}
-              lang={lang}
-              llmAvailable={llmAvailable}
-              defaultType="mcq"
-              difficulty=""
-              existingQuestionCount={questions.length}
-              onCreated={() => {
-                void loadQuestions();
-                onChanged();
-              }}
-            />
           ) : (
-            <ManualQuestionComposer
-              note={note}
-              lang={lang}
-              embedded
-              editingQuestion={view === "edit" ? editingQuestion : null}
-              onCreated={() => {
-                void loadQuestions();
-                onChanged();
-              }}
-              onSaved={() => {
-                if (view === "edit") {
-                  setView("list");
-                  setEditingQuestion(null);
-                }
-              }}
-              onClose={() => {
-                setView("list");
-                setEditingQuestion(null);
-              }}
-            />
+            editor
           )}
         </div>
       </div>
 
-      <ConfirmDialog
-        open={Boolean(deletingQuestion)}
-        title={zh ? "刪除題目" : "Delete Question"}
-        message={
-          deletingQuestion
-            ? zh
-              ? `確定要從此筆記的集中題庫刪除這題嗎？此操作會同步移除該題的熟練度追蹤，外部唯讀筆記檔案不會受到影響。\n\n「${deletingQuestion.prompt.slice(0, 120)}${deletingQuestion.prompt.length > 120 ? "..." : ""}」`
-              : `Delete this question from the centralized question bank? Mastery state for this question will be cleared; external read-only notes are untouched.`
-            : ""
-        }
-        confirmLabel={zh ? "確認刪除" : "Delete"}
-        cancelLabel={zh ? "取消" : "Cancel"}
-        destructive
-        busy={deleteBusy}
-        onConfirm={confirmDelete}
-        onCancel={() => {
-          if (!deleteBusy) setDeletingQuestion(null);
-        }}
-      />
+      {confirmDeletion}
     </ModalShell>
   );
+}
+
+/** `selected` with `key` switched; selecting all `total` values is the same as no filter. */
+function toggled<K>(selected: ReadonlySet<K>, key: K, total = Infinity): ReadonlySet<K> {
+  const next = new Set(selected);
+  if (!next.delete(key)) next.add(key);
+  return next.size === total ? new Set() : next;
+}
+
+function asBankEntry(question: QuizQuestion, masteryMap: Record<string, QuestionMasteryItem>): QuestionBankEntry {
+  const m = question.id ? masteryMap[question.id] : undefined;
+  return {
+    question,
+    linked_notes: [],
+    mastery_score: m?.mastery_score ?? null,
+    attempts: m?.attempts ?? 0,
+    correct_count: m?.correct_count ?? 0,
+    last_practiced_at: m?.last_practiced_at ?? null,
+    next_review_date: m?.next_review_date,
+    created_at: null,
+    updated_at: null,
+  };
 }
 
 /** 1-5 stars, or 0 when the question has no valid difficulty label. */
@@ -887,13 +1144,6 @@ function FilterRow<K extends string | number>({
     `px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
       active ? "bg-zinc-950 text-white border-zinc-950" : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-500"
     }`;
-  const toggle = (key: K) => {
-    const next = new Set(selected);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    // Selecting every value is the same as no filter.
-    onChange(next.size === entries.length ? new Set() : next);
-  };
   return (
     <div className="flex items-start gap-2">
       <span className="shrink-0 w-12 pt-1.5 text-[11px] font-semibold text-zinc-500">{label}</span>
@@ -906,7 +1156,7 @@ function FilterRow<K extends string | number>({
             key={String(e.key)}
             type="button"
             aria-pressed={selected.has(e.key)}
-            onClick={() => toggle(e.key)}
+            onClick={() => onChange(toggled(selected, e.key, entries.length))}
             className={chip(selected.has(e.key))}
           >
             {e.label} <span className="opacity-60 font-mono">{e.count}</span>

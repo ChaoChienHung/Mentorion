@@ -19,6 +19,7 @@ import {
   type StarBucketKey,
 } from "../utils/quizSelection";
 import { usePaceTargets } from "../utils/usePaceTargets";
+import { ExternalQuizSetup } from "./ExternalQuizSetup";
 import { PhoneOptionRow } from "./PhoneOptionRow";
 import { AdaptiveMixCheckbox } from "./AdaptiveMixCheckbox";
 
@@ -58,7 +59,7 @@ async function fetchMixDraw(
 }
 
 interface QuizSetupPanelProps {
-  /** 單篇筆記的練習才傳：提供「適性配題」。綜合練習與跨筆記挑題不傳。 */
+  /** 單篇筆記的練習才傳：提供「適性配題」與「外部 AI」。綜合練習與跨筆記挑題不傳。 */
   noteId?: number;
   questions: QuizQuestion[];
   masteryMap: Record<string, QuestionMasteryItem>;
@@ -71,7 +72,53 @@ interface QuizSetupPanelProps {
   startLabel?: string;
 }
 
-export function QuizSetupPanel({
+/** Settings before a quiz. For a single note, the first choice is who asks: the question bank or an AI chat outside. */
+export function QuizSetupPanel(props: QuizSetupPanelProps) {
+  const { noteId, questions, lang } = props;
+  const zh = lang === "zh-Hant";
+  const [source, setSource] = useState<"bank" | "external">("bank");
+  if (noteId === undefined) return <BankQuizSetup {...props} />;
+  return (
+    <div className="quiz-setup space-y-3 text-left md:space-y-4">
+      <div role="radiogroup" aria-label={zh ? "用什麼考" : "Quiz with"} className="grid grid-cols-2 rounded-xl bg-zinc-100 p-1">
+        {(
+          [
+            ["bank", zh ? "既有題庫" : "Question bank"],
+            ["external", zh ? "外部 AI" : "Another AI"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="radio"
+            aria-checked={source === key}
+            onClick={() => setSource(key)}
+            className={`min-h-10 cursor-pointer rounded-lg text-sm font-medium transition-colors ${
+              source === key ? "bg-white text-zinc-950 shadow-sm" : "text-zinc-500 hover:text-zinc-900"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {/* Hidden, not removed: switching back keeps the settings. */}
+      <div className={source === "bank" ? undefined : "hidden"}>
+        {questions.length > 0 ? (
+          <BankQuizSetup {...props} />
+        ) : (
+          <p className="py-8 text-center text-sm leading-relaxed text-zinc-500">
+            {zh ? "這篇筆記還沒有題目。可以到「題庫」新增，或改用外部 AI。" : "This note has no questions yet. Add some in the question bank, or use another AI."}
+          </p>
+        )}
+      </div>
+      <div className={source === "external" ? undefined : "hidden"}>
+        <ExternalQuizSetup noteId={noteId} lang={lang} />
+      </div>
+    </div>
+  );
+}
+
+function BankQuizSetup({
   noteId,
   questions,
   masteryMap,

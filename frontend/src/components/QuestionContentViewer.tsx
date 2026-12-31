@@ -8,6 +8,8 @@ interface QuestionContentViewerProps {
   question: QuizQuestion;
   lang?: MentorionLang;
   compact?: boolean;
+  /** The prompt is already on the screen. */
+  hidePrompt?: boolean;
 }
 
 /**
@@ -20,6 +22,7 @@ export function QuestionContentViewer({
   question: q,
   lang = "zh-Hant",
   compact = false,
+  hidePrompt = false,
 }: QuestionContentViewerProps) {
   const zh = lang === "zh-Hant";
   const multiAnswers = Array.isArray(q.answers) ? q.answers : [];
@@ -40,15 +43,17 @@ export function QuestionContentViewer({
 
   return (
     <div className={compact ? "space-y-1.5" : "space-y-2.5"}>
+      {!hidePrompt && (
       <div
         className={
           compact
             ? "text-sm text-zinc-900 leading-relaxed"
-            : "text-sm font-medium text-zinc-950 leading-relaxed"
+            : "text-sm font-semibold text-zinc-950 leading-relaxed"
         }
       >
         <MathText text={q.prompt} />
       </div>
+      )}
 
       {(q.type === "mcq" || q.type === "multi_select") && q.options && q.options.length > 0 && (
         compact ? (
@@ -87,7 +92,7 @@ export function QuestionContentViewer({
               return (
                 <div
                   key={`${letter}-${opt}`}
-                  className={`w-full flex items-start justify-between gap-2 px-3 py-2 rounded-lg border text-xs leading-relaxed ${
+                  className={`w-full flex items-start justify-between gap-2 px-3 py-2 rounded-lg border text-xs max-md:text-sm leading-relaxed ${
                     isCorrect
                       ? "bg-emerald-50 border-emerald-500 text-emerald-900 font-medium"
                       : "bg-white border-zinc-200 text-zinc-700"
@@ -175,7 +180,7 @@ export function QuestionContentViewer({
           className={
             compact
               ? "text-xs text-zinc-500"
-              : "text-xs text-zinc-500 border-t border-zinc-200/80 pt-2"
+              : "text-xs max-md:text-sm max-md:text-zinc-600 max-md:leading-relaxed text-zinc-500 border-t border-zinc-200/80 pt-2"
           }
         >
           <MathText text={q.explanation} />

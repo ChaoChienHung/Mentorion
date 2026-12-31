@@ -4,12 +4,11 @@ import { NotebookPen } from "lucide-react";
 import type { MentorionLang } from "../i18n";
 import { openQuickNotes } from "../utils/quickNotes";
 
+/** Same corner everywhere; index.css lifts it only while a button is fixed at the bottom of that page. */
 const PLACE = {
-  page: "z-40 bottom-[calc(var(--mobile-nav-h)+1rem)]",
-  /** Above a button fixed over the bottom bar. */
-  raised: "z-40 bottom-[calc(var(--mobile-nav-h)+5.25rem)]",
-  /** Above a full-screen page and the button at its bottom; still under sheets and confirmations. */
-  fullscreen: "z-[62] bottom-[calc(env(safe-area-inset-bottom)+5.25rem)]",
+  page: "quick-notes-page z-40",
+  /** Still under sheets and confirmations. */
+  fullscreen: "quick-notes-fullscreen z-[62]",
 };
 
 /**
@@ -40,7 +39,7 @@ export function QuickNotesButton({ lang, place }: { lang: MentorionLang; place: 
       onClick={openQuickNotes}
       aria-label={lang === "zh-Hant" ? "快速筆記" : "Quick Notes"}
       inert={hidden}
-      className={`fixed right-4 flex size-12 items-center justify-center rounded-full bg-zinc-950 text-white shadow-lg shadow-zinc-950/25 transition duration-200 md:hidden ${
+      className={`fixed right-4 flex size-12 items-center justify-center rounded-full bg-zinc-950 text-white shadow-lg shadow-zinc-950/25 transition-all duration-200 md:hidden ${
         PLACE[place]
       } ${hidden ? "translate-y-4 opacity-0" : ""}`}
     >

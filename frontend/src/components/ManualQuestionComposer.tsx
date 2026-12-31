@@ -463,7 +463,7 @@ export function ManualQuestionComposer({
       className={
         embedded
           ? "space-y-5"
-          : "w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 space-y-5 shadow-2xl"
+          : "w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 space-y-5 shadow-2xl max-md:h-full max-md:max-h-none max-md:rounded-none max-md:border-0 max-md:px-5 max-md:pt-[max(1rem,env(safe-area-inset-top))] max-md:pb-[max(2rem,env(safe-area-inset-bottom))]"
       }
     >
       {!embedded && (
@@ -924,7 +924,13 @@ export function ManualQuestionComposer({
   }
 
   return (
-    <ModalShell open tier="nested" closeOnEscape={false} onClose={onClose}>
+    <ModalShell
+      open
+      tier="nested"
+      closeOnEscape={false}
+      onClose={onClose}
+      backdropClassName="fixed inset-0 z-[65] flex items-center justify-center bg-zinc-950/45 backdrop-blur-[2px] md:p-4"
+    >
       {formContent}
     </ModalShell>
   );

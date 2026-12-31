@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from ....db.dependency import get_db
 from ....db.models import QuickNote as DBQuickNote, User as DBUser
 from ....schemas.quick_note import QuickNoteCreate, QuickNoteResponse, QuickNoteUpdate
+from ....schemas.sync import DeleteQuickNoteOp, PinQuickNoteOp, QuickNoteOp, SaveQuickNoteOp
 from ..dependencies import get_current_user_optional
 from .helpers import _utc_now_iso
 
@@ -93,3 +96,53 @@ def delete_quick_note(
     db.delete(_get_owned(db, current_user, note_id))
     db.commit()
     return Response(status_code=204)
+
+
+def _find(db: Session, user_id: int, created_at: str) -> DBQuickNote | None:
+    return (
+        db.query(DBQuickNote)
+        .filter(DBQuickNote.user_id == user_id, DBQuickNote.created_at == created_at)
+        .order_by(DBQuickNote.id)
+        .first()
+    )
+
+
+def _save_offline(db: Session, user_id: int, op: SaveQuickNoteOp) -> bool:
+    created_at, title, conflict = op.created_at, op.title, False
+    while (note := _find(db, user_id, created_at)) is not None:
+        if op.base_content is not None and note.content in (op.base_content, op.content):
+            note.title, note.content, note.pinned, note.updated_at = title, op.content, op.pinned, op.updated_at
+            return conflict
+        # Changed here meanwhile: keep both. The copy's time is one microsecond later, so the next edit from that
+        # device, which starts from the text of the copy, finds the copy again.
+        conflict = True
+        created_at = (datetime.fromisoformat(created_at) + timedelta(microseconds=1)).isoformat()
+        title = f"{op.title[:190]} (2)"
+    # New, or deleted here after the device last saw it: what was written stays.
+    db.add(
+        DBQuickNote(
+            user_id=user_id,
+            title=title,
+            content=op.content,
+            pinned=op.pinned,
+            created_at=created_at,
+            updated_at=op.updated_at,
+        )
+    )
+    return conflict
+
+
+def apply_offline_quick_note(db: Session, user_id: int, op: QuickNoteOp) -> bool:
+    """Applies one operation of an offline device without committing; True when both sides had changed the note."""
+    if isinstance(op, SaveQuickNoteOp):
+        return _save_offline(db, user_id, op)
+    note = _find(db, user_id, op.created_at)
+    if note is None:
+        return False
+    if isinstance(op, PinQuickNoteOp):
+        note.pinned = op.pinned
+    elif isinstance(op, DeleteQuickNoteOp):
+        if note.content != op.base_content:
+            return True
+        db.delete(note)
+    return False
