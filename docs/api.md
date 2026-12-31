@@ -137,7 +137,7 @@ Schema 定義於 `backend/app/schemas/note_ai.py`，整理與解析邏輯位於 
 - `POST /api/library/notes/{note_id}/images?name=圖.png`：把請求本文（一張圖，`Content-Type: image/*`）存進自建筆記的 `img/`，回傳 `201 { path }`，`path` 是相對於筆記的路徑。檔名會整理成安全的字元，撞名時加編號、不覆蓋；副檔名依內容判斷。只收 PNG、JPEG、GIF、WebP、SVG（否則 `415`），上限 20 MB（`413`）；外部唯讀筆記 `403`，不存在 `404`。
 - **螢光標記**（Schema 在 `backend/app/schemas/highlight.py`，存在 SQLite `note_highlights`；不改筆記內文，所以外部唯讀筆記也能標）：
   - `GET /api/library/notes/{note_id}/highlights` → `HighlightResponse[]`（`id`、`quote`、`prefix`、`suffix`、`color`），舊的在前。`prefix`／`suffix` 是標記前後的文字，內文小改後靠它找回位置。
-  - `PUT /api/library/notes/{note_id}/highlights/{highlight_id}`：新增或修改一個標記，`id` 由前端產生。`color` 只收 `yellow`、`green`、`blue`、`pink`，其他回 `422`。一次存一個，兩個開著的畫面才不會互相蓋掉。
+  - `PUT /api/library/notes/{note_id}/highlights/{highlight_id}`：新增或修改一個標記，`id` 由前端產生。`color` 只收 `yellow`、`green`、`blue`、`pink`、`bold`（粗體），其他回 `422`；同一段文字又粗又有顏色時是兩筆。一次存一個，兩個開著的畫面才不會互相蓋掉。
   - `DELETE` 同一路徑 → `204`，已經刪掉的也回 `204`。筆記不存在或不是自己的回 `404`；刪除筆記時一併刪除標記。
 - `PATCH /api/library/notes/{note_id}`：`LibraryNoteUpdate`（`title?`、`tags?`、`content?`）。僅允許編輯 `is_editable == true` 的自建筆記：同步更新 SQLite 與筆記檔（保留 `id` / `created` frontmatter、`question_ids` 與排程欄位）；對外部唯讀筆記回傳 `403`、空白標題回傳 `400`、不存在回傳 `404`。
 - `POST /api/schema-sync/import`：同時同步來源的標籤清單（`tags_file`）與每篇的 `tags`，清單外的標籤回在 `unknown_tags`。每次都掃描整個來源：已複習、不在本次匯入範圍的筆記，搬動檔案後仍會更新 `file_path` 與標籤，任務保留；只有來源真的沒有該筆記時才結束它的任務。禁止外部目錄匯入使用保留前綴 `mentorion.*`，且禁止覆寫既有的 Mentorion 原生筆記（含位於 `LIBRARY_DIR` 內的舊版 `note.*` 筆記）；發生 ID 衝突時改列入 `failed[]` 並略過寫入。同樣地，`GET /api/review/tracked-sources`、`POST /api/review/record-by-source` 與 `POST /api/schema-sync/mark-reviewed` 會略過 Mentorion 原生筆記。

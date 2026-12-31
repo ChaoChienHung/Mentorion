@@ -90,21 +90,21 @@ html {
 }
 
 .editorial-prose h4 {
-  font-size: 18.5px;
+  font-size: 20.5px;
   font-weight: 650;
   line-height: 1.4;
   margin: 26px 0 8px;
 }
 
 .editorial-prose h5 {
-  font-size: 17px;
+  font-size: 19px;
   font-weight: 700;
   color: var(--ed-text-secondary);
   margin: 22px 0 6px;
 }
 
 .editorial-prose h6 {
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 600;
   color: var(--ed-text-muted);
   margin: 20px 0 6px;
@@ -116,6 +116,26 @@ html {
 
 .editorial-prose :is(h1, h2, h3, h4, h5, h6) {
   scroll-margin-top: 24px;
+}
+
+.editorial-prose [data-mdv-number]::before {
+  font-variant-numeric: tabular-nums;
+}
+
+/* One formula is hundreds of elements, so blocks with formulas are laid out only near the screen. */
+.editorial-prose > :is(p, ul, ol, blockquote, .mdv-table, .mdv-math):has(.katex) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 9em;
+}
+
+/* Such a block cuts off what sticks out, so list numbers need room inside it. */
+.editorial-prose > :is(ul, ol):has(.katex) {
+  margin-left: -24px;
+  padding-left: 48px;
+}
+
+.editorial-prose > :is(ul, ol):has(.katex) > li:last-child {
+  margin-bottom: 0;
 }
 
 .editorial-prose a.note-link {
@@ -201,6 +221,19 @@ html {
 .math-text-block {
   margin-top: 4px;
 }
+
+/* Tailwind resets headings to the size of the text around them. */
+.math-text-block :is(h1, h2, h3, h4, h5, h6) {
+  margin: 10px 0 4px;
+  font-size: 1.08em;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.math-text-block h1 { font-size: 1.5em; }
+.math-text-block h2 { font-size: 1.38em; }
+.math-text-block h3 { font-size: 1.28em; }
+.math-text-block h4 { font-size: 1.2em; }
+.math-text-block h5 { font-size: 1.14em; }
 
 .math-text-block p {
   margin: 0 0 6px;

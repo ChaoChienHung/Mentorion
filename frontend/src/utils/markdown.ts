@@ -58,6 +58,8 @@ export function renderMentorionMarkdown(
 ): string {
   return renderMarkdown(source, {
     ...OPTIONS,
+    // Only notes: questions and help texts are too short to need it.
+    numberHeadings: noteId !== undefined,
     resolveWikiLink: (link) => {
       const note = noteIndex && findNote(noteIndex, link.target);
       if (!note) return OPTIONS.resolveWikiLink!(link);

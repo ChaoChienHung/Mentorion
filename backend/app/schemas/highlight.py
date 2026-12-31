@@ -6,7 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-HighlightColor = Literal["yellow", "green", "blue", "pink"]
+# "bold" makes the text bold instead of coloring it; bold and colored text is two highlights.
+HighlightColor = Literal["yellow", "green", "blue", "pink", "bold"]
 
 
 class HighlightWrite(BaseModel):

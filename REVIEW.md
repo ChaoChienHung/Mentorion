@@ -2,6 +2,11 @@
 
 ## Awaiting review
 
+- [ ] 2026-12-31 筆記顯示、粗體與大篇筆記的速度
+  - **Delivered:** 段落與換行前的空格會顯示成縮排；H1–H6 都比內文大且逐級變小；筆記標題自動編號，不改原文；選取文字可按 **B** 變粗體（存在既有的 `note_highlights`，`color` 多一個值 `bold`，不改資料表）；公式多的筆記打開時間約少一半，API 回應有壓縮。原因與做法：`docs/tech/note-performance.md`。`design-journal.md` 改名為 `journal-design.md`。Viewer 的修改先寫進 Ludwigia 的 `markdown-viewer` Blueprint，再複製過來。
+  - **Evidence:** `pytest`、`tsc`、`lint`、`build`、`check_docs.py` 與 Blueprint 案例通過。瀏覽器用 Vault 副本在 375px 與 1280px 看過編號、縮排、字級、目錄跳轉，以及粗體的新增、疊加顏色、重新載入與移除。**沒有**用真的手機測。
+  - **Review focus:** 表格公式掃過 125 篇筆記，沒有顯示失敗的；如果看到壞掉的，請記下是哪一篇。標題編號看起來會不會太多。
+
 - [ ] 2026-12-30 手機離線使用與連線說明
   - **Delivered:** 設定頁的「離線使用」把筆記、題目與圖片存在這台裝置；電腦關著時能看筆記、作答與完成複習，連上後自動同步，排程仍由後端計算。新增資料表 `sync_batches`（下次啟動後端時自動建立），不改既有資料表。`README.md` 用一張表比較兩種連線方式，並分別寫步驟。規則：`docs/specs/phone-access-spec.md`。
   - **Evidence:** `pytest`（新增 `test_sync.py`）、`tsc`、`lint`、`build`、`check_docs.py` 通過。用 Vault 副本與獨立的 Chrome，在 375px 與 1280px 操作過：離線打開、作答、重新整理、恢復連線、回應遺失兩次後重送、電腦睡著、移除；在 375px 另測過電腦拒絕、換版本與離線圖片，也從電腦用 Tailscale 網址跑過。**沒有**用真的手機測，包括安裝、背景清除與永久保存。

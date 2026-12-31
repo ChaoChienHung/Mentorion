@@ -10,6 +10,12 @@ export interface OutlineOptions {
 const HEADINGS = 'h1, h2, h3, h4, h5, h6';
 const HANDLE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M8 12h12M12 18h8"/></svg>';
 
+/** Scrolls to a heading. Blocks laid out late (`content-visibility: auto`) move it once they appear, so it is checked again. */
+export function jumpTo(heading: HTMLElement, checks = 4): void {
+  heading.scrollIntoView({ behavior: 'instant', block: 'start' });
+  if (checks) requestAnimationFrame(() => jumpTo(heading, checks - 1));
+}
+
 /** Call after the article is on the page; the returned function removes the outline. */
 export function attachOutline(article: HTMLElement, { label = 'Contents', minimum = 2 }: OutlineOptions = {}): () => void {
   // Read again each time it opens, because the host may have replaced the content.
@@ -52,11 +58,11 @@ export function attachOutline(article: HTMLElement, { label = 'Contents', minimu
       // KaTeX keeps a second, hidden copy of each formula for screen readers.
       const copy = heading.cloneNode(true) as HTMLElement;
       copy.querySelectorAll('.katex-mathml').forEach((hidden) => hidden.remove());
-      item.textContent = copy.textContent!.trim();
+      const { mdvNumber = '', mdvJoined } = heading.dataset;
+      item.textContent = mdvNumber + (mdvNumber && mdvJoined === undefined ? ' ' : '') + copy.textContent!.trim();
       if (heading === current) item.setAttribute('aria-current', 'true');
       item.addEventListener('click', () => {
-        const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        heading.scrollIntoView({ behavior: calm ? 'instant' : 'smooth', block: 'start' });
+        jumpTo(heading);
         close();
       });
       return item;

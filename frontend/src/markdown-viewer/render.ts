@@ -37,6 +37,8 @@ export interface RenderOptions extends ParseOptions {
   allowRemoteImages?: boolean;
   /** Show single line breaks as line breaks instead of spaces. */
   breaks?: boolean;
+  /** Number the headings (1., 1.1.) without changing the text. Numbers the author wrote are kept. */
+  numberHeadings?: boolean;
   /** Letter ordered lists under a numbered heading, so "1." is not used twice. */
   letterListsUnderNumberedHeadings?: boolean;
   labels?: Partial<Labels>;
@@ -112,12 +114,60 @@ function svgSource(text: string): string {
 // ---------------------------------------------------------------- renderer
 
 export function renderMarkdown(source: string, options: RenderOptions = {}): string {
-  return new Renderer(options).blocks(parseMarkdown(source, options));
+  const blocks = parseMarkdown(source, options);
+  return new Renderer(options, options.numberHeadings ? headingNumbers(blocks) : undefined).blocks(blocks);
 }
 
 /** Inline formatting only, without a surrounding paragraph; for labels and short answers. */
 export function renderInlineMarkdown(source: string, options: RenderOptions = {}): string {
   return new Renderer(options).inline(parseInline(source));
+}
+
+// ---------------------------------------------------------------- heading numbers
+
+type Heading = Extract<Block, { type: 'heading' }>;
+/** `joined`: the author wrote only the last part ("1. Setup"), so the number goes right in front of it. */
+interface HeadingNumber { text: string; joined: boolean }
+
+const OWN_NUMBER = /^(?:(\d+(?:\.\d+)+)[.)、．:：]?|(\d+)[.)、．:：])(?!\d)/;
+const OTHER_NUMBER = /^(?:[一二三四五六七八九十]+[、.．]|第\s*[\d一二三四五六七八九十]+\s*[章節部步]|[(（](?:\d+|[一二三四五六七八九十]+)[)）]|(?:[A-Z]|[IVX]+)[.)]\s|(?:step|part|phase|chapter)\s*\d)/i;
+
+export function headingNumbers(blocks: Block[]): Map<Block, HeadingNumber> {
+  const numbers = new Map<Block, HeadingNumber>();
+  const headings = blocks.filter((b): b is Heading => b.type === 'heading');
+  const top = Math.min(...headings.map((h) => h.level));
+  // One top heading at the start is the title of the document.
+  const titled = headings[0]?.level === top && headings.filter((h) => h.level === top).length === 1;
+
+  interface Section { level: number; heading?: Heading; children: Section[] }
+  const root: Section = { level: 0, children: [] };
+  const open = [root];
+  for (const heading of headings.slice(titled ? 1 : 0)) {
+    while (open[open.length - 1].level >= heading.level) open.pop();
+    const section: Section = { level: heading.level, heading, children: [] };
+    open[open.length - 1].children.push(section);
+    open.push(section);
+  }
+
+  // `prefix` is the parent's number, or null when the parent has none to continue.
+  const number = (sections: Section[], prefix: string | null) => {
+    const texts = sections.map((s) => plainText(s.heading!.children).trim());
+    const byHand = texts.some((t) => OWN_NUMBER.test(t) || OTHER_NUMBER.test(t));
+    sections.forEach((section, i) => {
+      const own = OWN_NUMBER.exec(texts[i]);
+      let mine: string | null = null;
+      if (own) {
+        mine = own[1] ? `${own[1]}.` : `${prefix ?? ''}${own[2]}.`;
+        if (own[2] && prefix) numbers.set(section.heading!, { text: prefix, joined: true });
+      } else if (!byHand && prefix !== null) {
+        mine = `${prefix}${i + 1}.`;
+        numbers.set(section.heading!, { text: mine, joined: false });
+      }
+      number(section.children, mine);
+    });
+  };
+  if (headings.length > (titled ? 2 : 1)) number(root.children, '');
+  return numbers;
 }
 
 /** Two or more pictures with nothing else in the paragraph are shown side by side. */
@@ -129,9 +179,11 @@ class Renderer {
   private options: RenderOptions;
   private labels: Labels;
   private numbered = false;
+  private numbers?: Map<Block, HeadingNumber>;
 
-  constructor(options: RenderOptions) {
+  constructor(options: RenderOptions, numbers?: Map<Block, HeadingNumber>) {
     this.options = options;
+    this.numbers = numbers;
     this.labels = { ...DEFAULT_LABELS, ...options.labels };
   }
 
@@ -144,9 +196,14 @@ class Renderer {
       case 'heading': {
         const text = plainText(block.children).trim();
         this.numbered = /^\d+[.)、]\s*/.test(text);
-        return tag(`h${block.level}`, this.options.headingAttributes?.(text, block.level) ?? {}, this.inline(block.children));
+        const number = this.numbers?.get(block);
+        // Drawn by CSS, so copying, highlights and links to a heading only see the author's text.
+        return tag(`h${block.level}`, {
+          ...this.options.headingAttributes?.(text, block.level),
+          'data-mdv-number': number?.text, 'data-mdv-joined': number?.joined,
+        }, this.inline(block.children));
       }
-      case 'paragraph': return this.paragraph(block.children);
+      case 'paragraph': return this.paragraph(block.children, block.indent);
       case 'quote': return tag('blockquote', {}, this.blocks(block.children, listDepth));
       case 'hr': return '<hr>';
       case 'math': return this.math(block.tex, true, block.raw, true);
@@ -162,7 +219,7 @@ class Renderer {
     }
   }
 
-  private paragraph(nodes: Inline[]): string {
+  private paragraph(nodes: Inline[], indent?: number): string {
     if (isImageRow(nodes)) {
       return tag('div', { class: 'mdv-row' }, nodes.map((n) => (n.type === 'image' ? this.image(n.src, n.alt, true) : '')).join(''));
     }
@@ -173,7 +230,8 @@ class Renderer {
     }
     const html = this.inline(nodes);
     // Embeds hold block elements, which a <p> cannot contain.
-    return nodes.some((n) => n.type === 'wiki' && n.embed) ? tag('div', { class: 'mdv-block' }, html) : `<p>${html}</p>`;
+    return nodes.some((n) => n.type === 'wiki' && n.embed) ? tag('div', { class: 'mdv-block' }, html)
+      : tag('p', indent ? { class: 'mdv-indent', style: `--mdv-steps:${indent}` } : {}, html);
   }
 
   private list(list: Extract<Block, { type: 'list' }>, depth: number): string {
@@ -256,7 +314,9 @@ class Renderer {
       switch (node.type) {
         case 'text': return esc(node.text);
         case 'br': return '<br>';
-        case 'softbreak': return this.options.breaks ? '<br>' : '\n';
+        case 'softbreak':
+          if (!this.options.breaks) return '\n';
+          return node.indent ? `<br>${tag('span', { class: 'mdv-gap', style: `--mdv-steps:${node.indent}` }, '')}` : '<br>';
         case 'code': return `<code>${esc(node.text)}</code>`;
         case 'math': return this.math(node.tex, node.display, node.raw);
         case 'image': return this.image(node.src, node.alt, false, linked);

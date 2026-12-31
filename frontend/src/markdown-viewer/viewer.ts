@@ -42,8 +42,10 @@ export function attachViewer(root: Document | HTMLElement, options: ViewerOption
   const fitFormulas = (scope: ParentNode) => {
     const wide = [...scope.querySelectorAll<HTMLElement>('.katex:not(.mdv-wide)')].filter((formula) => {
       const box = formula.closest('.mdv-math, .mdv-table') ? null : formula.parentElement?.closest('p, li, h1, h2, h3, h4, h5, h6, blockquote, div');
+      // Measuring a formula the browser has not laid out yet would force that work now.
+      if (!box || formula.checkVisibility?.({ contentVisibilityAuto: true }) === false) return false;
       const visible = formula.querySelector('.katex-html');
-      return box && visible && visible.getBoundingClientRect().right > box.getBoundingClientRect().right + 1;
+      return visible && visible.getBoundingClientRect().right > box.getBoundingClientRect().right + 1;
     });
     wide.forEach((formula) => {
       formula.classList.add('mdv-wide');
@@ -75,6 +77,8 @@ export function attachViewer(root: Document | HTMLElement, options: ViewerOption
     if (changes.some((c) => c.addedNodes.length)) later(() => scan(scope));
   });
   observer.observe(scope, { childList: true, subtree: true });
+  // Hosts may use `content-visibility: auto`; formulas are measured once they come near the screen.
+  scope.addEventListener('contentvisibilityautostatechange', () => later(() => fitFormulas(scope)), { capture: true, signal });
   window.addEventListener('resize', () => later(() => scan(scope)), { signal });
 
   return () => { abort.abort(); observer.disconnect(); cancelAnimationFrame(frame); };

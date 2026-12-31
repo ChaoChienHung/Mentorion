@@ -89,7 +89,11 @@ tailscale serve --bg --https=8443 4173
 
 **平常使用**
 
-1. 電腦：Tailscale 保持連線、不要睡眠，啟動後端，再執行：
+1. 電腦：Tailscale 保持連線、不要睡眠。開兩個終端機，分別啟動後端和給手機用的前端，都讓它開著：
+
+```bash
+./venv/bin/uvicorn backend.app.main:app --port 8000
+```
 
 ```bash
 cd frontend && npm run phone
@@ -107,7 +111,7 @@ cd frontend && npm run phone
 | 電腦執行 `tailscale status` | 兩台都在清單裡，沒有 `offline` | 打開那台的 Tailscale |
 | 電腦執行 `tailscale serve status` | `:8443` 轉到 `http://127.0.0.1:4173` | 重做第一次設定的第 5 步 |
 | 電腦打開 `http://localhost:4173` | 看得到 Mentorion | 執行 `npm run phone`（手機上是 502） |
-| 畫面出現但沒有資料 | — | 後端沒有啟動 |
+| 畫面出現但沒有筆記，終端機顯示 `ECONNREFUSED 127.0.0.1:8000` | — | 後端沒有啟動，執行上面第一個指令 |
 | 出現 `Blocked request`（403） | — | `MENTORION_ALLOWED_HOSTS` 和網址不同，或改完沒有重新啟動 `npm run phone` |
 
 **停用**：只關掉 Mentorion 的網址。不要用 `tailscale serve reset`，它會連 Noema 的一起清掉。

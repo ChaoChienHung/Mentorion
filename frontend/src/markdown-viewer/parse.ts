@@ -5,7 +5,7 @@ export type Align = 'left' | 'center' | 'right' | null;
 export type Inline =
   | { type: 'text'; text: string }
   | { type: 'br' }
-  | { type: 'softbreak' }
+  | { type: 'softbreak'; indent?: number }
   | { type: 'strong' | 'em' | 'del' | 'mark'; children: Inline[] }
   | { type: 'code'; text: string }
   | { type: 'math'; tex: string; display: boolean; raw: string }
@@ -18,7 +18,8 @@ export interface ListItem { checked: boolean | null; children: Block[] }
 
 export type Block =
   | { type: 'heading'; level: number; children: Inline[] }
-  | { type: 'paragraph'; children: Inline[] }
+  /** `indent`: how many steps the author moved the paragraph to the right with spaces. */
+  | { type: 'paragraph'; children: Inline[]; indent?: number }
   | { type: 'quote'; children: Block[] }
   | { type: 'list'; ordered: boolean; start: number; items: ListItem[] }
   | { type: 'code'; language: string; preview: boolean; text: string }
@@ -170,9 +171,11 @@ export function parseInline(source: string, depth = 0): Inline[] {
     if (c === '\n') {
       const hard = / {2,}$/.test(masked);
       masked = masked.replace(/ +$/, '');
-      hold({ type: hard ? 'br' : 'softbreak' });
       i += 1;
+      const lineStart = i;
       while (s[i] === ' ') i += 1;
+      const indent = indentSteps(i - lineStart);
+      hold(hard ? { type: 'br' } : { type: 'softbreak', ...(indent && { indent }) });
       continue;
     }
     masked += c;
@@ -245,7 +248,9 @@ const RULE = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const QUOTE = /^\s*>/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(?:(\s+)(.*))?$/;
 
-const width = (space: string) => space.replace(/\t/g, '    ').length;
+const width = (space: string) => space.replace(/\t/g, '    ').replace(/\u3000/g, '  ').length;
+/** Two to four spaces are one step; a single space is usually a slip. */
+const indentSteps = (spaces: number) => (spaces < 2 ? 0 : Math.min(6, Math.ceil(spaces / 4)));
 const indentOf = (line: string) => width(/^\s*/.exec(line)![0]);
 const dedent = (line: string, by: number) => {
   let i = 0;
@@ -322,7 +327,8 @@ export function parseMarkdown(source: string, options: ParseOptions = {}): Block
   return parseBlocks(source.replace(/\r\n?/g, '\n').split('\n'), 0, options);
 }
 
-function parseBlocks(lines: string[], depth: number, options: ParseOptions): Block[] {
+/** `slack`: spaces in front of a paragraph that are not meant as an indent. */
+function parseBlocks(lines: string[], depth: number, options: ParseOptions, slack = 0): Block[] {
   const out: Block[] = [];
   if (depth > MAX_DEPTH) {
     const text = lines.join('\n').trim();
@@ -407,9 +413,13 @@ function parseBlocks(lines: string[], depth: number, options: ParseOptions): Blo
       continue;
     }
 
+    const by = indentOf(line);
     const text = [line.trimStart()];
-    for (i += 1; i < lines.length && lines[i].trim() && !startsBlock(lines, i); i += 1) text.push(lines[i].trimStart());
-    out.push({ type: 'paragraph', children: parseInline(text.join('\n').trimEnd()) });
+    for (i += 1; i < lines.length && lines[i].trim() && !startsBlock(lines, i); i += 1) {
+      text.push(' '.repeat(Math.max(0, indentOf(lines[i]) - by)) + lines[i].trimStart());
+    }
+    const indent = indentSteps(by - slack);
+    out.push({ type: 'paragraph', children: parseInline(text.join('\n').trimEnd()), ...(indent && { indent }) });
   }
   return out;
 }
@@ -447,7 +457,7 @@ function parseList(lines: string[], start: number, depth: number, options: Parse
       if (mark) fenceOpen = fenceOpen ? null : mark;
       body.push(own);
     }
-    items.push({ checked: task ? task[1] !== ' ' : null, children: parseBlocks(body, depth + 1, options) });
+    items.push({ checked: task ? task[1] !== ' ' : null, children: parseBlocks(body, depth + 1, options, 2) });
     // Blank lines between two items of the same list do not end it.
     let next = i;
     while (next < lines.length && !lines[next].trim()) next += 1;

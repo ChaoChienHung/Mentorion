@@ -9,6 +9,7 @@ export const VIEWER_LABELS: Labels = {
 
 export const HIGHLIGHT_LABELS_ZH: HighlightLabels = {
   colors: { yellow: '黃色', green: '綠色', blue: '藍色', pink: '粉紅色' },
+  bold: '粗體',
   remove: '刪除標記',
-  toolbar: '標記顏色',
+  toolbar: '標記',
 };

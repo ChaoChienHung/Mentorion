@@ -1,6 +1,6 @@
 # TODO
 
-本文件只保留尚未完成的工作；已完成、待作者驗收的工作移到 `REVIEW.md`，已驗收的里程碑摘要見 [docs/design/design-journal.md](docs/design/design-journal.md)。
+本文件只保留尚未完成的工作；已完成、待作者驗收的工作移到 `REVIEW.md`，已驗收的里程碑摘要見 [docs/design/journal-design.md](docs/design/journal-design.md)。
 
 ## 任務規則（Task rules）
 
@@ -42,27 +42,13 @@
     - 測驗結束畫面顯示一行這次新到 6 的數量與入口；選單顯示待決定的數量。功能上線前就在 6 的也列入。
     - 可以逐個或批次處理。封存沿用現有的題目與筆記封存；刪除要另外確認並顯示影響。
   - **Acceptance:** 限時測驗中不出現通知；批次作答後清單與數量正確；不處理時排程與現在相同；後端測試涵蓋推導、「繼續」、掉下 6 後重新列入與批次封存；桌面與手機寬度都看過。
-- [ ] **P1** 大篇筆記的回應時間
-  - **Context:** 作者提出（2026-12-30）：筆記內容一多，Mentorion 就明顯變慢。原因還沒查。
-  - **Scope:** 先量：用最長的幾篇筆記分別記錄 API 時間、傳輸大小與前端渲染時間（Markdown、KaTeX、標記），找到主因再改。
-  - **Acceptance:** 寫下修改前後的數字；最長的筆記打開與捲動都順暢；畫面內容不變。
 - [ ] **P1** 筆記類型：來源整理（wiki）與 Synthesis
   - **Context:** 作者提出（2026-12-30）。整理單一來源的筆記叫「來源整理」，整合多個來源的叫 Synthesis，資訊應該最完整。Nexus 筆記的 frontmatter 已有 `type: source` / `type: synthesis`，先確認能否直接沿用。
   - **Decision（2026-12-30）:** Synthesis 是**加權優先**，不是只查它：排在前面，來源整理仍找得到。加權多少用實際問題測過再定。
   - **Scope:** 每篇筆記顯示是哪一種；BM25 / TF-IDF 搜尋與推薦加權；`AGENTS.md` 的回答規則改成先看 Synthesis。類型存在 frontmatter 還是資料庫，以及既有筆記怎麼歸類，先提方案給作者確認。
   - **Acceptance:** 同一主題兩種都有時 Synthesis 在前；只有來源整理的主題仍找得到；桌面與手機都看得到類型。
-- [ ] **P2** 筆記顯示：縮排、表格公式、標題大小、自動編號
-  - **Context:** 作者提出（2026-12-30）。
-  - **Acceptance:** 用真實筆記在桌面與手機寬度看過；唯讀的外部筆記檔案沒有被改動。
-  - [ ] 縮排（巢狀清單與內文縮排）看得出層次。
-  - [ ] 表格裡的 LaTeX 正常顯示，包含公式裡有 `|` 的情況。
-  - [ ] H1 到 H6 都比內文大，而且逐級變小。
-  - [ ] 顯示時自動替標題編號（1、1.1…），不改原文；原文已有手寫編號的不重複加。確定後另外寫進 Ludwigia 的 Markdown viewer Blueprint。
-- [ ] **P2** 直接把筆記文字變粗體
-  - **Context:** 作者提出（2026-12-30），做法比照現有的標記顏色：另外存、不改原文，匯入的唯讀筆記也能用。
-  - **Acceptance:** 可加上與取消；重新載入後還在；若要改資料庫欄位，先問作者。
 - [ ] **P3** 實驗相關的 repo 加上 `artifacts/`
-  - **Context:** 作者提出（2026-12-30）。先列出哪些 repo 有實驗，以及哪些產物要 commit、哪些要忽略。
+  - **Context:** 作者提出（2026-12-30）。先列出哪些 repo 有實驗，以及哪些產物要 commit、哪些要忽略。提案（2026-12-31）：Latent 已有空的 `artifacts/`；另外只需要 Glimpse（`face-inversion/results`）、Karen（`experiments/`）與 Gemma4Agent（`submission/`）。只 commit 小的結果表與說明，模型權重、資料與快取忽略。
   - **Acceptance:** 作者確認清單後才新增；大檔與私人資料不進公開 repo。
 - [ ] **P3** 進階複習統計可視化
   - **Scope:** 遺忘曲線、FSRS 間隔與熟練度分布、弱項分類熱圖。
@@ -90,9 +76,6 @@
 - [ ] **P2** 用一個總做題時間
   - **Decision needed:** 是顯示累計做題時間，還是用整場時間取代各題型的目標時間（整場的時間上限已經有了）。
   - **Acceptance:** 作者選定後補上範圍再實作。
-- [ ] **P3** `design-journal.md` 改名為 `journal-design.md`
-  - **Decision needed:** 是否所有 repo 一起改；檔名與 `docs/README.md` 的命名規則要一起改。
-  - **Acceptance:** 規則與檔名一致，`python3 tools/check_docs.py` 沒有壞連結。
 - [ ] **P3** 多使用者模式
   - **Decision needed:** 可選開啟的範圍；單人本地端預設仍維持免登入直入。
   - **Acceptance:** 預設單人免登入行為不退化。

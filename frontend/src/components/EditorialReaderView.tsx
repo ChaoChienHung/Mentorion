@@ -47,7 +47,7 @@ import {
 } from "../utils/tags";
 import { toLocalDateStr } from "../utils/date";
 import { readApiError } from "../utils/apiError";
-import { attachOutline } from "../markdown-viewer/outline.ts";
+import { attachOutline, jumpTo } from "../markdown-viewer/outline.ts";
 import { renderMentorionMarkdown } from "../utils/markdown";
 import { buildNoteIndex, notesLinkingTo } from "../utils/noteLinks";
 import { resetWorkspaceScroll } from "../utils/scroll";
@@ -260,9 +260,10 @@ export function EditorialReaderView({
 
   const scrollToSection = (section: string) => {
     const wanted = section.trim().toLowerCase();
-    [...(proseRef.current?.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6") ?? [])]
-      .find((h) => h.textContent?.trim().toLowerCase() === wanted)
-      ?.scrollIntoView({ behavior: "instant", block: "start" });
+    const heading = [...(proseRef.current?.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6") ?? [])].find(
+      (h) => h.textContent?.trim().toLowerCase() === wanted,
+    );
+    if (heading) jumpTo(heading);
   };
 
   const openLinkedNote = (noteId: number, section = "") => {

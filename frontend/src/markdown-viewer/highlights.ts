@@ -1,10 +1,15 @@
 /** Reader highlights (O1). They are stored apart from the document and never change it. */
+
+/** A `color` that makes the text bold instead of coloring it. Text can be bold and colored: two highlights. */
+export const BOLD = 'bold';
+
 export interface Highlight { id: string; quote: string; prefix: string; suffix: string; color: string }
 
-export interface HighlightLabels { colors: Record<string, string>; remove: string; toolbar: string }
+export interface HighlightLabels { colors: Record<string, string>; bold: string; remove: string; toolbar: string }
 
 export const HIGHLIGHT_LABELS: HighlightLabels = {
   colors: { yellow: 'Yellow', green: 'Green', blue: 'Blue', pink: 'Pink' },
+  bold: 'Bold',
   remove: 'Delete highlight',
   toolbar: 'Highlight',
 };
@@ -17,6 +22,7 @@ export interface HighlightOptions {
 }
 
 const CONTEXT = 32;
+const newId = () => crypto.randomUUID?.() ?? `h${Date.now()}${Math.random().toString(36).slice(2, 8)}`;
 
 /** Start of the highlight in `text`, or -1. Surrounding text decides between equal quotes. */
 export function locate(text: string, highlight: Pick<Highlight, 'quote' | 'prefix' | 'suffix'>): number {
@@ -90,7 +96,7 @@ export function attachHighlights(root: HTMLElement, options: HighlightOptions) {
 
   const closeToolbar = () => { toolbar?.remove(); toolbar = null; };
 
-  const openToolbar = (box: DOMRect, choose: (color: string) => void, remove?: () => void) => {
+  const openToolbar = (box: DOMRect, choose: (color: string) => void, remove?: () => void, bold = false) => {
     closeToolbar();
     const bar = document.createElement('div');
     bar.className = 'mdv-highlight-bar';
@@ -107,6 +113,15 @@ export function attachHighlights(root: HTMLElement, options: HighlightOptions) {
       b.addEventListener('click', () => choose(color));
       bar.append(b);
     }
+    const strong = document.createElement('button');
+    strong.type = 'button';
+    strong.className = 'mdv-highlight-bold';
+    strong.title = labels.bold;
+    strong.setAttribute('aria-label', labels.bold);
+    strong.setAttribute('aria-pressed', String(bold));
+    strong.textContent = 'B';
+    strong.addEventListener('click', () => choose(BOLD));
+    bar.append(strong);
     if (remove) {
       const b = document.createElement('button');
       b.type = 'button';
@@ -142,12 +157,15 @@ export function attachHighlights(root: HTMLElement, options: HighlightOptions) {
     const end = start + quote.length;
     openToolbar(range.getBoundingClientRect(), (color) => {
       selection.removeAllRanges();
-      commit([...highlights, {
-        id: crypto.randomUUID?.() ?? `h${Date.now()}${Math.random().toString(36).slice(2, 8)}`,
-        quote, color,
+      const added = {
+        id: newId(), quote, color,
         prefix: text.slice(Math.max(0, start - CONTEXT), start),
         suffix: text.slice(end, end + CONTEXT),
-      }]);
+      };
+      // Marking the same text the same way twice would leave a second mark behind when one is removed.
+      const same = highlights.some((h) => h.color === color && h.quote === quote && h.prefix === added.prefix && h.suffix === added.suffix);
+      if (!same) commit([...highlights, added]);
+      else closeToolbar();
     });
   };
 
@@ -162,10 +180,19 @@ export function attachHighlights(root: HTMLElement, options: HighlightOptions) {
   root.addEventListener('click', (e) => {
     const mark = (e.target as Element).closest<HTMLElement>('mark[data-mdv-highlight]');
     if (!mark || (e.target as Element).closest('a, button') || !document.getSelection()?.isCollapsed) return;
-    const id = mark.dataset.mdvHighlight;
-    openToolbar(mark.getBoundingClientRect(),
-      (color) => commit(highlights.map((h) => (h.id === id ? { ...h, color } : h))),
-      () => commit(highlights.filter((h) => h.id !== id)));
+    // Marks can lie inside each other; the innermost color and the innermost bold are the ones meant.
+    const here: Highlight[] = [];
+    for (let el: HTMLElement | null = mark; el; el = el.parentElement?.closest<HTMLElement>('mark[data-mdv-highlight]') ?? null) {
+      const found = highlights.find((h) => h.id === el!.dataset.mdvHighlight);
+      if (found) here.push(found);
+    }
+    const colored = here.find((h) => h.color !== BOLD);
+    const bold = here.find((h) => h.color === BOLD);
+    openToolbar(mark.getBoundingClientRect(), (color) => {
+      if (color === BOLD && bold) commit(highlights.filter((h) => h !== bold));
+      else if (color !== BOLD && colored) commit(highlights.map((h) => (h === colored ? { ...h, color } : h)));
+      else commit([...highlights, { ...here[0], id: newId(), color }]);
+    }, () => commit(highlights.filter((h) => h !== colored && h !== bold)), !!bold);
   }, { signal });
   document.addEventListener('pointerdown', (e) => {
     if (toolbar && !toolbar.contains(e.target as Node)) closeToolbar();

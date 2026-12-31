@@ -54,6 +54,14 @@ def test_same_id_in_two_notes_stays_apart(api):
     assert client.get(f"/api/library/notes/{second}/highlights").json()[0]["color"] == "pink"
 
 
+def test_text_can_be_bold_and_colored(api):
+    client, SessionLocal = api
+    url = f"/api/library/notes/{_note(SessionLocal)}/highlights"
+    client.put(f"{url}/a", json=MARK)
+    assert client.put(f"{url}/b", json={**MARK, "color": "bold"}).status_code == 200
+    assert {x["color"] for x in client.get(url).json()} == {"yellow", "bold"}
+
+
 @pytest.mark.parametrize("change", [{"color": "url(x)"}, {"quote": ""}, {"prefix": "x" * 201}])
 def test_refuses_bad_values(api, change):
     client, SessionLocal = api

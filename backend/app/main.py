@@ -3,6 +3,7 @@
 # -------
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
+from fastapi.middleware.gzip import GZipMiddleware
 
 # -------
 # Routers
@@ -128,6 +129,9 @@ register_error_handlers(app)
 # Rate Limiter
 # ------------
 app.middleware("http")(rate_limit)
+
+# The list of notes is over 1 MB; a phone on a mobile network feels that.
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 
 app.include_router(v1_router, prefix="/api/v1")
 app.include_router(v1_router, prefix="/api")
