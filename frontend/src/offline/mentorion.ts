@@ -88,9 +88,10 @@ export const offline = new OfflineStore<Library, State, Op, Reply>({
     if (!res || res.status === 429) return undefined;
     return (await res.json().catch(() => ({}))) as { version?: number };
   },
-  push: async (body) => {
+  push: async (body, onAnswer) => {
     const res = await reach("/api/sync", { method: "POST", headers: syncHeaders(), body: JSON.stringify(body) }, SYNC_MS);
     if (!res || res.status === 429) return undefined;
+    if (res.ok) onAnswer();
     try {
       const data = (await res.json()) as Reply;
       return {

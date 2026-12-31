@@ -4,13 +4,14 @@ import type { MentorionLang } from "../i18n";
 import { offline } from "../offline/mentorion";
 import { offlineSupported } from "../offline/store";
 import { useOffline } from "../offline/useOffline";
+import { SyncProgressLine } from "./SyncProgressLine";
 import { ConfirmDialog } from "./FeedbackOverlay";
 
 /** Settings section: offline use is turned on per device (docs/specs/phone-access-spec.md). */
 export function OfflineSettings({ lang }: { lang: MentorionLang }) {
   const zh = lang === "zh-Hant";
   const status = useOffline();
-  const { enabled, pending, problem, syncing, syncedAt } = status;
+  const { enabled, pending, problem, syncing, syncedAt, progress } = status;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -74,7 +75,7 @@ export function OfflineSettings({ lang }: { lang: MentorionLang }) {
         {!enabled && supported && (
           <button type="button" disabled={busy} onClick={() => void run(enable)} className={`${button} shrink-0`}>
             {busy && <Loader2 size={13} className="animate-spin" />}
-            {busy ? (zh ? "下載中…" : "Downloading…") : zh ? "打開" : "Turn on"}
+            {busy ? (zh ? "準備中" : "Preparing") : zh ? "打開" : "Turn on"}
           </button>
         )}
       </div>
@@ -85,6 +86,13 @@ export function OfflineSettings({ lang }: { lang: MentorionLang }) {
             ? "這個網址不能用：需要 HTTPS（Tailscale 網址）和 npm run phone 打包的版本。"
             : "Not available at this address: it needs HTTPS (the Tailscale address) and the build from npm run phone."}
         </p>
+      )}
+
+      {/* The first download is worth watching from the start; later ones only when they take a while. */}
+      {progress && (progress.slow || !enabled) && (
+        <div className="flex rounded-xl bg-zinc-100 px-3 py-2.5 text-[13px] text-zinc-700">
+          <SyncProgressLine progress={progress} lang={lang} />
+        </div>
       )}
 
       {enabled && (
@@ -126,7 +134,7 @@ export function OfflineSettings({ lang }: { lang: MentorionLang }) {
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={syncing || busy} onClick={() => void offline.sync()} className={button}>
               {syncing ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
-              {zh ? "立即同步" : "Sync now"}
+              {syncing ? (zh ? "同步中" : "Syncing") : zh ? "立即同步" : "Sync now"}
             </button>
             <button type="button" disabled={busy} onClick={() => void run(() => offline.update())} className={button}>
               {zh ? "更新並重新載入" : "Update and reload"}

@@ -5,9 +5,21 @@
 
 export type OfflineProblem = "unreachable" | "rejected" | "version";
 
+/** How far a sync has really come. Set only after the computer answered, so an unreachable one never looks stuck. */
+export interface SyncProgress {
+  stage: "send" | "download" | "save" | "done";
+  /** Operations in this batch; 0 when it only checks for updates. */
+  sending: number;
+  /** Attachments being saved, when there are new ones. */
+  pictures?: { saved: number; total: number };
+  /** Takes long enough to be worth a line of its own; quick syncs would only flash. */
+  slow: boolean;
+}
+
 export interface OfflineStatus {
   enabled: boolean;
   syncing: boolean;
+  progress?: SyncProgress;
   pending: number;
   syncedAt?: string;
   problem?: OfflineProblem;
@@ -34,12 +46,18 @@ export interface OfflineConfig<Library, State, Op, Reply extends SyncReply<Libra
   version: number;
   /** The computer's version; `undefined` when it cannot be reached. Never throws. */
   hello: () => Promise<{ version?: number } | undefined>;
-  /** Sends one batch and returns the answer; `undefined` when it cannot be reached. Never throws. */
-  push: (body: {
-    version: number;
-    library_hash?: string;
-    batch?: { id: string; ops: Op[] };
-  }) => Promise<{ status: number; body: Reply & { detail?: string } } | undefined>;
+  /**
+   * Sends one batch and returns the answer; `undefined` when it cannot be reached. Never throws. `onAnswer` is called
+   * when the computer has handled the batch and the download begins.
+   */
+  push: (
+    body: {
+      version: number;
+      library_hash?: string;
+      batch?: { id: string; ops: Op[] };
+    },
+    onAnswer: () => void,
+  ) => Promise<{ status: number; body: Reply & { detail?: string } } | undefined>;
   attachments: (library: Library) => Attachment[];
   fetchAttachment: (url: string) => Promise<Response>;
 }
@@ -57,6 +75,9 @@ const BATCH_SIZE = 500;
 /** How long a contact (or a failed one) is trusted before asking again. */
 const CONTACT_MS = 15_000;
 const FAILED_MS = 5_000;
+/** A sync longer than this shows its stages; "done" then stays for DONE_MS. */
+const SLOW_MS = 1_500;
+const DONE_MS = 1_500;
 
 const done = (tx: IDBTransaction) =>
   new Promise<void>((resolve, reject) => {
@@ -87,6 +108,7 @@ export class OfflineStore<Library, State, Op, Reply extends SyncReply<Library, S
   private ops: StoredOp<Op>[] = [];
   private running?: Promise<boolean>;
   private timer?: number;
+  private progressTimer?: number;
   private stale = false;
   private lastContact = 0;
   private lastFailure = 0;
@@ -212,6 +234,30 @@ export class OfflineStore<Library, State, Op, Reply extends SyncReply<Library, S
     this.later(when === "soon" ? SOON_MS : IDLE_MS);
   }
 
+  // --- Progress ------------------------------------------------------------------------------------------------
+
+  private begin(sending: number) {
+    clearTimeout(this.progressTimer);
+    this.set({ progress: { stage: "send", sending, slow: false } });
+    this.progressTimer = window.setTimeout(() => this.advance({ slow: true }), SLOW_MS);
+  }
+
+  private advance(patch: Partial<SyncProgress>) {
+    const { progress } = this.status;
+    if (progress) this.set({ progress: { ...progress, ...patch } });
+  }
+
+  /** "Done" is shown only after stages were; a failure is told by `problem`. */
+  private finish(ok: boolean) {
+    clearTimeout(this.progressTimer);
+    if (ok && this.status.progress?.slow && !this.ops.length) {
+      this.advance({ stage: "done", pictures: undefined });
+      this.progressTimer = window.setTimeout(() => this.set({ progress: undefined }), DONE_MS);
+    } else if (this.status.progress) {
+      this.set({ progress: undefined });
+    }
+  }
+
   // --- Sync ----------------------------------------------------------------------------------------------------
 
   private later(ms: number) {
@@ -248,6 +294,10 @@ export class OfflineStore<Library, State, Op, Reply extends SyncReply<Library, S
       .catch((err: unknown) => {
         this.set({ problem: "rejected", message: err instanceof Error ? err.message : String(err) });
         return false;
+      })
+      .then((ok) => {
+        this.finish(ok);
+        return ok;
       })
       .finally(() => {
         this.running = undefined;
@@ -288,11 +338,13 @@ export class OfflineStore<Library, State, Op, Reply extends SyncReply<Library, S
       await done(tx);
     }
     const last = batch?.last ?? 0;
-    const answer = await this.config.push({
-      version: this.config.version,
-      library_hash: this.library?.hash,
-      batch: batch && { id: batch.id, ops: this.ops.filter((o) => o.seq <= last).map((o) => o.op) },
-    });
+    const ops = this.ops.filter((o) => o.seq <= last).map((o) => o.op);
+    if (this.status.problem === "unreachable") this.set({ problem: undefined });
+    this.begin(ops.length);
+    const answer = await this.config.push(
+      { version: this.config.version, library_hash: this.library?.hash, batch: batch && { id: batch.id, ops } },
+      () => this.advance({ stage: "download" }),
+    );
     if (!answer) return this.failed();
     if (answer.status !== 200) {
       this.set(
@@ -303,6 +355,7 @@ export class OfflineStore<Library, State, Op, Reply extends SyncReply<Library, S
       return false;
     }
     const reply = answer.body;
+    this.advance({ stage: "save" });
     // The new snapshot and "this batch is done" are one transaction: closed halfway, neither counts.
     const tx = db.transaction(["kv", "ops"], "readwrite");
     const kv = tx.objectStore("kv");
@@ -347,8 +400,9 @@ export class OfflineStore<Library, State, Op, Reply extends SyncReply<Library, S
       delete have[url];
       changed = true;
     }
-    for (const [url, version] of wanted) {
-      if (have[url] === version) continue;
+    const missing = [...wanted].filter(([url, version]) => have[url] !== version);
+    for (const [i, [url, version]] of missing.entries()) {
+      this.advance({ pictures: { saved: i, total: missing.length } });
       const res = await this.config.fetchAttachment(url).catch(() => undefined);
       // Unreachable or too many requests: the rest would fail too.
       if (!res || res.status === 429) break;
@@ -390,6 +444,7 @@ export class OfflineStore<Library, State, Op, Reply extends SyncReply<Library, S
   async disable(): Promise<void> {
     clearTimeout(this.timer);
     await this.running;
+    clearTimeout(this.progressTimer);
     localStorage.removeItem(this.flag);
     await this.erase();
     this.status = { enabled: false, syncing: false, pending: 0 };

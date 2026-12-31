@@ -3,6 +3,7 @@ import { CloudOff, Loader2, RefreshCw, Smartphone, TriangleAlert, X } from "luci
 import type { MentorionLang } from "../i18n";
 import { offline } from "../offline/mentorion";
 import { offlineSupported } from "../offline/store";
+import { SyncProgressLine } from "./SyncProgressLine";
 import { useOffline } from "../offline/useOffline";
 
 const DISMISSED_KEY = "mentorion.offline.installHintDismissed";
@@ -11,7 +12,7 @@ const installed = () => window.matchMedia("(display-mode: standalone)").matches;
 /** One line above the content, part of its flow, so it never covers a button or the bottom bar. */
 export function OfflineStatusBar({ lang, onOpenSettings }: { lang: MentorionLang; onOpenSettings: () => void }) {
   const zh = lang === "zh-Hant";
-  const { enabled, problem, pending, syncing } = useOffline();
+  const { enabled, problem, pending, syncing, progress } = useOffline();
   const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISSED_KEY) === "1");
   const row = "flex items-center gap-2.5 px-4 py-2 text-[13px] leading-snug border-b";
   const action =
@@ -43,6 +44,13 @@ export function OfflineStatusBar({ lang, onOpenSettings }: { lang: MentorionLang
     );
   }
 
+  if (progress?.slow) {
+    return (
+      <div id="offline-status" className={`${row} bg-zinc-100 border-zinc-200 text-zinc-700`}>
+        <SyncProgressLine progress={progress} lang={lang} />
+      </div>
+    );
+  }
   if (!problem) return null;
   if (problem === "unreachable") {
     return (
@@ -54,7 +62,7 @@ export function OfflineStatusBar({ lang, onOpenSettings }: { lang: MentorionLang
         </span>
         <button type="button" disabled={syncing} onClick={() => void offline.sync()} className={action}>
           {syncing ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
-          {zh ? "立即同步" : "Sync now"}
+          {syncing ? (zh ? "同步中" : "Syncing") : zh ? "立即同步" : "Sync now"}
         </button>
       </div>
     );
