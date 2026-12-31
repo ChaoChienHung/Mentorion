@@ -16,7 +16,6 @@ import { FullscreenButton } from "./FullscreenButton";
 import { useQuizLayout } from "../hooks/useQuizLayout";
 import { QuizPanel } from "./QuizPanel";
 import { useBackLayer } from "../hooks/useBackLayer";
-import { PhoneSheet } from "./PhoneSheet";
 import { QuizSetupPanel } from "./QuizSetupPanel";
 
 interface InterleavedPracticeViewProps {
@@ -34,8 +33,8 @@ export function InterleavedPracticeView({
 }: InterleavedPracticeViewProps) {
   const zh = lang === "zh-Hant";
   const { phone, fullscreen, setFullscreen } = useQuizLayout();
-  // Phones show the chosen notes as one line; the list opens on demand.
-  const [picking, setPicking] = useState(false);
+  // On a phone the setup takes two pages: which notes, then which questions.
+  const [step, setStep] = useState<"notes" | "questions">("notes");
   const todayStr = toLocalDateStr();
 
   const notesWithQuestions = useMemo(
@@ -201,6 +200,11 @@ export function InterleavedPracticeView({
     };
   }, [hasSelection, selectedNoteIds, includeUnlinked, selectionKey]);
 
+  const goToStep = (next: "notes" | "questions") => {
+    setStep(next);
+    window.scrollTo({ top: 0, behavior: "instant" });
+  };
+  useBackLayer(step === "questions", () => goToStep("notes"));
   useBackLayer(stage === "quiz", () => setStage("setup"));
 
   const isNoteListFiltered = activeNoteTags !== null || searchQuery.trim().length > 0;
@@ -261,6 +265,20 @@ export function InterleavedPracticeView({
     );
   }
 
+  const selectAll = () => {
+    const targetNotes = isNoteListFiltered ? filteredNotes : notesWithQuestions;
+    setSelectedNoteIds((prev) => {
+      if (!isNoteListFiltered) {
+        return targetNotes.map((n) => n.id);
+      }
+      const base = new Set(prev ?? selectedNoteIds);
+      for (const n of targetNotes) base.add(n.id);
+      return Array.from(base);
+    });
+    if (unlinkedCount > 0) setIncludeUnlinked(true);
+  };
+  const allLabel = `${zh ? "全選" : "All"} (${filteredNotes.length + (unlinkedCount > 0 ? 1 : 0)})`;
+
   const notePicker = (
     <>
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -278,18 +296,7 @@ export function InterleavedPracticeView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    const targetNotes = isNoteListFiltered ? filteredNotes : notesWithQuestions;
-                    setSelectedNoteIds((prev) => {
-                      if (!isNoteListFiltered) {
-                        return targetNotes.map((n) => n.id);
-                      }
-                      const base = new Set(prev ?? selectedNoteIds);
-                      for (const n of targetNotes) base.add(n.id);
-                      return Array.from(base);
-                    });
-                    if (unlinkedCount > 0) setIncludeUnlinked(true);
-                  }}
+                  onClick={selectAll}
                   className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 hover:border-zinc-900 text-xs font-medium text-zinc-800 cursor-pointer"
                 >
                   {isNoteListFiltered
@@ -473,9 +480,22 @@ export function InterleavedPracticeView({
   );
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6 text-left">
+    <div className="max-w-4xl mx-auto space-y-6 max-md:space-y-3 text-left">
+      {phone && (
+        <div className="flex min-h-11 items-center gap-1">
+          {step === "questions" && (
+            <button type="button" onClick={() => goToStep("notes")} aria-label={zh ? "回到選筆記" : "Back to notes"} className="-ml-3 p-3 text-zinc-800">
+              <ArrowLeft size={20} />
+            </button>
+          )}
+          <h1 className="min-w-0 flex-1 text-2xl font-bold font-display text-zinc-950">
+            {step === "notes" ? (zh ? "選擇筆記" : "Choose notes") : zh ? "調整題目" : "Choose questions"}
+          </h1>
+          <span className="text-sm text-zinc-500">{step === "notes" ? "1 / 2" : "2 / 2"}</span>
+        </div>
+      )}
       {/* Header */}
-      <div className="phone-plain bg-white rounded-2xl border border-zinc-200 p-7 space-y-2">
+      <div className="max-md:hidden bg-white rounded-2xl border border-zinc-200 p-7 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-2xl font-bold font-display tracking-tight text-zinc-950">
@@ -500,42 +520,113 @@ export function InterleavedPracticeView({
       {stage === "setup" ? (
         <div className="space-y-5">
           {/* Multi-Note / Multi-Task Selector Card */}
-          {phone && (
-            <button
-              type="button"
-              onClick={() => setPicking(true)}
-              className="flex min-h-14 w-full items-center gap-3 border-y border-zinc-200 py-3 text-left"
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block text-base font-semibold text-zinc-950">
-                  {zh
-                    ? `${selectedNoteIds.length} 篇筆記${includeUnlinked ? "＋獨立題" : ""} · ${poolQuestions.length} 題`
-                    : `${selectedNoteIds.length} notes${includeUnlinked ? " + standalone" : ""} · ${poolQuestions.length} questions`}
-                </span>
-                <span className="mt-0.5 block truncate text-xs text-zinc-500">
-                  {notesWithQuestions
-                    .filter((n) => selectedNoteIds.includes(n.id))
-                    .slice(0, 3)
-                    .map((n) => n.title)
-                    .join(zh ? "、" : ", ") || (zh ? "選擇要練習的筆記" : "Choose the notes to practise")}
-                </span>
-              </span>
-              <span className="shrink-0 text-sm font-medium text-zinc-900 underline underline-offset-4">{zh ? "更改" : "Change"}</span>
-            </button>
+          {phone && step === "notes" && (
+            <div className="space-y-3">
+              <div className="phone-row flex gap-2">
+                <TagFilterDropdown
+                  options={noteTagOptions}
+                  selectedKeys={activeNoteTags}
+                  onChange={setRawNoteTags}
+                  allLabel={zh ? "全部標籤" : "All tags"}
+                  lang={lang}
+                />
+                {(
+                  [
+                    [zh ? `今日到期 (${dueNoteIds.length})` : `Due (${dueNoteIds.length})`, () => setSelectedNoteIds(dueNoteIds), dueNoteIds.length === 0],
+                    [allLabel, selectAll, false],
+                    [
+                      zh ? "清除" : "Clear",
+                      () => {
+                        setSelectedNoteIds([]);
+                        setIncludeUnlinked(false);
+                      },
+                      !hasSelection,
+                    ],
+                  ] as [string, () => void, boolean][]
+                ).map(([label, action, disabled]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    disabled={disabled}
+                    onClick={action}
+                    className="h-[38px] rounded-xl border border-zinc-200 px-3.5 text-xs font-medium text-zinc-800 disabled:opacity-40"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="relative">
+                <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={zh ? "搜尋筆記" : "Search notes"}
+                  aria-label={zh ? "搜尋筆記" : "Search notes"}
+                  className="h-11 w-full rounded-xl bg-zinc-100 pl-10 pr-3 focus:outline-2 focus:outline-zinc-900"
+                />
+              </div>
+              <ul className="divide-y divide-zinc-200 border-t border-zinc-200">
+                {unlinkedCount > 0 && (
+                  <li>
+                    <PickRow
+                      picked={includeUnlinked}
+                      onToggle={() => setIncludeUnlinked(!includeUnlinked)}
+                      title={zh ? "獨立題目（沒有連結筆記）" : "Standalone questions"}
+                      detail={zh ? `${matchedUnlinkedCount} 題` : `${matchedUnlinkedCount} questions`}
+                    />
+                    {includeUnlinked && unlinkedTagOptions.length > 0 && (
+                      <div className="pb-3 pl-9">
+                        <TagFilterDropdown
+                          size="sm"
+                          options={unlinkedTagOptions}
+                          selectedKeys={activeUnlinkedTags}
+                          onChange={setRawUnlinkedTags}
+                          allLabel={zh ? "全部標籤" : "All tags"}
+                          lang={lang}
+                        />
+                      </div>
+                    )}
+                  </li>
+                )}
+                {filteredNotes.map((note) => (
+                  <li key={note.id}>
+                    <PickRow
+                      picked={selectedNoteIds.includes(note.id)}
+                      onToggle={() => toggleNoteId(note.id)}
+                      title={note.title}
+                      detail={[
+                        dueNoteIds.includes(note.id) ? (zh ? "今日到期" : "Due") : "",
+                        zh ? `${note.question_ids?.length ?? 0} 題` : `${note.question_ids?.length ?? 0} questions`,
+                        tagText(note.tags, lang),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    />
+                  </li>
+                ))}
+              </ul>
+              {filteredNotes.length === 0 && (
+                <p className="py-8 text-center text-sm text-zinc-500">{zh ? "沒有符合條件的筆記" : "No notes match"}</p>
+              )}
+              <div className="quiz-setup-actions flex">
+                <button
+                  type="button"
+                  disabled={!hasSelection}
+                  onClick={() => goToStep("questions")}
+                  className="inline-flex items-center rounded-xl bg-zinc-950 font-medium text-white disabled:opacity-40"
+                >
+                  {hasSelection
+                    ? zh
+                      ? `下一步（${selectedNoteIds.length} 篇${includeUnlinked ? "＋獨立題" : ""}）`
+                      : `Next (${selectedNoteIds.length} notes${includeUnlinked ? " + standalone" : ""})`
+                    : zh
+                      ? "先選至少一篇"
+                      : "Choose at least one"}
+                </button>
+              </div>
+            </div>
           )}
-          <PhoneSheet
-            open={phone && picking}
-            onClose={() => setPicking(false)}
-            title={zh ? "選擇筆記" : "Choose notes"}
-            lang={lang}
-            footer={
-              <button type="button" onClick={() => setPicking(false)} className="min-h-11 w-full rounded-xl bg-zinc-950 text-sm font-medium text-white">
-                {zh ? `用這 ${poolQuestions.length} 題` : `Use these ${poolQuestions.length}`}
-              </button>
-            }
-          >
-            <div className="space-y-4">{notePicker}</div>
-          </PhoneSheet>
           {!phone && <div className="bg-white rounded-2xl border border-zinc-200 p-6 space-y-4">{notePicker}</div>}
 
           {poolError && (
@@ -544,7 +635,7 @@ export function InterleavedPracticeView({
             </div>
           )}
 
-          {!hasSelection ? (
+          {phone && step === "notes" ? null : !hasSelection ? (
             <div className="bg-white rounded-2xl border border-zinc-200 p-8 text-center text-xs text-zinc-400">
               {zh ? "請至少選擇一篇筆記或未連結題目池。" : "Select at least one note or standalone pool above."}
             </div>
@@ -607,5 +698,23 @@ export function InterleavedPracticeView({
       )}
 
     </div>
+  );
+}
+
+function PickRow({ picked, onToggle, title, detail }: { picked: boolean; onToggle: () => void; title: string; detail: string }) {
+  return (
+    <button type="button" aria-pressed={picked} onClick={onToggle} className="flex w-full items-start gap-3.5 py-3.5 text-left">
+      <span
+        className={`mt-0.5 flex size-5.5 shrink-0 items-center justify-center rounded-md border ${
+          picked ? "border-zinc-950 bg-zinc-950 text-white" : "border-zinc-300 bg-white"
+        }`}
+      >
+        {picked && <Check size={14} strokeWidth={2.5} />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="line-clamp-2 text-base font-semibold leading-snug text-zinc-950">{title}</span>
+        <span className="mt-1 block truncate text-xs text-zinc-500">{detail}</span>
+      </span>
+    </button>
   );
 }

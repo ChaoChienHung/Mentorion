@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Clock, Minus, Play, Plus, Shuffle, Target } from "lucide-react";
 import { useActionNotify } from "../hooks/useActionNotify";
 import { useAdaptiveMixToggle } from "../hooks/useAdaptiveMixToggle";
+import { usePhone } from "../hooks/usePhone";
 import type { MentorionLang } from "../i18n";
 import { offline } from "../offline/mentorion";
 import type { QuestionMasteryItem, QuizQuestion } from "../types";
@@ -18,6 +19,7 @@ import {
   type StarBucketKey,
 } from "../utils/quizSelection";
 import { usePaceTargets } from "../utils/usePaceTargets";
+import { PhoneOptionRow } from "./PhoneOptionRow";
 import { AdaptiveMixCheckbox } from "./AdaptiveMixCheckbox";
 
 const TYPE_ORDER: QuizQuestion["type"][] = [
@@ -32,6 +34,7 @@ const TYPE_ORDER: QuizQuestion["type"][] = [
 ];
 
 const QUICK_COUNTS = [10, 20, 30, 40] as const;
+const PHONE_COUNTS = [5, 10, 15, 20, 25, 30, 40, 50] as const;
 const TIME_LIMIT_PRESETS: Array<number | null> = [null, 5, 10, 15, 20, 30];
 const STAR_KEYS: StarBucketKey[] = [1, 2, 3, 4, 5, 0];
 
@@ -78,6 +81,7 @@ export function QuizSetupPanel({
   startLabel,
 }: QuizSetupPanelProps) {
   const zh = lang === "zh-Hant";
+  const phone = usePhone();
   const todayStr = toLocalDateStr();
 
   const availableTypes = useMemo(() => {
@@ -275,8 +279,211 @@ export function QuizSetupPanel({
     );
   };
 
+  const chooseByStar = () => {
+    setSelectionMode("per_star");
+    // Seed non-zero initial quotas proportionally if currently all 0
+    if (perStarTotal === 0 && presentStarKeys.length > 0) {
+      const seeded: Record<StarBucketKey, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+      let remaining = Math.min(10, typeFiltered.length);
+      for (const k of presentStarKeys) {
+        if (remaining <= 0) break;
+        const take = Math.min(starCounts[k], Math.max(1, Math.floor(10 / presentStarKeys.length)));
+        seeded[k] = Math.min(take, remaining);
+        remaining -= seeded[k];
+      }
+      setStarQuotas(seeded);
+    }
+  };
+
+  const perStarRows = (
+          <div className="space-y-2.5">
+            {presentStarKeys.length === 0 ? (
+              <p className="text-xs text-zinc-400">
+                {zh ? "所選題型目前沒有題目。" : "No questions match selected types."}
+              </p>
+            ) : (
+              presentStarKeys.map((star) => {
+                const avail = starCounts[star];
+                const val = Math.min(starQuotas[star] || 0, avail);
+                return (
+                  <div
+                    key={star}
+                    className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl border border-zinc-200 bg-zinc-50/60"
+                  >
+                    <div className="flex items-center gap-2.5 text-xs">
+                      <span className="text-zinc-900 font-medium">{renderStarLabel(star)}</span>
+                      <span className="font-mono text-zinc-400">
+                        {zh ? `上限 ${avail} 題` : `max ${avail}`}
+                      </span>
+                    </div>
+                    <div className="inline-flex items-center rounded-lg border border-zinc-200 bg-white overflow-hidden">
+                      <button
+                        type="button"
+                        disabled={val <= 0}
+                        onClick={() =>
+                          setStarQuotas((prev) => ({ ...prev, [star]: Math.max(0, val - 1) }))
+                        }
+                        className="px-2.5 py-1 text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 cursor-pointer"
+                        aria-label="Decrease star count"
+                      >
+                        <Minus size={12} />
+                      </button>
+                      <span className="w-10 text-center font-mono text-xs font-semibold text-zinc-950">
+                        {val}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={val >= avail}
+                        onClick={() =>
+                          setStarQuotas((prev) => ({
+                            ...prev,
+                            [star]: Math.min(avail, val + 1),
+                          }))
+                        }
+                        className="px-2.5 py-1 text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 cursor-pointer"
+                        aria-label="Increase star count"
+                      >
+                        <Plus size={12} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+            <div className="flex justify-end text-xs font-mono text-zinc-500 pt-1">
+              {zh ? `合計已選 ${perStarTotal} 題` : `Total selected: ${perStarTotal}`}
+            </div>
+          </div>
+  );
+
+  if (phone) {
+    const counts = PHONE_COUNTS.filter((n) => n < mixedPoolCount);
+    const times = [...new Set([null, estimatedMinutes, ...TIME_LIMIT_PRESETS])];
+    return (
+      <div className="text-left">
+        {noteId !== undefined && mix.enabled !== null && (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={mixChecked}
+            disabled={mix.saving}
+            onClick={() => void mix.toggle()}
+            className="flex h-15 w-full items-center gap-3 border-b border-zinc-200 text-left"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium text-zinc-950">{zh ? "適性配題" : "Adaptive mix"}</span>
+              <span className="block truncate text-xs text-zinc-500">
+                {mixChecked && !mixActive
+                  ? zh
+                    ? "各自指定題數時不套用"
+                    : "Off while counts are set per level"
+                  : mixActive && mixPreview && clampedMixedCount > 0
+                    ? formatMix(mixPreview.items, lang)
+                    : zh
+                      ? "依熟練度自動分配題型"
+                      : "Picks question types from your mastery"}
+              </span>
+            </span>
+            <span className={`flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors ${mixChecked ? "justify-end bg-zinc-950" : "bg-zinc-300"}`}>
+              <span className="size-6 rounded-full bg-white shadow-sm" />
+            </span>
+          </button>
+        )}
+        <div className="divide-y divide-zinc-200">
+          {!mixActive && (
+            <PhoneOptionRow
+              multiple
+              label={zh ? "題型" : "Types"}
+              options={availableTypes.map((type) => ({
+                key: type,
+                label: getQuestionTypeLabel(type, lang),
+                count: questions.filter((q) => q.type === type).length,
+                selected: enabledTypes.includes(type),
+                onSelect: () => toggleType(type),
+              }))}
+            />
+          )}
+          {cooldownExcludedCount > 0 && eligibleQuestions.length > 0 && (
+            <PhoneOptionRow
+              label={zh ? "範圍" : "Pool"}
+              options={[
+                { key: "due", label: zh ? "待複習" : "Due", count: eligibleQuestions.length, selected: effectiveOnlyEligible, onSelect: () => setOnlyEligible(true) },
+                { key: "all", label: zh ? "包含近期答對" : "Include recent", count: rawTypeFiltered.length, selected: !effectiveOnlyEligible, onSelect: () => setOnlyEligible(false) },
+              ]}
+            />
+          )}
+          {selectionMode === "mixed" ? (
+            <>
+              <PhoneOptionRow
+                multiple
+                label={zh ? "難度" : "Level"}
+                options={presentStarKeys.map((star) => ({
+                  key: String(star),
+                  label: star === 0 ? (zh ? "未分級" : "Unrated") : `${star} ★`,
+                  count: starCounts[star],
+                  selected: enabledStars.includes(star),
+                  onSelect: () => toggleStar(star),
+                }))}
+              />
+              <PhoneOptionRow
+                label={zh ? "題數" : "Count"}
+                options={[
+                  ...counts.map((n) => ({ key: String(n), label: String(n), selected: clampedMixedCount === n, onSelect: () => setTotalCount(n) })),
+                  { key: "all", label: zh ? "全部" : "All", count: mixedPoolCount, selected: mixedPoolCount > 0 && clampedMixedCount === mixedPoolCount, onSelect: () => setTotalCount(mixedPoolCount) },
+                  { key: "stars", label: zh ? "每個難度各自指定" : "Set per level", selected: false, onSelect: chooseByStar },
+                ]}
+              />
+            </>
+          ) : (
+            <div className="py-3">
+              <div className="mb-3 flex items-center justify-between text-sm">
+                <span className="text-zinc-500">{zh ? "各難度題數" : "Count per level"}</span>
+                <button type="button" onClick={() => setSelectionMode("mixed")} className="min-h-10 font-medium text-zinc-900 underline underline-offset-4">
+                  {zh ? "改回混合" : "Back to mixed"}
+                </button>
+              </div>
+              {perStarRows}
+            </div>
+          )}
+          <PhoneOptionRow
+            label={zh ? "排序" : "Order"}
+            options={[
+              { key: "shuffle", label: zh ? "隨機" : "Shuffle", selected: orderMode === "shuffle", onSelect: () => setOrderMode("shuffle") },
+              { key: "mastery", label: zh ? "弱項優先" : "Weakest first", selected: orderMode === "mastery", onSelect: () => setOrderMode("mastery") },
+            ]}
+          />
+          <PhoneOptionRow
+            label={zh ? "時間" : "Time"}
+            options={times.map((limit) => ({
+              key: String(limit),
+              label:
+                limit === null
+                  ? zh
+                    ? "不限時"
+                    : "No limit"
+                  : `${limit === estimatedMinutes ? (zh ? "建議 " : "Suggested ") : ""}${limit} ${zh ? "分" : "min"}`,
+              selected: timeLimitMinutes === limit,
+              onSelect: () => setTimeLimitMinutes(limit),
+            }))}
+          />
+        </div>
+        <div className="quiz-setup-actions mt-4 flex">
+          <button
+            type="button"
+            disabled={effectiveCount <= 0 || starting || mix.saving}
+            onClick={() => void handleStart()}
+            className="inline-flex items-center gap-2 rounded-xl bg-zinc-950 font-medium text-white disabled:opacity-40"
+          >
+            <Play size={15} />
+            {startLabel || (zh ? `開始測驗（${effectiveCount} 題）` : `Start (${effectiveCount})`)}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="md:rounded-2xl md:border border-zinc-200 md:bg-zinc-50/70 md:p-5 space-y-5 text-left">
+    <div className="rounded-2xl border border-zinc-200 bg-zinc-50/70 p-5 space-y-5 text-left">
       {noteId !== undefined && mix.enabled !== null && (
         <AdaptiveMixCheckbox
           lang={lang}
@@ -342,7 +549,7 @@ export function QuizSetupPanel({
             </span>
           )}
         </div>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <button
             type="button"
             onClick={() => setOrderMode("shuffle")}
@@ -356,7 +563,7 @@ export function QuizSetupPanel({
               <Shuffle size={13} />
               <span>{zh ? "隨機" : "Shuffle"}</span>
             </span>
-            <span className="max-md:hidden text-[11px] opacity-70">{zh ? "混合" : "Random"}</span>
+            <span className="text-[11px] opacity-70">{zh ? "混合" : "Random"}</span>
           </button>
           <button
             type="button"
@@ -371,7 +578,7 @@ export function QuizSetupPanel({
               <Target size={13} />
               <span>{zh ? "弱項優先" : "Weakest First"}</span>
             </span>
-            <span className="max-md:hidden text-[11px] opacity-70">{zh ? "低熟練優先" : "Adaptive"}</span>
+            <span className="text-[11px] opacity-70">{zh ? "低熟練優先" : "Adaptive"}</span>
           </button>
         </div>
 
@@ -414,7 +621,7 @@ export function QuizSetupPanel({
       </div>
 
       {/* 3. Star Difficulty & Count */}
-      <div className="max-md:border-t max-md:pt-5 md:rounded-xl md:border border-zinc-200 bg-white md:p-4 space-y-4">
+      <div className="rounded-xl border border-zinc-200 bg-white p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-semibold tracking-wide text-zinc-500">
             {zh ? "難度與題數" : "Difficulty & Count"}
@@ -433,21 +640,7 @@ export function QuizSetupPanel({
             </button>
             <button
               type="button"
-              onClick={() => {
-                setSelectionMode("per_star");
-                // Seed non-zero initial quotas proportionally if currently all 0
-                if (perStarTotal === 0 && presentStarKeys.length > 0) {
-                  const seeded: Record<StarBucketKey, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
-                  let remaining = Math.min(10, typeFiltered.length);
-                  for (const k of presentStarKeys) {
-                    if (remaining <= 0) break;
-                    const take = Math.min(starCounts[k], Math.max(1, Math.floor(10 / presentStarKeys.length)));
-                    seeded[k] = Math.min(take, remaining);
-                    remaining -= seeded[k];
-                  }
-                  setStarQuotas(seeded);
-                }
-              }}
+              onClick={chooseByStar}
               className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
                 selectionMode === "per_star"
                   ? "bg-zinc-950 text-white"
@@ -542,64 +735,7 @@ export function QuizSetupPanel({
             </div>
           </div>
         ) : (
-          <div className="space-y-2.5">
-            {presentStarKeys.length === 0 ? (
-              <p className="text-xs text-zinc-400">
-                {zh ? "所選題型目前沒有題目。" : "No questions match selected types."}
-              </p>
-            ) : (
-              presentStarKeys.map((star) => {
-                const avail = starCounts[star];
-                const val = Math.min(starQuotas[star] || 0, avail);
-                return (
-                  <div
-                    key={star}
-                    className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl border border-zinc-200 bg-zinc-50/60"
-                  >
-                    <div className="flex items-center gap-2.5 text-xs">
-                      <span className="text-zinc-900 font-medium">{renderStarLabel(star)}</span>
-                      <span className="font-mono text-zinc-400">
-                        {zh ? `上限 ${avail} 題` : `max ${avail}`}
-                      </span>
-                    </div>
-                    <div className="inline-flex items-center rounded-lg border border-zinc-200 bg-white overflow-hidden">
-                      <button
-                        type="button"
-                        disabled={val <= 0}
-                        onClick={() =>
-                          setStarQuotas((prev) => ({ ...prev, [star]: Math.max(0, val - 1) }))
-                        }
-                        className="px-2.5 py-1 text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 cursor-pointer"
-                        aria-label="Decrease star count"
-                      >
-                        <Minus size={12} />
-                      </button>
-                      <span className="w-10 text-center font-mono text-xs font-semibold text-zinc-950">
-                        {val}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={val >= avail}
-                        onClick={() =>
-                          setStarQuotas((prev) => ({
-                            ...prev,
-                            [star]: Math.min(avail, val + 1),
-                          }))
-                        }
-                        className="px-2.5 py-1 text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 cursor-pointer"
-                        aria-label="Increase star count"
-                      >
-                        <Plus size={12} />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-            <div className="flex justify-end text-xs font-mono text-zinc-500 pt-1">
-              {zh ? `合計已選 ${perStarTotal} 題` : `Total selected: ${perStarTotal}`}
-            </div>
-          </div>
+          perStarRows
         )}
       </div>
 
@@ -680,12 +816,12 @@ export function QuizSetupPanel({
       </div>
 
       {/* Footer Actions */}
-      <div className="quiz-setup-actions flex justify-end gap-2.5 md:pt-1">
+      <div className="flex justify-end gap-2.5 pt-1">
         {onCancel && (
           <button
             type="button"
             onClick={onCancel}
-            className="max-md:hidden px-4 py-2.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium cursor-pointer"
+            className="px-4 py-2.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium cursor-pointer"
           >
             {zh ? "取消" : "Cancel"}
           </button>

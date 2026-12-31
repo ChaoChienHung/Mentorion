@@ -79,6 +79,19 @@ html {
     box-shadow: none;
   }
 
+  /* One attribute, one line: swipe sideways for the rest. Reaches the screen edge so a cut-off chip shows there is more. */
+  .phone-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-inline: -20px;
+    padding-inline: 20px;
+    scrollbar-width: none;
+  }
+  .phone-row > * {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
   /* The start button stays in reach under a long list of quiz settings */
   .quiz-setup-actions {
     position: sticky;

@@ -3,6 +3,7 @@ import {
   BarChart3,
   BookOpen,
   Calendar as CalendarIcon,
+  ChevronLeft,
   Database,
   FolderSync,
   Info,
@@ -27,6 +28,7 @@ import {
   DailyModeSidebarCard,
 } from "./components/DailyModePanel";
 import { MobileNav } from "./components/MobileNav";
+import { PhoneMorePage } from "./components/PhoneMorePage";
 import { OfflineStatusBar } from "./components/OfflineStatusBar";
 import { TodayView } from "./components/TodayView";
 import { HelpModal } from "./components/HelpModal";
@@ -134,7 +136,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [quickNotesOpen, setQuickNotesOpen] = useState(false);
-  // Below md the sidebar is a full-screen menu opened from the bottom bar.
+  // Below md the sidebar is replaced by the bottom tabs and the "More" page.
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Cmd+. / Ctrl+. opens and closes quick notes from any view
@@ -605,22 +607,20 @@ export default function App() {
     const today = toLocalDateStr();
     return tasks.filter((tk) => !tk.is_completed && !tk.is_archived && tk.scheduled_date <= today).length;
   }, [tasks]);
-  useBackLayer(activeTab !== "cover", () => setActiveTab("cover"));
-  useBackLayer(mobileMenuOpen, () => setMobileMenuOpen(false));
+  // A page opened from "More" goes back there; every other page goes back to today.
+  const openedFromMore = phone && ["add_task", "stats", "schema", "coach"].includes(activeTab);
+  const goUp = () => {
+    setActiveTab("cover");
+    setMobileMenuOpen(openedFromMore);
+  };
+  useBackLayer(activeTab !== "cover", goUp);
 
   return (
     <div className="min-h-screen md:h-screen md:overflow-hidden bg-[#f7f7f8] text-[#111827] flex flex-col md:flex-row font-sans" id="applet-root">
       {/* LEFT SIDEBAR PANEL */}
       <aside
         id="app-sidebar"
-        onClick={(e) => {
-          if ((e.target as HTMLElement).closest("button:not(:disabled)")) setMobileMenuOpen(false);
-        }}
-        className={`${
-          mobileMenuOpen
-            ? "flex fixed inset-x-0 top-0 bottom-[var(--mobile-nav-h)] overflow-y-auto overscroll-contain"
-            : "hidden"
-        } md:flex md:sticky md:inset-auto md:top-0 md:w-72 md:h-screen md:overflow-visible z-50 bg-[#141518] text-[#d4d4d8] flex-col shrink-0 border-r border-white/[0.07]`}
+        className="hidden md:flex sticky top-0 w-72 h-screen z-50 bg-[#141518] text-[#d4d4d8] flex-col shrink-0 border-r border-white/[0.07]"
       >
         {/* Brand header */}
         <div className="px-5 py-6 border-b border-white/[0.07] flex items-center justify-between gap-2">
@@ -655,7 +655,7 @@ export default function App() {
         <nav className="p-4 md:py-3 flex-1 space-y-1.5 md:space-y-1 md:overflow-y-auto">
           <button
             onClick={() => setActiveTab("cover")}
-            className={`max-md:hidden w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
+            className={`w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
               activeTab === "cover"
                 ? "bg-white text-zinc-900 shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
@@ -667,7 +667,7 @@ export default function App() {
 
           <button
             onClick={() => setActiveTab("reading")}
-            className={`max-md:hidden w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
+            className={`w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
               activeTab === "reading"
                 ? "bg-white text-zinc-900 shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
@@ -697,7 +697,7 @@ export default function App() {
               setActiveTab("calendar");
               setSelectedDateStr(toLocalDateStr());
             }}
-            className={`max-md:hidden w-full flex items-center justify-between px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
+            className={`w-full flex items-center justify-between px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
               activeTab === "calendar"
                 ? "bg-white text-zinc-900 shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
@@ -716,7 +716,7 @@ export default function App() {
 
           <button
             onClick={() => setActiveTab("interleaved")}
-            className={`max-md:hidden w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
+            className={`w-full flex items-center gap-3.5 px-4 py-3 md:py-2 text-[15px] font-medium rounded-xl transition-all duration-200 ease-out text-left cursor-pointer ${
               activeTab === "interleaved"
                 ? "bg-white text-zinc-900 shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
@@ -932,11 +932,25 @@ export default function App() {
         lang={lang}
         onSelectTab={(tab) => {
           setMobileMenuOpen(false);
-          if (tab === "calendar") setSelectedDateStr(toLocalDateStr());
+          if (tab === "bank") setBankInitialFilter(null);
           setActiveTab(tab);
         }}
         onToggleMenu={() => setMobileMenuOpen((open) => !open)}
       />
+
+      {phone && mobileMenuOpen && (
+        <PhoneMorePage
+          lang={lang}
+          llmAvailable={llmAvailable}
+          dailyModeOn={Boolean(dailyMode && dailyMode.phase !== "off")}
+          onClose={() => setMobileMenuOpen(false)}
+          onNavigateTab={setActiveTab}
+          onOpenDailyMode={() => setDailyModeOpen(true)}
+          onOpenQuickNotes={() => setQuickNotesOpen(true)}
+          onOpenHelp={() => setHelpOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      )}
 
       {/* RIGHT MAIN WORKSPACE */}
       <main className="flex-1 flex flex-col min-w-0 pb-[var(--mobile-nav-h)] md:h-screen md:overflow-hidden" id="app-workspace">
@@ -956,6 +970,12 @@ export default function App() {
                 <DailyModeBanner status={dailyMode} lang={lang} onScheduleOn={scheduleNewTaskOn} />
               )}
 
+              {phone && (openedFromMore || activeTab === "calendar") && (
+                <button type="button" onClick={goUp} className="-ml-1.5 -mt-2 mb-1 inline-flex min-h-11 items-center gap-1 pr-3 text-sm font-medium text-zinc-600">
+                  <ChevronLeft size={18} />
+                  {openedFromMore ? (lang === "zh-Hant" ? "更多" : "More") : lang === "zh-Hant" ? "今天" : "Today"}
+                </button>
+              )}
               <Suspense fallback={<ViewLoadingFallback />}>
                 {activeTab === "cover" && phone && (
                   <TodayView
@@ -968,7 +988,12 @@ export default function App() {
                       setRevisionCardInitialMode("note");
                       setActiveRevisionCardTask(task);
                     }}
-                    onNavigateTab={setActiveTab}
+                    onOpenPractice={() => setActiveTab("interleaved")}
+                    onOpenCalendar={(date) => {
+                      setSelectedDateStr(date);
+                      setCurrentCalendarDate(new Date(`${date}T00:00:00`));
+                      setActiveTab("calendar");
+                    }}
                   />
                 )}
                 {activeTab === "cover" && !phone && (
