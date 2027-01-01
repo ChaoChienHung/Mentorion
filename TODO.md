@@ -1,81 +1,117 @@
 # TODO
 
-本文件只保留尚未完成的工作；已完成、待作者驗收的工作移到 `REVIEW.md`，已驗收的里程碑摘要見 [docs/design/journal-design.md](docs/design/journal-design.md)。
+Mentorion 還沒做的工作。做完等確認的在 [REVIEW.md](REVIEW.md)；已驗收的里程碑摘要見 [docs/design/journal-design.md](docs/design/journal-design.md)。
 
-## 任務規則（Task rules）
-
-- 一個 checkbox 一項任務，寫清楚結果與交付條件（Acceptance）。
-- 只在影響實作時記錄範圍與相依。
+- **開始前**：寫好背景與動機、交付內容和驗收；範圍與依賴只在影響實作時寫。「由作者決定」和「討論」的項目，作者決定後才動手。
+- **編號**：`T-001` 起，和 `REVIEW.md` 共用一組，移過去時不變，不重複使用。
+- **優先**：`P0` 到 `P4` 是重要程度與影響（P1 短期高價值、P2 品質與可維運、P3 產品化與擴充），不是工作量。
+- **分類**：核心是「做出來」放「可以交給 Agent」（規則與驗收明確）；核心是「決定它該是什麼」放「由作者決定」（取決於作者的判斷、取向、命名或方向）。高優先不代表由作者決定。
+- **子項**：大方向可以縮排兩格列子項（`  - [ ]`）；子項是推進父項的步驟時，驗收寫在父項，各自交付時寫在子項。子項全部勾選或刪除後才勾父項；`python3 tools/check_docs.py` 會標出「父項已勾、子項未勾」。
 - 長期想法留在這裡，直到被接受、否決或完成。
-- 一個任務可以是大方向，底下再縮排兩格列出選填子項（`  - [ ]`）；子項是朝父項推進的步驟時，驗收條件寫在父項，子項各自交付時寫在子項。
-- 子項全部勾選或刪除後才勾父項；`python3 tools/check_docs.py` 會標出「父項已勾、子項未勾」。
 
-## 任務分類（Task classification）
+## 可以交給 Agent
 
-- `P0..P4` 表示重要性與影響（P1 短期高價值、P2 品質與可維運、P3 產品化與擴充），不代表實作成本。
-- `Agent-friendly`：規則與驗收明確，可少量確認後交給 Agent。
-- `Author-driven`：取決於作者的判斷、取向、命名或方向。
-- 快速判斷：核心是「做出來」偏 Agent-friendly；核心是「決定它該是什麼」偏 Author-driven。高優先不代表 Author-driven。
+- [ ] T-001 P1 Image to Note（拍照轉筆記）
+  - **背景與動機：** 支援拍照 / 圖片上傳後轉成筆記（輸出沿用既有 `Note` schema）。
+  - **範圍：** 規劃 `POST /notes/from-image`（串接多模態 LLM API）；前端提供上傳預覽、轉換結果確認、失敗重試。
+  - **驗收：** 上傳圖片可得到符合 `Note` schema 的筆記，失敗可重試；測試 Mock 多模態 LLM。
+  - **交付內容：**
+    - [ ] `POST /notes/from-image` 端點
+    - [ ] 前端上傳預覽、轉換結果確認與失敗重試
 
-## Agent-friendly
+- [ ] T-002 P2 Frontend `firebase` 13 升級（`npm audit` 剩下的 4 個 high）
+  - **背景與動機：** 2026-12-14 已跑 `npm audit fix`（23 → 4，見 `REVIEW.md` T-043）；剩下的都在 firebase 12 的相依（`@firebase/firestore`、`@grpc/grpc-js`），要 major 升級。
+  - **驗收：** 升到 firebase 13 後 Google 登入仍可用；`npm audit` 無 high；`npm run lint && npm run build` 通過。
+  - **交付內容：**
+    - [ ] 升到 firebase 13 的 `package.json`／`package-lock.json`
 
-- [ ] **P1** Image to Note（拍照轉筆記）
-  - **Context:** 支援拍照 / 圖片上傳後轉成筆記（輸出沿用既有 `Note` schema）。
-  - **Scope:** 規劃 `POST /notes/from-image`（串接多模態 LLM API）；前端提供上傳預覽、轉換結果確認、失敗重試。
-  - **Acceptance:** 上傳圖片可得到符合 `Note` schema 的筆記，失敗可重試；測試 Mock 多模態 LLM。
-- [ ] **P2** Frontend `firebase` 13 升級（`npm audit` 剩下的 4 個 high）
-  - **Context:** 2026-12-14 已跑 `npm audit fix`（23 → 4）；剩下的都在 firebase 12 的相依（`@firebase/firestore`、`@grpc/grpc-js`），要 major 升級。
-  - **Acceptance:** 升到 firebase 13 後 Google 登入仍可用；`npm audit` 無 high；`npm run lint && npm run build` 通過。
-- [ ] **P2** Question Bank 10 萬題規模化（Scaling to 100k questions）
-  - **Context:** 以每日學習模式 5 tasks × 50 題 × 365 天估算（~9.1 萬題/年），目前 `GET /api/questions` 全表載入與 Pydantic 驗證在 ~5k–10k 題開始變慢，且 `.in_(ids)` 未分塊在 32,766 題會撞上 SQLite `SQLITE_MAX_VARIABLE_NUMBER` 上限。
+- [ ] T-003 P2 Question Bank 10 萬題規模化（Scaling to 100k questions）
+  - **背景與動機：** 以每日學習模式 5 tasks × 50 題 × 365 天估算（~9.1 萬題/年），目前 `GET /api/questions` 全表載入與 Pydantic 驗證在 ~5k–10k 題開始變慢，且 `.in_(ids)` 未分塊在 32,766 題會撞上 SQLite `SQLITE_MAX_VARIABLE_NUMBER` 上限。
   - [ ] **Phase 1（基礎線：後端分頁 + 消滅 N+1 + SQLite 調校）**
-    - **Scope:** `GET /api/questions` 支援 `limit`/`offset` 並將篩選、排序、facets 下推 SQL（只對當頁跑 Pydantic 組裝），前端 `QuestionBankView` 改向後端拉下一頁；修掉 `/api/quiz/pool` 與 `batch_update_questions` 的 N+1；所有 `.in_(ids)` 分塊（每批 500）；`session.py` 預設關閉 `echo=True` 並開啟 SQLite WAL、補 `question_mastery(user_id, question_id)` 複合索引。
-    - **Acceptance:** 分頁、篩選、排序、facets 與批次操作（含 >1,000 IDs）有單元測試覆蓋且行為不退化；`GET /api/questions` 不再全表載入與驗證所有題目。
+    - **範圍：** `GET /api/questions` 支援 `limit`/`offset` 並將篩選、排序、facets 下推 SQL（只對當頁跑 Pydantic 組裝），前端 `QuestionBankView` 改向後端拉下一頁；修掉 `/api/quiz/pool` 與 `batch_update_questions` 的 N+1；所有 `.in_(ids)` 分塊（每批 500）；`session.py` 預設關閉 `echo=True` 並開啟 SQLite WAL、補 `question_mastery(user_id, question_id)` 複合索引。
+    - **驗收：** 分頁、篩選、排序、facets 與批次操作（含 >1,000 IDs）有單元測試覆蓋且行為不退化；`GET /api/questions` 不再全表載入與驗證所有題目。
   - [ ] **Phase 2（破萬題後：全文搜尋、去重與前端清單記憶體控制）**
-    - **Scope:** SQLite FTS5 全文搜尋取代 Python 端全文掃描；獨立題去重加入 `prompt_hash` 精確比對並縮小 Jaccard 候選範圍；前端長列表改虛擬捲動或分頁器避免累積大量 DOM/KaTeX 節點。
-    - **Acceptance:** 搜尋與去重不再全表載入 Python 記憶體；補上對應測試與效能基準驗證（目標 10 萬題維持流暢）。
-- [ ] **P2** 已熟練的題目與筆記：「待決定」清單（繼續循環／封存／刪除）
-  - **Context:** 作者提出（2026-12-27）。熟練度到 6 之後仍最長每 180 天複習一次，不會畢業；題庫變大後這些複習會一直累積。升到 6 常發生在限時測驗、而且一次好幾題，不能當下跳通知。Noema 的 `TODO.md` 有同一套規則的較小版本。
-  - **Decision（2026-12-27）:** 作答途中不打斷；不寄 email；沒處理就照常循環；選過「繼續」就不再問，除非掉下 6 又重新升到 6。
-  - **Scope:**
+    - **範圍：** SQLite FTS5 全文搜尋取代 Python 端全文掃描；獨立題去重加入 `prompt_hash` 精確比對並縮小 Jaccard 候選範圍；前端長列表改虛擬捲動或分頁器避免累積大量 DOM/KaTeX 節點。
+    - **驗收：** 搜尋與去重不再全表載入 Python 記憶體；補上對應測試與效能基準驗證（目標 10 萬題維持流暢）。
+
+- [ ] T-004 P2 已熟練的題目與筆記：「待決定」清單（繼續循環／封存／刪除）
+  - **背景與動機：** 作者提出（2026-12-27）。熟練度到 6 之後仍最長每 180 天複習一次，不會畢業；題庫變大後這些複習會一直累積。升到 6 常發生在限時測驗、而且一次好幾題，不能當下跳通知。Noema 的 `TODO.md` 有同一套規則的較小版本。
+  - **已決定（2026-12-27）：** 作答途中不打斷；不寄 email；沒處理就照常循環；選過「繼續」就不再問，除非掉下 6 又重新升到 6。
+  - **範圍：**
     - 清單由後端從熟練度推導：熟練度 6、複習中、還沒選過「繼續」。只多存「已選繼續」的標記，掉下 6 時清除；不另外存佇列。
     - 測驗結束畫面顯示一行這次新到 6 的數量與入口；選單顯示待決定的數量。功能上線前就在 6 的也列入。
     - 可以逐個或批次處理。封存沿用現有的題目與筆記封存；刪除要另外確認並顯示影響。
-  - **Acceptance:** 限時測驗中不出現通知；批次作答後清單與數量正確；不處理時排程與現在相同；後端測試涵蓋推導、「繼續」、掉下 6 後重新列入與批次封存；桌面與手機寬度都看過。
-- [ ] **P3** 進階複習統計可視化
-  - **Scope:** 遺忘曲線、FSRS 間隔與熟練度分布、弱項分類熱圖。
-  - **Acceptance:** 統計資料由後端聚合，前端只負責呈現。
-- [ ] **P3** 答錯時跳到筆記的相關段落
-  - **Context:** 作者認為不急（2026-12-29）：每題已有詳解與 AI 解釋，提升有限；答案藏得較深或分散時也不一定找得到。不記行號或段落，因為筆記一改連結就失效。
-  - **Scope:** 按下時才由後端把筆記依標題分段，用題目、正確答案與解析的文字比對（例如 BM25，不需要 LLM），回傳最相關的段落；沒有夠相關的就只打開筆記。
-  - **Acceptance:** 動手前先用現有題目抽樣，人工確認命中率值得做，否則刪除本項；做的話，改過的筆記仍能跳到正確段落，找不到時不亂跳；後端測試涵蓋兩種情況。
-- [ ] **P3** 匯出 Anki `.apkg`
-  - **Context:** CSV 與 Markdown 考卷已完成（見 `REVIEW.md` 2026-12-14）；`.apkg` 需要新依賴（如 genanki），開工前確認。
-  - **Scope:** Anki `.apkg`。
-  - **Acceptance:** 題庫可匯出為 `.apkg` 並能被 Anki 讀取。
+  - **驗收：** 限時測驗中不出現通知；批次作答後清單與數量正確；不處理時排程與現在相同；後端測試涵蓋推導、「繼續」、掉下 6 後重新列入與批次封存；桌面與手機寬度都看過。
+  - **交付內容：**
+    - [ ] 「待決定」清單，可逐個或批次選繼續、封存、刪除
+    - [ ] 測驗結束畫面的新到 6 數量與入口；選單上的待決定數量
 
-## Author-driven
+- [ ] T-005 P3 進階複習統計可視化
+  - **背景與動機：** 未記錄。
+  - **範圍：** 遺忘曲線、FSRS 間隔與熟練度分布、弱項分類熱圖。
+  - **驗收：** 統計資料由後端聚合，前端只負責呈現。
+  - **交付內容：**
+    - [ ] 遺忘曲線、FSRS 間隔與熟練度分布、弱項分類熱圖的圖表
 
-- [ ] **P3** 記錄每題實際花的時間
-  - **Decision needed:** 總做題時間目前用設定的秒數估計。要改成實際時間，得在 `question_attempts` 加一個欄位（資料庫格式變動），之後的作答才有，舊紀錄仍用估計。
-  - **Acceptance:** 作者同意加欄位後才實作；畫面分得出實際與估計。
-- [ ] **P1** Library 外接筆記排程策略微調
-  - **Decision needed:** 外接筆記如何（手動或條件式）進入 Pattern A/B/C 排程。
-  - **Acceptance:** 策略確定且外部庫保持只讀。
-- [ ] **P2** Google Calendar 雙向同步完善
-  - **Decision needed:** 目前已有基礎匯出／連接主控台；後續自動 sync 的範圍與衝突處理策略。
-  - **Acceptance:** 同步與衝突處理行為符合決定的策略。
-- [ ] **P3** 題目策略優化
-  - **Decision needed:** 難度分級、依弱項自動補題的規則（題型比例已由 適性配題處理，見 `REVIEW.md` 2026-12-27）。
-  - **Acceptance:** 出題結果符合決定的分級與補題規則。
-- [ ] **P3** 多使用者模式
-  - **Decision needed:** 可選開啟的範圍；單人本地端預設仍維持免登入直入。
-  - **Acceptance:** 預設單人免登入行為不退化。
-- [ ] **P3** 完成根 `README.md` 與文件搬移
-  - **Scope:** 在 `README.md` 補上 Documentation ownership；`docs/api.md` 搬到 `docs/specs/api-spec.md`；刪除 `docs/doc-map.md`；修正所有連結。
-  - **Acceptance:** `python3 tools/check_docs.py` 沒有問題，沒有連結指向舊路徑。
+- [ ] T-006 P3 答錯時跳到筆記的相關段落
+  - **背景與動機：** 作者認為不急（2026-12-29）：每題已有詳解與 AI 解釋，提升有限；答案藏得較深或分散時也不一定找得到。不記行號或段落，因為筆記一改連結就失效。
+  - **範圍：** 按下時才由後端把筆記依標題分段，用題目、正確答案與解析的文字比對（例如 BM25，不需要 LLM），回傳最相關的段落；沒有夠相關的就只打開筆記。
+  - **驗收：** 動手前先用現有題目抽樣，人工確認命中率值得做，否則刪除本項；做的話，改過的筆記仍能跳到正確段落，找不到時不亂跳；後端測試涵蓋兩種情況。
+  - **交付內容：**
+    - [ ] 現有題目抽樣的命中率結果，給作者判斷值不值得做
+    - [ ] 做的話：答錯時跳到相關段落的按鈕
 
-## 討論（Discussion）
+- [ ] T-007 P3 匯出 Anki `.apkg`
+  - **背景與動機：** CSV 與 Markdown 考卷已完成（見 `REVIEW.md` T-043）；`.apkg` 需要新依賴（如 genanki），開工前確認。
+  - **範圍：** Anki `.apkg`。
+  - **驗收：** 題庫可匯出為 `.apkg` 並能被 Anki 讀取。
+  - **交付內容：**
+    - [ ] 題庫的 `.apkg` 匯出
+
+## 由作者決定
+
+- [ ] T-008 P2 手機獨立使用與互通
+  - **背景與動機：** 作者希望手機和電腦各自獨立，碰面時再交換紀錄，不架一直開著的伺服器（2026-12-31）。規格草案：[device-exchange-spec.md](docs/specs/device-exchange-spec.md)。
+  - **需要決定：** 規格 §8 的三個問題；作者確認後才實作。
+  - **驗收：** 規格 §7，每一步分開驗收。
+  - [ ] 第一步：手機新增與編輯筆記、題目
+  - [ ] 第二步：手機自己算排程
+  - [ ] 第三步：檔案互通
+
+- [ ] T-009 P3 記錄每題實際花的時間
+  - **背景與動機：** 總做題時間目前用設定的秒數估計。
+  - **需要決定：** 要改成實際時間，得在 `question_attempts` 加一個欄位（資料庫格式變動），之後的作答才有，舊紀錄仍用估計。
+  - **驗收：** 作者同意加欄位後才實作；畫面分得出實際與估計。
+
+- [ ] T-010 P1 Library 外接筆記排程策略微調
+  - **背景與動機：** 未記錄。
+  - **需要決定：** 外接筆記如何（手動或條件式）進入 Pattern A/B/C 排程。
+  - **驗收：** 策略確定且外部庫保持只讀。
+
+- [ ] T-011 P2 Google Calendar 雙向同步完善
+  - **背景與動機：** 目前已有基礎匯出／連接主控台。
+  - **需要決定：** 後續自動 sync 的範圍與衝突處理策略。
+  - **驗收：** 同步與衝突處理行為符合決定的策略。
+
+- [ ] T-012 P3 題目策略優化
+  - **背景與動機：** 題型比例已由適性配題處理（見 `REVIEW.md` T-029）。
+  - **需要決定：** 難度分級、依弱項自動補題的規則。
+  - **驗收：** 出題結果符合決定的分級與補題規則。
+
+- [ ] T-013 P3 多使用者模式
+  - **背景與動機：** 未記錄。
+  - **需要決定：** 可選開啟的範圍；單人本地端預設仍維持免登入直入。
+  - **驗收：** 預設單人免登入行為不退化。
+
+- [ ] T-014 P3 完成根 `README.md` 與文件搬移
+  - **背景與動機：** 未記錄。
+  - **範圍：** 在 `README.md` 補上 Documentation ownership；`docs/api.md` 搬到 `docs/specs/api-spec.md`；刪除 `docs/doc-map.md`；修正所有連結。
+  - **驗收：** `python3 tools/check_docs.py` 沒有問題，沒有連結指向舊路徑。
+  - **交付內容：**
+    - [ ] `README.md` 的 Documentation ownership 章節
+    - [ ] `docs/specs/api-spec.md`（由 `docs/api.md` 搬來），`docs/doc-map.md` 已刪除
+
+## 討論
 
 - 舊的後端待辦（原 `backend/DevNotes.md` TODO，部分可能已被 SM-2、難度分級或 Study Coach 功能取代，需作者確認是否仍有效）：
   - Add revision test using LLM

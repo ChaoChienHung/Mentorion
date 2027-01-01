@@ -662,3 +662,16 @@ def test_note_ai_prompt_supports_multi_select_difficulties(tmp_path, monkeypatch
         assert "目標難度：僅出 3, 5 星難度的題目" in res.json()["prompt"]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_full_source_and_coverage_in_both_prompt_languages_and_tool_track():
+    source = "a" * 24001 + " FINAL EXCEPTION"
+    for lang in ("zh-Hant", "en"):
+        prompt = build_note_bridge_prompt(source, rules_lang=lang, fact_check=False)
+        assert source in prompt
+        assert note_synthesizer._coverage_rules(lang == "zh-Hant") in prompt
+    provider = _MockProvider({"title": "Trial", "tags": [], "content": "# Trial\n\nExample."})
+    generate_structured_note_via_llm(source, provider=provider, fact_check=False)
+    prompt = provider.calls[0]["prompt"]
+    assert source in prompt
+    assert note_synthesizer._coverage_rules(False) in prompt

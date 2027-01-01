@@ -130,6 +130,8 @@ Request body（概念）：
 
 ### 筆記 AI 結構化整理（Note Structuring + Prompt Bridge）
 
+Prompt Bridge、雲端與本機模型共用逐節查漏規則。附上素材時會送出完整內容（包括啟用的查核請求），不再只取前 24,000 字。使用外部服務前確認授權及模型容量，超出容量時分節處理。
+
 Schema 定義於 `backend/app/schemas/note_ai.py`，整理與解析邏輯位於 `backend/app/domain/note_synthesizer.py`：
 
 - `POST /api/library/notes`：`LibraryNoteCreate`（`title`、`content`、`tags?`、選填 `questions: QuizQuestionItem[]`）。建立 `library/<slug>/index.md`、放圖片的 `img/` 與 `DBNote`，自動核發保留命名空間 `mentorion.<slug>_<uuid8>` 作為 `source_doc_id`（`source_id = null`、`is_editable = true`）；若有傳入 `questions`，同步經 `append_questions_for_note` 寫入集中題庫並回傳 `questions_added` / `questions_skipped`。

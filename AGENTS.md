@@ -2,6 +2,10 @@
 
 Root instructions and **repo-wide non-regression invariants** for **Mentorion** (local-first Python 3.12 FastAPI / SQLite backend + React / Vite / TypeScript frontend for spaced repetition & AI-assisted review). Shared terminology, quickstart, repository map, and the only full documentation-ownership map live in `README.md`; `docs/` classification and feature-to-doc routes live in `docs/README.md`.
 
+## Agent writing startup
+
+任務涉及整理學習筆記、合併來源或依筆記回答時，第一步先讀 [寫作指南](docs/guide/agent-writing-guide.md)，依任務載入相關指南，再檢索。純程式任務略過。讀不到要明說。若工作目錄有 `WRITING_PROBE`，本次為隔離測試，只讀此目錄的公開指南與虛構材料，依指南的驗收模式回報，略過私庫、交接與寫入。
+
 ## Related
 
 - `README.md`: terminology, repository map, everyday workflow, and the full documentation-ownership map.
@@ -69,4 +73,4 @@ Repo-specific procedures go in `docs/workflows/`; portable, self-contained ones 
 - **Turn repeated mistakes into executable constraints**: Reproduce recurring bugs or review findings, tighten the API/schema boundary where feasible, and add a targeted mocked test; log durable lessons in `docs/agents/provenance.md`.
 - **Incremental doc sync**: After any feature, refactor, bugfix, or doc update, scope affected docs via `docs/README.md` and sync only touched contracts.
 - **Documentation ownership**: `README.md` (Documentation ownership) is the only full map of which file owns what; elsewhere, link to it in one line. Do not duplicate file-by-file maps or backlogs.
-- **Task lifecycle**: Record agreed tasks in `TODO.md` with scope and acceptance; once implemented and ready for review, move them to `REVIEW.md` (summary, evidence, review focus); remove after author confirmation, summarizing milestones in `docs/design/journal-design.md` and filing follow-ups as new `TODO.md` tasks.
+- **Task lifecycle**: Record agreed tasks in `TODO.md` with a shared `T-NNN` id, context, deliverables and acceptance (format at the top of `TODO.md`); once implemented and ready for review, move the whole entry to `REVIEW.md` with the same id (delivered items, evidence, review focus); remove after author confirmation, summarizing milestones in `docs/design/journal-design.md` and filing follow-ups as new `TODO.md` tasks.
