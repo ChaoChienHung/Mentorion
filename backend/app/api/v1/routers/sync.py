@@ -22,7 +22,7 @@ from ....db.models import (
     User as DBUser,
 )
 from ....domain.library_layout import note_pictures
-from ....domain.question_bank import load_question_bank
+from ....domain.question_bank import load_question_bank, question_text
 from ....domain.quiz_engine import serve_question_dict
 from ....domain.tags import list_tags
 from ....schemas.highlight import HighlightResponse
@@ -148,10 +148,16 @@ def _snapshot(db: Session, user: DBUser) -> tuple[SyncLibrary, SyncState]:
     ):
         highlights.setdefault(row.note_id, []).append(HighlightResponse.model_validate(row).model_dump())
     mastery = db.query(DBQuestionMastery).filter(DBQuestionMastery.user_id == user.id)
+    pictures = {p["url"]: p for nid, text in contents.items() for p in note_pictures(nid, [files[nid]], text)}
+    for q in questions:
+        linked = [nid for nid in q["note_ids"] if nid in files]
+        if linked:
+            for p in note_pictures(linked[0], [files[nid] for nid in linked], question_text(q)):
+                pictures.setdefault(p["url"], p)
     library = SyncLibrary(
         note_contents=contents,
         questions=[q for q in questions if not q.get("variables")],
-        pictures=[p for nid, text in contents.items() for p in note_pictures(nid, files[nid], text)],
+        pictures=list(pictures.values()),
     )
     state = SyncState(
         notes=notes,

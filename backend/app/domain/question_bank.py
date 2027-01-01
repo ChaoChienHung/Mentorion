@@ -44,6 +44,14 @@ LinkMode = Literal["set", "add", "remove"]
 # ---------------------------------------------------------------------------
 
 
+def question_text(question: dict) -> str:
+    """Everything of a served question that is shown as Markdown."""
+    parts = [question.get("prompt"), question.get("explanation"), question.get("answer")]
+    for field in ("options", "blanks", "reference_points", "rubric"):
+        parts.extend(question.get(field) or [])
+    return "\n".join(str(p) for p in parts if p)
+
+
 def _normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^\w\u4e00-\u9fff]+", " ", text.lower())).strip()
 

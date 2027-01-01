@@ -1,5 +1,5 @@
 /** Interaction for rendered Markdown: enlarge, copy, late loading. One call serves the whole page. */
-import { DEFAULT_LABELS, checkUrl, esc, frameHtml, type Labels } from './render.ts';
+import { DEFAULT_LABELS, checkUrl, cornerZoom, esc, frameHtml, type Labels } from './render.ts';
 
 export interface ViewerOptions {
   labels?: Partial<Labels>;
@@ -27,7 +27,7 @@ export function attachViewer(root: Document | HTMLElement, options: ViewerOption
     if (remote) loadRemote(remote);
     const zoom = target.closest<HTMLButtonElement>('.mdv-zoom');
     if (zoom) {
-      const content = zoom.querySelector('img') ?? zoom.parentElement?.querySelector('iframe');
+      const content = zoom.querySelector('img') ?? zoom.parentElement?.querySelector<HTMLElement>('img, iframe');
       const caption = zoom.closest('figure')?.querySelector('figcaption')?.textContent ?? '';
       if (content && !content.classList.contains('mdv-failed')) openLightbox(content, caption, labels, zoom);
     }
@@ -36,6 +36,13 @@ export function attachViewer(root: Document | HTMLElement, options: ViewerOption
   // `error` does not bubble, so listen while it travels down.
   root.addEventListener('error', (event) => {
     if (event.target instanceof HTMLImageElement) markFailed(event.target);
+  }, { capture: true, signal });
+
+  // In a line of text the box is as wide as its picture, and an SVG with only a viewBox is as wide as its box: together zero.
+  root.addEventListener('load', (event) => {
+    const img = event.target;
+    if (!(img instanceof HTMLImageElement) || !img.closest('.mdv-zoom, .mdv-corner') || img.closest('.mdv-figure, .mdv-row')) return;
+    if (!img.hasAttribute('width') && img.naturalWidth) img.width = img.naturalWidth;
   }, { capture: true, signal });
 
   // A formula inside a sentence cannot wrap; only one that is too wide gets its own scrolling.
@@ -102,7 +109,7 @@ function markFailed(img: HTMLImageElement) {
   // A figure already shows the description below.
   const described = img.closest('figure')?.querySelector('figcaption');
   note.textContent = img.alt && !described ? `${img.alt} (${message})` : message;
-  const zoom = img.closest('.mdv-zoom');
+  const zoom = img.closest('.mdv-zoom, .mdv-corner');
   img.hidden = true;
   if (zoom) zoom.replaceWith(note);
   else img.after(note);
@@ -111,15 +118,23 @@ function markFailed(img: HTMLImageElement) {
 function loadRemote(button: HTMLButtonElement) {
   const { mdvSrc = '', mdvAlt = '', mdvZoomLabel = '', mdvFailed = '' } = button.dataset;
   if (!checkUrl(mdvSrc, 'image')) return;
-  const zoom = document.createElement('button');
-  zoom.type = 'button';
-  zoom.className = 'mdv-zoom';
-  zoom.setAttribute('aria-label', mdvZoomLabel);
   const img = document.createElement('img');
   img.alt = mdvAlt;
   img.dataset.mdvFailed = mdvFailed;
   img.referrerPolicy = 'no-referrer';
   img.src = mdvSrc;
+  if (button.dataset.mdvCorner !== undefined) {
+    const holder = document.createElement('template');
+    holder.innerHTML = cornerZoom('', mdvZoomLabel);
+    const corner = holder.content.firstElementChild!;
+    corner.prepend(img);
+    button.replaceWith(corner);
+    return;
+  }
+  const zoom = document.createElement('button');
+  zoom.type = 'button';
+  zoom.className = 'mdv-zoom';
+  zoom.setAttribute('aria-label', mdvZoomLabel);
   zoom.append(img);
   button.replaceWith(zoom);
 }

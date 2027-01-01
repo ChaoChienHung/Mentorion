@@ -2,7 +2,7 @@ import katex from "katex";
 import "katex/dist/katex.min.css";
 import { findNote, type NoteIndex } from "./noteLinks";
 import { VIEWER_LABELS } from "./viewerLabels";
-import { katexMath, renderInlineMarkdown as renderInline, renderMarkdown, type RenderOptions } from "../markdown-viewer/render.ts";
+import { katexMath, renderInlineMarkdown as renderInline, renderMarkdown, renderSummary, type RenderOptions } from "../markdown-viewer/render.ts";
 
 // A fill-in blank (`___`) inside math is invalid LaTeX (`_` is a subscript, and not allowed in \text{}),
 // so KaTeX would report an error. Draw it as an underlined gap instead.
@@ -49,6 +49,22 @@ function noteFileUrl(url: string, noteId: number | undefined): string | undefine
     .join("/")}`;
 }
 
+/** Question text. Pictures come from the folder of `noteId`, the note it is linked to; `choice` is text inside an answer button. */
+export function renderQuestionMarkdown(text: string, noteId?: number, choice = false): string {
+  const options: RenderOptions = {
+    ...OPTIONS,
+    cornerZoom: choice,
+    resolveUrl: (url, kind) => (kind === "image" ? noteFileUrl(url, noteId) : undefined),
+  };
+  // A picture alone gets the full width and its caption.
+  return /\n|^\s*!\[[^\]]*\]\([^)]*\)\s*$/.test(text)
+    ? renderMarkdown(text, options)
+    : renderInline(text, { ...options, renderMath: (tex) => renderMath(tex, false) });
+}
+
+/** One line for lists: pictures, tables and code become words. */
+export const renderQuestionSummary = (text: string): string => renderSummary(text, OPTIONS);
+
 /** `pendingImages` maps paths of pictures not saved yet to their data. `noteIndex` turns `[[note]]` into a link; the host opens it from `data-note-id`. Without it, links stay labels. */
 export function renderMentorionMarkdown(
   source: string,
@@ -71,9 +87,4 @@ export function renderMentorionMarkdown(
     },
     resolveUrl: (url, kind) => (kind === "image" ? (pendingImages?.get(url) ?? noteFileUrl(url, noteId)) : undefined),
   });
-}
-
-/** One line of text (question, option, answer) without a surrounding paragraph. */
-export function renderInlineMarkdown(text: string): string {
-  return renderInline(text, { ...OPTIONS, renderMath: (tex) => renderMath(tex, false) });
 }

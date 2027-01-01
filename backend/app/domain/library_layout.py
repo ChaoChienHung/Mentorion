@@ -15,7 +15,7 @@ from urllib.parse import quote, unquote
 
 from sqlalchemy.orm import Session
 
-from ..db.models import Note as DBNote
+from ..db.models import Note as DBNote, NoteQuestion
 from .schema_source import is_path_within_dir
 
 NOTE_FILE = "index.md"
@@ -47,8 +47,29 @@ def find_note_file(note_file: Optional[str], relative: str) -> Optional[Path]:
     return target.resolve() if target.is_file() else None
 
 
-def note_pictures(note_id: int, note_file: Optional[str], content: str) -> List[Dict[str, str]]:
-    """URL and version of every picture the note shows, so a device can keep them for offline use.
+def find_linked_note_file(db: Session, note: DBNote, relative: str) -> Optional[Path]:
+    """Like `find_note_file`, then the notes that share a question with this one.
+
+    A question linked to several notes shows its pictures under the first one, but they may live in another's folder.
+    """
+    target = find_note_file(note.file_path, relative)
+    if target is not None:
+        return target
+    shared = db.query(NoteQuestion.question_id).filter(NoteQuestion.note_id == note.id)
+    others = (
+        db.query(DBNote.file_path)
+        .join(NoteQuestion, NoteQuestion.note_id == DBNote.id)
+        .filter(NoteQuestion.question_id.in_(shared), DBNote.id != note.id, DBNote.user_id == note.user_id)
+        .distinct()
+        .order_by(DBNote.id)
+    )
+    return next((found for (path,) in others if (found := find_note_file(path, relative))), None)
+
+
+def note_pictures(note_id: int, note_files: List[Optional[str]], content: str) -> List[Dict[str, str]]:
+    """URL and version of every picture the text shows, so a device can keep them for offline use.
+
+    `note_files` are the notes to look in, in order: the note itself, or every note a question is linked to.
 
     URLs are spelled like the frontend's (`noteFileUrl` in `utils/markdown.ts`); the version changes with the file.
     """
@@ -58,7 +79,7 @@ def note_pictures(note_id: int, note_file: Optional[str], content: str) -> List[
         if re.match(r"(?:[a-z][a-z0-9+.-]*:|[/\\#])", link, re.IGNORECASE):
             continue
         parts = [unquote(p) for p in re.sub(r"[?#].*$", "", re.sub(r"^\./", "", link)).split("/")]
-        target = find_note_file(note_file, "/".join(parts))
+        target = next((f for path in note_files if (f := find_note_file(path, "/".join(parts)))), None)
         if target is None:
             continue
         info = target.stat()

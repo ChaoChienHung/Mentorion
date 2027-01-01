@@ -46,3 +46,28 @@ def test_refuses_everything_else(note, path):
 def test_unknown_note(note):
     client, _ = note
     assert client.get("/api/library/notes/99999/files/overview.svg").status_code == 404
+
+
+def test_question_pictures_come_from_any_linked_note(note):
+    client, note_id = note
+    body = {"title": "M", "type": "new", "tags": ["rl"], "first_date": "2026-12-14"}
+    first, stranger = (client.post("/api/notes", json={**body, "title": t}).json()["id"] for t in ("M", "S"))
+    created = client.post(
+        "/api/questions/manual",
+        json={
+            "type": "mcq", "prompt": "Which?", "options": ["![a](overview.svg)", "b\n\n|x|\n|-|\n|1|"],
+            "answer": "![a](overview.svg)", "note_ids": [first, note_id],
+        },
+    )
+    assert created.status_code in (200, 201), created.text
+    assert client.get(f"/api/library/notes/{first}/files/overview.svg").status_code == 200
+    assert client.get(f"/api/library/notes/{first}/files/secret.txt").status_code == 404
+    assert client.get(f"/api/library/notes/{stranger}/files/overview.svg").status_code == 404
+
+    sent = client.post("/api/sync", json={"version": client.get("/api/sync").json()["version"], "batches": []})
+    assert sent.status_code == 200, sent.text
+    library = sent.json()["library"]
+    assert [p["url"] for p in library["pictures"]] == [f"/api/library/notes/{first}/files/overview.svg"]
+    [question] = library["questions"]
+    assert question["note_ids"] == [first, note_id]
+    assert question["options"][1] == "b\n\n|x|\n|-|\n|1|"

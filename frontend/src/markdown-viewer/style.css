@@ -68,18 +68,21 @@
 /* Pictures side by side; a narrow page moves them under each other. */
 .mdv-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13em), 1fr)); gap: 1em; align-items: start; margin: 1.4em 0; }
 .mdv-row > * { min-width: 0; margin: 0; }
-.mdv-row .mdv-zoom img { width: 100%; }
+.mdv-row :is(.mdv-zoom, .mdv-corner) img { width: 100%; }
 .mdv-zoom { display: inline-block; max-width: 100%; padding: 0; border: 0; border-radius: var(--mdv-radius); background: none; color: inherit; font: inherit; cursor: zoom-in; vertical-align: middle; }
-.mdv-zoom img, .mdv-zoom + img { display: block; max-width: 100%; height: auto; margin: 0; border-radius: var(--mdv-radius); }
+.mdv-zoom img, .mdv-zoom + img, .mdv-corner > img { display: block; max-width: 100%; height: auto; margin: 0; border-radius: var(--mdv-radius); }
 /* An SVG without a width takes the width of its box, so a figure's box must have one. */
-.mdv-figure .mdv-zoom:not(.mdv-zoom-frame) { display: block; width: 100%; }
-.mdv-figure .mdv-zoom img { max-height: 85vh; margin: 0 auto; object-fit: contain; }
-.mdv-zoom img:is([src$=".svg"], [src^="data:image/svg"]) { background: var(--mdv-sheet); }
+.mdv-figure :is(.mdv-zoom:not(.mdv-zoom-frame, .mdv-zoom-corner), .mdv-corner) { display: block; width: 100%; }
+.mdv-figure :is(.mdv-zoom, .mdv-corner) img { max-height: 85vh; margin: 0 auto; object-fit: contain; }
+:is(.mdv-zoom, .mdv-corner) img:is([src$=".svg"], [src^="data:image/svg"]) { background: var(--mdv-sheet); }
 .mdv-failed-note, .mdv-remote { display: inline-block; padding: 0.6em 1em; border: 1px dashed var(--mdv-line); border-radius: var(--mdv-radius); background: none; color: var(--mdv-muted); font: inherit; font-size: 0.88em; }
 .mdv-remote { cursor: pointer; }
 .mdv-frame-box { position: relative; }
 .mdv-frame { display: block; box-sizing: border-box; width: 100%; height: 320px; border: 1px solid var(--mdv-line); border-radius: var(--mdv-radius); background: var(--mdv-sheet); color-scheme: light; }
-.mdv-zoom-frame { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 34px; height: 34px; background: rgb(20 20 20 / 0.72); color: #fff; }
+.mdv-corner { position: relative; display: inline-block; max-width: 100%; vertical-align: middle; }
+:is(.mdv-zoom-frame, .mdv-zoom-corner) { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 34px; height: 34px; background: rgb(20 20 20 / 0.72); color: #fff; }
+/* Inside the host's own button a frame would swallow the click. */
+:is(button, [role="button"]) .mdv-frame { pointer-events: none; }
 
 .mdv-external::after { content: "↗"; margin-left: 0.15em; font-size: 0.8em; }
 .mdv-url { overflow-wrap: anywhere; }
@@ -162,5 +165,5 @@ mark[data-mdv-highlight][data-color="pink"] { background: color-mix(in srgb, #ec
 @media print {
   .mdv-table, .mdv-code pre, .mdv-math { overflow: visible; }
   .mdv-code pre { white-space: pre-wrap; }
-  .mdv-copy, .mdv-zoom-frame, .mdv-outline { display: none; }
+  .mdv-copy, .mdv-zoom-frame, .mdv-zoom-corner, .mdv-outline { display: none; }
 }

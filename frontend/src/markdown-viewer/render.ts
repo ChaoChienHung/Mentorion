@@ -5,11 +5,14 @@ import { languageLabel, tokenLines } from './highlight.ts';
 export interface Labels {
   copy: string; copied: string; zoom: string; close: string; zoomIn: string; zoomOut: string;
   table: string; imageFailed: string; loadImage: string; done: string; notDone: string; badMath: string; diagram: string;
+  /** What `renderSummary` shows instead of a picture, a table or a code block. */
+  summaryImage: string; summaryTable: string; summaryCode: string;
 }
 
 export const DEFAULT_LABELS: Labels = {
   copy: 'Copy code', copied: 'Copied', zoom: 'Enlarge', close: 'Close', zoomIn: 'Zoom in', zoomOut: 'Zoom out',
   table: 'Table, scrolls sideways', imageFailed: 'Image failed to load', loadImage: 'Load image', done: 'Completed', notDone: 'Not completed', badMath: 'Formula error', diagram: 'Diagram',
+  summaryImage: 'Image', summaryTable: 'Table', summaryCode: 'Code',
 };
 
 export interface WikiTarget { target: string; section: string; alias: string; embed: boolean; raw: string }
@@ -35,6 +38,8 @@ export interface RenderOptions extends ParseOptions {
   linkAttributes?: (url: string) => Record<string, string>;
   headingAttributes?: (text: string, level: number) => Record<string, string>;
   allowRemoteImages?: boolean;
+  /** Enlarge with a small button on the picture, so a click on the picture itself reaches the host's button around it. */
+  cornerZoom?: boolean;
   /** Show single line breaks as line breaks instead of spaces. */
   breaks?: boolean;
   /** Number the headings (1., 1.1.) without changing the text. Numbers the author wrote are kept. */
@@ -102,6 +107,10 @@ export const frameHtml = (html: string, title: string): string =>
 
 const ZOOM_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg>';
 
+/** The button sits beside the picture, not around it. */
+export const cornerZoom = (image: string, label: string): string =>
+  tag('span', { class: 'mdv-corner' }, image + tag('button', { type: 'button', class: 'mdv-zoom mdv-zoom-corner', 'aria-label': label }, ZOOM_ICON));
+
 const figure = (body: string, caption: string) =>
   tag('figure', { class: 'mdv-figure' }, body + (caption ? tag('figcaption', {}, esc(caption)) : ''));
 
@@ -121,6 +130,34 @@ export function renderMarkdown(source: string, options: RenderOptions = {}): str
 /** Inline formatting only, without a surrounding paragraph; for labels and short answers. */
 export function renderInlineMarkdown(source: string, options: RenderOptions = {}): string {
   return new Renderer(options).inline(parseInline(source));
+}
+
+/** One line for lists: text and formulas stay, anything that needs room becomes a word such as [Image]. Has no links or buttons. */
+export function renderSummary(source: string, options: RenderOptions = {}): string {
+  const labels = { ...DEFAULT_LABELS, ...options.labels };
+  const word = (label: string, name = ''): Inline => ({ type: 'text', text: `[${name ? `${label}: ${name}` : label}]` });
+  const flatten = (nodes: Inline[]): Inline[] => nodes.map((n) => {
+    switch (n.type) {
+      case 'br': case 'softbreak': return { type: 'text', text: ' ' };
+      case 'image': return word(labels.summaryImage, n.alt);
+      case 'math': return { ...n, display: false };
+      case 'strong': case 'em': case 'del': case 'mark': case 'link': return { ...n, children: flatten(n.children) };
+      default: return n;
+    }
+  });
+  const collect = (blocks: Block[]): Inline[][] => blocks.flatMap((block) => {
+    switch (block.type) {
+      case 'heading': case 'paragraph': return [flatten(block.children)];
+      case 'quote': return collect(block.children);
+      case 'list': return block.items.flatMap((item) => collect(item.children));
+      case 'math': return [[{ type: 'math', tex: block.tex, raw: block.raw, display: false } satisfies Inline]];
+      case 'table': return [[word(labels.summaryTable)]];
+      case 'code': return [[word(block.preview && /^(?:svg|html)$/.test(block.language) ? labels.summaryImage : labels.summaryCode)]];
+      case 'hr': return [];
+    }
+  });
+  const renderer = new Renderer(options);
+  return collect(parseMarkdown(source, options)).map((nodes) => renderer.inline(nodes, true)).join(' ');
 }
 
 // ---------------------------------------------------------------- heading numbers
@@ -273,6 +310,7 @@ class Renderer {
   }
 
   private zoomable(image: string): string {
+    if (this.options.cornerZoom) return cornerZoom(image, this.labels.zoom);
     return tag('button', { type: 'button', class: 'mdv-zoom', 'aria-label': this.labels.zoom }, image);
   }
 
@@ -292,7 +330,7 @@ class Renderer {
     }
     const attributes: Attributes = { alt, loading: 'lazy', decoding: 'async', 'data-mdv-failed': this.labels.imageFailed, referrerpolicy: 'no-referrer' };
     if (checked.external && this.options.allowRemoteImages === false) {
-      const button = tag('button', { type: 'button', class: 'mdv-remote', 'data-mdv-src': checked.url, 'data-mdv-alt': alt, 'data-mdv-zoom-label': this.labels.zoom, 'data-mdv-failed': this.labels.imageFailed },
+      const button = tag('button', { type: 'button', class: 'mdv-remote', 'data-mdv-src': checked.url, 'data-mdv-alt': alt, 'data-mdv-zoom-label': this.labels.zoom, 'data-mdv-failed': this.labels.imageFailed, 'data-mdv-corner': this.options.cornerZoom },
         esc(`${this.labels.loadImage} (${urlParts(checked.url).host})`));
       return alone ? figure(button, alt) : button;
     }

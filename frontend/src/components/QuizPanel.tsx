@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { QuestionNoteContext, questionNoteId } from "../utils/questionNote";
 import { MathText } from "./MathText";
 import { Check, CheckCircle2, Clock, Loader2, Lock, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { useToast } from "../context/toastContext";
@@ -1029,8 +1030,8 @@ export function QuizPanel({
                 : null;
 
             return (
+              <QuestionNoteContext key={q.id || idx} value={questionNoteId(q) ?? resolveQuestionNoteId(q) ?? undefined}>
               <div
-                key={q.id || idx}
                 ref={(el) => {
                   questionRefs.current[idx] = el;
                 }}
@@ -1110,9 +1111,9 @@ export function QuizPanel({
                   </div>
                 </div>
 
-                <p className="text-[15.5px] font-medium text-zinc-950 leading-relaxed">
+                <div className="text-[15.5px] font-medium text-zinc-950 leading-relaxed">
                   <MathText text={q.prompt} />
-                </p>
+                </div>
 
                 {q.type === "mcq" && q.options && (
                   <div className="space-y-2">
@@ -1132,7 +1133,7 @@ export function QuizPanel({
                       }`;
                       const inner = (
                         <>
-                          <MathText text={opt} />
+                          <MathText text={opt} as="choice" className="min-w-0 flex-1" />
                           {isRevealed && isCorrect && <Check size={15} className="shrink-0" />}
                           {isRevealed && isPicked && !isCorrect && <X size={15} className="shrink-0" />}
                         </>
@@ -1185,7 +1186,7 @@ export function QuizPanel({
                       }`;
                       const inner = (
                         <>
-                          <span className="flex items-center gap-3">
+                          <span className="flex min-w-0 flex-1 items-center gap-3">
                             <span
                               className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                                 picked ? "border-current" : "border-zinc-300"
@@ -1193,7 +1194,7 @@ export function QuizPanel({
                             >
                               {picked && <Check size={12} />}
                             </span>
-                            <MathText text={opt} />
+                            <MathText text={opt} as="choice" className="min-w-0 flex-1" />
                           </span>
                           {isRevealed && isCorrect && !picked && (
                             <span className="text-[11px] font-mono shrink-0">{zh ? "漏選" : "missed"}</span>
@@ -1729,6 +1730,7 @@ export function QuizPanel({
                   </div>
                 )}
               </div>
+              </QuestionNoteContext>
             );
           })}
         </div>

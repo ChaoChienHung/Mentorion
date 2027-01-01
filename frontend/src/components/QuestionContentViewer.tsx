@@ -1,7 +1,9 @@
 import { Check } from "lucide-react";
 import type { MentorionLang } from "../i18n";
+import { useContext } from "react";
 import type { QuizQuestion } from "../types";
 import { splitBlankVariants } from "../utils/quizSelection";
+import { QuestionNoteContext, questionNoteId } from "../utils/questionNote";
 import { MathText } from "./MathText";
 
 interface QuestionContentViewerProps {
@@ -25,6 +27,8 @@ export function QuestionContentViewer({
   hidePrompt = false,
 }: QuestionContentViewerProps) {
   const zh = lang === "zh-Hant";
+  // A preview has no links yet and uses the note it will be saved to.
+  const around = useContext(QuestionNoteContext);
   const multiAnswers = Array.isArray(q.answers) ? q.answers : [];
   const refPts =
     q.reference_points && q.reference_points.length > 0
@@ -42,6 +46,7 @@ export function QuestionContentViewer({
     String(q.answer).trim() !== "";
 
   return (
+    <QuestionNoteContext value={questionNoteId(q) ?? around}>
     <div className={compact ? "space-y-1.5" : "space-y-2.5"}>
       {!hidePrompt && (
       <div
@@ -66,7 +71,7 @@ export function QuestionContentViewer({
               return (
                 <li
                   key={opt}
-                  className={isCorrect ? "font-semibold text-emerald-700" : ""}
+                  className={`has-[.mdv-figure]:w-full ${isCorrect ? "font-semibold text-emerald-700" : ""}`}
                 >
                   {isCorrect && <Check size={11} className="inline mr-0.5" />}
                   <MathText text={opt} />
@@ -98,7 +103,7 @@ export function QuestionContentViewer({
                       : "bg-white border-zinc-200 text-zinc-700"
                   }`}
                 >
-                  <div className="flex items-start gap-2 min-w-0">
+                  <div className="flex min-w-0 flex-1 items-start gap-2">
                     <span
                       className={`font-mono text-[11px] shrink-0 mt-0.5 ${
                         isCorrect ? "text-emerald-600" : "text-zinc-400"
@@ -106,7 +111,7 @@ export function QuestionContentViewer({
                     >
                       {letter}.
                     </span>
-                    <MathText text={opt} className="break-words" />
+                    <MathText text={opt} className="min-w-0 flex-1 break-words" />
                   </div>
                   {isCorrect && <Check size={13} className="shrink-0 mt-0.5" />}
                 </div>
@@ -187,5 +192,6 @@ export function QuestionContentViewer({
         </div>
       )}
     </div>
+    </QuestionNoteContext>
   );
 }

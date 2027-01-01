@@ -16,6 +16,7 @@ import { formatMix, type QuizMixPreview } from "../utils/adaptiveMix";
 import { AdaptiveMixCheckbox } from "./AdaptiveMixCheckbox";
 import { CustomSelect } from "./CustomSelect";
 import { DifficultyPicker } from "./DifficultyPicker";
+import { QuestionNoteContext } from "../utils/questionNote";
 import { QuestionContentViewer } from "./QuestionContentViewer";
 import { tagText } from "../utils/tags";
 
@@ -538,7 +539,9 @@ export function AiQuestionPanel({
                   <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-medium text-zinc-700">{typeLabel(q.type)}</span>
                   {q.difficulty ? <span className="font-mono">{q.difficulty}★</span> : null}
                 </div>
-                <QuestionContentViewer question={q} lang={lang} compact />
+                <QuestionNoteContext value={note?.id}>
+                  <QuestionContentViewer question={q} lang={lang} compact />
+                </QuestionNoteContext>
               </li>
             ))}
           </ol>

@@ -4,7 +4,9 @@ import { useToast } from "../context/toastContext";
 import { AiQuestionPanel } from "./AiQuestionPanel";
 import { TagPicker } from "./TagPicker";
 import { tagText } from "../utils/tags";
+import { QuestionNoteContext, questionNoteId } from "../utils/questionNote";
 import { MathText } from "./MathText";
+import { QuestionContentViewer } from "./QuestionContentViewer";
 import { ModalShell } from "./ModalShell";
 import type { Note, QuizQuestion } from "../types";
 import type { MentorionLang } from "../i18n";
@@ -101,7 +103,7 @@ export function ManualQuestionComposer({
     if ((editingQuestion?.type === "mcq" || editingQuestion?.type === "multi_select") && editingQuestion.options?.length) {
       const opts = [...editingQuestion.options];
       while (opts.length < 2) opts.push("");
-      return opts.slice(0, 6);
+      return opts.slice(0, MAX_OPTIONS);
     }
     return ["", "", "", ""];
   });
@@ -181,7 +183,7 @@ export function ManualQuestionComposer({
     if ((editingQuestion.type === "mcq" || editingQuestion.type === "multi_select") && editingQuestion.options?.length) {
       const opts = [...editingQuestion.options];
       while (opts.length < 2) opts.push("");
-      setMcqOptions(opts.slice(0, 6));
+      setMcqOptions(opts.slice(0, MAX_OPTIONS));
       const idx = editingQuestion.options.indexOf(String(editingQuestion.answer ?? ""));
       setMcqCorrectIdx(idx >= 0 ? idx : 0);
       setMultiCorrect(
@@ -293,6 +295,26 @@ export function ManualQuestionComposer({
     else if (mcqCorrectIdx > idx) setMcqCorrectIdx((c) => c - 1);
     setMultiCorrect((prev) => prev.filter((i) => i !== idx).map((i) => (i > idx ? i - 1 : i)));
   };
+
+  const options = mcqOptions.map((o) => o.trim());
+  const points = referencePointsText.split("\n").map((p) => p.trim()).filter(Boolean);
+  const hasOptions = qType === "mcq" || qType === "multi_select";
+  const hasPoints = qType === "short_answer" || qType === "open" || qType === "short_essay" || qType === "essay";
+  // Blanks have their own preview of the sentence.
+  const previewed: QuizQuestion | null =
+    (qType === "fill_in_blank" ? "" : prompt.trim()) || explanation.trim()
+      ? {
+          type: qType,
+          source: "manual",
+          prompt: prompt.trim(),
+          options: hasOptions ? [...new Set(options.filter(Boolean))] : undefined,
+          answer: qType === "mcq" ? options[mcqCorrectIdx] : qType === "true_false" ? String(tfAnswer) : qType === "short_answer" ? shortAnswer.trim() : undefined,
+          answers: qType === "multi_select" ? multiCorrect.map((i) => options[i]) : undefined,
+          reference_points: hasPoints ? points : undefined,
+          explanation: explanation.trim() || undefined,
+          note_ids: editingQuestion?.note_ids,
+        }
+      : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -661,9 +683,11 @@ export function ManualQuestionComposer({
               <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">
                 {zh ? "題目預覽" : "Live Preview"}
               </div>
-              <p className="text-sm text-zinc-900 leading-relaxed">
-                <MathText text={fibParsed.displayPrompt} />
-              </p>
+              <div className="text-sm text-zinc-900 leading-relaxed">
+                <QuestionNoteContext value={editingQuestion ? questionNoteId(editingQuestion) : note?.id}>
+                  <MathText text={fibParsed.displayPrompt} />
+                </QuestionNoteContext>
+              </div>
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 {fibParsed.blanks.length === 0 ? (
                   <span className="text-xs text-zinc-400">
@@ -703,7 +727,7 @@ export function ManualQuestionComposer({
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             placeholder={zh ? "輸入題目敘述..." : "Enter your question prompt..."}
-            className="w-full px-4 py-3 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm leading-relaxed"
+            className="w-full field-sizing-content px-4 py-3 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm leading-relaxed"
           />
         </div>
       )}
@@ -754,14 +778,14 @@ export function ManualQuestionComposer({
                 >
                   <Check size={12} />
                 </button>
-                <input
-                  type="text"
+                <textarea
+                  rows={1}
                   value={opt}
                   onChange={(e) =>
                     setMcqOptions((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))
                   }
                   placeholder={`${zh ? "選項" : "Option"} ${String.fromCharCode(65 + idx)}`}
-                  className="flex-1 px-3.5 py-2 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm"
+                  className="flex-1 min-w-0 resize-none field-sizing-content px-3.5 py-2 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm"
                 />
                 {mcqOptions.length > 2 && (
                   <button
@@ -811,12 +835,12 @@ export function ManualQuestionComposer({
             <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wider block">
               {zh ? "參考答案" : "Reference Answer"}
             </label>
-            <input
-              type="text"
+            <textarea
+              rows={1}
               value={shortAnswer}
               onChange={(e) => setShortAnswer(e.target.value)}
               placeholder={zh ? "簡潔明確的標準答案..." : "Concise reference answer..."}
-              className="w-full px-4 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm"
+              className="w-full field-sizing-content px-4 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm"
             />
           </div>
         </div>
@@ -846,12 +870,12 @@ export function ManualQuestionComposer({
         <label className="text-xs font-semibold tracking-wide text-zinc-500 block">
           {zh ? "解析" : "Explanation"}
         </label>
-        <input
-          type="text"
+        <textarea
+          rows={2}
           value={explanation}
           onChange={(e) => setExplanation(e.target.value)}
           placeholder={zh ? "答完題後顯示的補充說明..." : "Optional explanation shown after answering..."}
-          className="w-full px-4 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm"
+          className="w-full field-sizing-content px-4 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 focus:bg-white focus:border-zinc-900 focus:outline-none text-sm"
         />
       </div>
 
@@ -876,6 +900,20 @@ export function ManualQuestionComposer({
               : zh
                 ? "每次練習隨機帶入數字。題目、選項、答案與解析裡用 {{v}} 或 {{v*t}} 寫公式；干擾選項可寫成常見算錯的公式，例如 {{v+t}}。"
                 : "Numbers are drawn each practice. Write {{v}} or {{v*t}} in the prompt, options, answer and explanation; distractors can be formulas for common mistakes, e.g. {{v+t}}."}
+          </p>
+        </div>
+      )}
+
+      {previewed && (
+        <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4 space-y-3">
+          <div className="text-xs font-semibold tracking-wide text-zinc-500">{zh ? "預覽" : "Preview"}</div>
+          <QuestionNoteContext value={note?.id}>
+            <QuestionContentViewer question={previewed} lang={lang} hidePrompt={qType === "fill_in_blank"} />
+          </QuestionNoteContext>
+          <p className="text-[11px] text-zinc-500 leading-relaxed">
+            {zh
+              ? "可以用表格、公式，以及連結筆記裡的圖片，例如 ![說明](img/圖.png)。"
+              : "Tables, formulas and pictures of the linked note work, e.g. ![caption](img/figure.png)."}
           </p>
         </div>
       )}

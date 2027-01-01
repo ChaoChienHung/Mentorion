@@ -24,7 +24,7 @@ from ....db.models import (
     Task as DBTask,
     User as DBUser,
 )
-from ....domain.library_layout import NOTE_FILE_TYPES, find_note_file, new_note_path, save_note_image
+from ....domain.library_layout import NOTE_FILE_TYPES, find_linked_note_file, new_note_path, save_note_image
 from ....domain.note_synthesizer import (
     build_note_bridge_prompt,
     generate_structured_note_via_llm,
@@ -674,9 +674,9 @@ def check_path_integrity(db: Session = Depends(get_db)):
 
 @router.get("/library/notes/{note_id}/files/{file_path:path}", response_class=FileResponse)
 def get_library_note_file(note_id: int, file_path: str, db: Session = Depends(get_db)):
-    """Serves a picture, SVG or HTML figure stored in the same folder as the note (read-only)."""
+    """Serves a picture, SVG or HTML figure stored in the same folder as the note, or as a note sharing a question with it (read-only)."""
     note = db.query(DBNote).filter(DBNote.id == note_id).first()
-    target = find_note_file(note.file_path, file_path) if note else None
+    target = find_linked_note_file(db, note, file_path) if note else None
     if target is None:
         raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(

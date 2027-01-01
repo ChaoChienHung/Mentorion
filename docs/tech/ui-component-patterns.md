@@ -77,6 +77,8 @@
 - `frontend/src/markdown-viewer/` 是從 Ludwigia `blueprints/markdown-viewer/` 原樣複製的 Viewer，負責解析、顯示、安全檢查與放大檢視。要修正時先改藍圖並跑案例，再複製過來，不在這裡單獨修改。
 - Mentorion 專屬的部分只放在 `utils/markdown.ts`：公式填空、筆記連結、中文標籤（`utils/viewerLabels.ts`）、把隔著空行的引用接成一塊（`joinQuotes`），以及把筆記的相對圖檔路徑轉成 `/api/library/notes/{id}/files/`。
 - `main.tsx` 對整個頁面呼叫一次 `attachViewer`，新出現的內容會自動有複製、放大與捲動功能，元件不用各自處理。
+- **題目文字**：`MathText` 用同一份 Viewer。圖片從題目連結的第一篇筆記讀（`QuestionNoteContext`），所以新的題目畫面外層要有它；`QuestionContentViewer` 已內建。答案按鈕裡用 `as="choice"`（點圖是選答案，角落的按鈕才放大），收合的列表用 `as="summary"`（圖與表格變成文字）。
+- **HTML 要存成同一個物件**：傳給 `dangerouslySetInnerHTML` 的物件每次都是新的，React 就會重寫整段；測驗每秒更新時，圖片會跟著重新載入。用 `useMemo` 保留整個 `{ __html }`。
 - 顏色由 `index.css` 的 `--mdv-*` 變數決定；標題大小也在 `index.css`，每一級要一眼看得出差別。
 - **並排圖**：同一段裡相鄰的圖（中間不空行）排成一列，窄螢幕自動改成上下排。
 - **目錄**：閱讀頁用 `attachOutline` 在右側放一個把手，滑鼠移上去、點一下或用鍵盤按下會展開成整頁高度的右側欄。

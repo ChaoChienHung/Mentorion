@@ -427,6 +427,21 @@ html {
   margin: 8px 0;
 }
 
+.math-text .mdv-figure img {
+  max-height: 320px;
+}
+
+/* Several answers should still fit on one screen. */
+.math-text-choice .mdv-figure {
+  margin: 0;
+}
+.math-text-choice .mdv-figure img {
+  max-height: 220px;
+}
+.math-text-choice .mdv-frame {
+  height: 200px;
+}
+
 :is(.editorial-prose, .math-text) a {
   text-decoration: underline;
   text-underline-offset: 3px;

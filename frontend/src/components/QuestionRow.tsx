@@ -3,6 +3,7 @@ import { Archive, ArchiveRestore, Link2, Pencil, Trash2, Unlink } from "lucide-r
 import type { MentorionLang } from "../i18n";
 import type { QuestionBankEntry } from "../types";
 import { getMasteryDotMeta, getQuestionTypeLabel } from "../utils/questionMeta";
+import { QuestionNoteContext, questionNoteId } from "../utils/questionNote";
 import { tagLabel, tagText, UNTAGGED_KEY } from "../utils/tags";
 import { CopyIdButton } from "./CopyIdButton";
 import { MathText } from "./MathText";
@@ -68,10 +69,13 @@ export const QuestionRow = memo(function QuestionRow({
             aria-expanded={expanded}
             className="w-full text-left"
           >
+            <QuestionNoteContext value={questionNoteId(q)}>
             <MathText
               text={q.prompt}
+              as={expanded ? "full" : "summary"}
               className={expanded ? "block text-base font-semibold leading-relaxed text-zinc-950" : "line-clamp-2 text-[15px] font-semibold leading-relaxed text-zinc-950"}
             />
+            </QuestionNoteContext>
             <span className="mt-2 flex items-center gap-2 overflow-hidden whitespace-nowrap text-xs text-zinc-500">
               <span>{getQuestionTypeLabel(q.type, lang)}</span>
               {difficulty && <span>{difficulty} ★</span>}
@@ -155,10 +159,13 @@ export const QuestionRow = memo(function QuestionRow({
             aria-expanded={expanded}
             className="w-full text-left cursor-pointer"
           >
+            <QuestionNoteContext value={questionNoteId(q)}>
             <MathText
               text={q.prompt}
+              as={expanded ? "full" : "summary"}
               className={`text-sm font-semibold text-zinc-950 leading-relaxed ${expanded ? "" : "line-clamp-2"}`}
             />
+            </QuestionNoteContext>
           </button>
           <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
             <span className="px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-700 font-medium">
