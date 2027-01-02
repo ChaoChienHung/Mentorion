@@ -1,29 +1,30 @@
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from .base import BaseLLMProvider, LLMNotConfiguredError
 from .providers import AnthropicProvider, GeminiProvider, LocalLLMProvider, OpenAIProvider
 
-_PROVIDERS: Dict[str, BaseLLMProvider] = {
-    "gemini": GeminiProvider(),
-    "openai": OpenAIProvider(),
-    "anthropic": AnthropicProvider(),
-    "local": LocalLLMProvider(),
-}
 
-_PRIORITY_ORDER = ("gemini", "openai", "anthropic", "local")
-_PROVIDER_ENV_MAP: Dict[str, str] = {
-    "gemini": "GEMINI_API_KEY",
-    "openai": "OPENAI_API_KEY",
-    "anthropic": "ANTHROPIC_API_KEY",
-}
-_MODEL_ENV_MAP: Dict[str, tuple[str, str]] = {
-    "gemini": ("GEMINI_MODEL", "MODEL"),
-    "openai": ("OPENAI_MODEL", "OPENAI_MODEL"),
-    "anthropic": ("ANTHROPIC_MODEL", "ANTHROPIC_MODEL"),
-    "local": ("LOCAL_LLM_MODEL", "LOCAL_LLM_MODEL"),
+@dataclass(frozen=True)
+class _Registration:
+    provider: BaseLLMProvider
+    model_env: str
+    api_key_env: Optional[str] = None
+    model_setting: Optional[str] = None
+
+
+# Insertion order determines both automatic selection and the settings list.
+_REGISTRY = {
+    entry.provider.provider_id: entry
+    for entry in (
+        _Registration(GeminiProvider(), "GEMINI_MODEL", "GEMINI_API_KEY", model_setting="MODEL"),
+        _Registration(OpenAIProvider(), "OPENAI_MODEL", "OPENAI_API_KEY"),
+        _Registration(AnthropicProvider(), "ANTHROPIC_MODEL", "ANTHROPIC_API_KEY"),
+        _Registration(LocalLLMProvider(), "LOCAL_LLM_MODEL"),
+    )
 }
 _RUNTIME_PROVIDER_OVERRIDE: Optional[str] = None
 
@@ -64,10 +65,11 @@ def save_provider_api_key(
     from ..config import settings
 
     pid = provider_id.strip().lower()
-    if pid not in _PROVIDER_ENV_MAP:
-        raise ValueError(f"Unknown LLM provider '{provider_id}'. Valid options: {', '.join(_PRIORITY_ORDER)}")
+    entry = _REGISTRY.get(pid)
+    if entry is None or entry.api_key_env is None:
+        raise ValueError(f"Unknown LLM provider '{provider_id}'. Valid options: {', '.join(_REGISTRY)}")
 
-    env_key = _PROVIDER_ENV_MAP[pid]
+    env_key = entry.api_key_env
     cleaned = api_key.strip()
 
     if cleaned:
@@ -92,12 +94,14 @@ def save_provider_model(provider_id: str, model: str, persist_env_file: bool = T
     from ..config import settings
 
     pid = provider_id.strip().lower()
-    if pid not in _MODEL_ENV_MAP:
+    entry = _REGISTRY.get(pid)
+    if entry is None:
         raise ValueError("Unknown LLM provider")
     cleaned = model.strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", cleaned):
         raise ValueError("Invalid model ID")
-    env_key, setting_attr = _MODEL_ENV_MAP[pid]
+    env_key = entry.model_env
+    setting_attr = entry.model_setting or env_key
     if persist_env_file:
         _upsert_env_local(env_key, cleaned)
     os.environ[env_key] = cleaned
@@ -162,23 +166,24 @@ def save_local_llm_config(
 
 
 def list_providers() -> List[BaseLLMProvider]:
-    return [_PROVIDERS[pid] for pid in _PRIORITY_ORDER]
+    return [entry.provider for entry in _REGISTRY.values()]
 
 
 def get_provider_by_id(provider_id: str) -> Optional[BaseLLMProvider]:
-    return _PROVIDERS.get(provider_id.strip().lower())
+    entry = _REGISTRY.get(provider_id.strip().lower())
+    return entry.provider if entry else None
 
 
 def set_runtime_provider(provider_id: Optional[str]) -> Optional[str]:
-    """Set or clear the runtime active provider preference ('gemini'|'openai'|'anthropic'|'auto'|None)."""
+    """Set or clear the runtime active provider preference (provider ID, 'auto' or None)."""
     global _RUNTIME_PROVIDER_OVERRIDE
     if not provider_id or provider_id.strip().lower() == "auto":
         _RUNTIME_PROVIDER_OVERRIDE = None
         return None
     pid = provider_id.strip().lower()
-    if pid not in _PROVIDERS:
-        raise ValueError(f"Unknown LLM provider '{provider_id}'. Valid options: {', '.join(_PRIORITY_ORDER)}, auto")
-    if not _PROVIDERS[pid].is_configured():
+    if pid not in _REGISTRY:
+        raise ValueError(f"Unknown LLM provider '{provider_id}'. Valid options: {', '.join(_REGISTRY)}, auto")
+    if not _REGISTRY[pid].provider.is_configured():
         raise LLMNotConfiguredError(f"Provider '{pid}' is not configured (missing API key).")
     _RUNTIME_PROVIDER_OVERRIDE = pid
     return _RUNTIME_PROVIDER_OVERRIDE
@@ -187,7 +192,7 @@ def set_runtime_provider(provider_id: Optional[str]) -> Optional[str]:
 def get_active_provider(preferred_provider: Optional[str] = None) -> Optional[BaseLLMProvider]:
     """
     Resolve the active configured LLM provider.
-    Priority: explicit argument -> runtime UI override -> LLM_PROVIDER env -> auto (gemini -> openai -> anthropic).
+    Priority: explicit argument -> runtime UI override -> LLM_PROVIDER env -> registration order.
     """
     choice = (
         preferred_provider
@@ -197,13 +202,12 @@ def get_active_provider(preferred_provider: Optional[str] = None) -> Optional[Ba
     ).strip().lower()
 
     if choice and choice != "auto":
-        prov = _PROVIDERS.get(choice)
+        prov = get_provider_by_id(choice)
         if prov and prov.is_configured():
             return prov
         return None
 
-    for pid in _PRIORITY_ORDER:
-        prov = _PROVIDERS[pid]
+    for prov in list_providers():
         if prov.is_configured():
             return prov
     return None
@@ -221,8 +225,7 @@ def require_active_provider(preferred_provider: Optional[str] = None) -> BaseLLM
 def get_llm_status() -> Dict[str, Any]:
     active = get_active_provider()
     providers_info = []
-    for pid in _PRIORITY_ORDER:
-        prov = _PROVIDERS[pid]
+    for prov in list_providers():
         providers_info.append(
             {
                 "id": prov.provider_id,

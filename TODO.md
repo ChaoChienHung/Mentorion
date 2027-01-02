@@ -20,7 +20,7 @@ Mentorion 還沒做的工作。做完等確認的在 [REVIEW.md](REVIEW.md)；�
     - [ ] 前端上傳預覽、轉換結果確認與失敗重試
 
 - [ ] T-002 P2 Frontend `firebase` 13 升級（`npm audit` 剩下的 4 個 high）
-  - **背景與動機：** 2026-12-14 已跑 `npm audit fix`（23 → 4，見 `REVIEW.md` T-043）；剩下的都在 firebase 12 的相依（`@firebase/firestore`、`@grpc/grpc-js`），要 major 升級。
+  - **背景與動機：** 2026-12-14 已跑 `npm audit fix`（23 → 4）；剩下的都在 firebase 12 的相依（`@firebase/firestore`、`@grpc/grpc-js`），要 major 升級。
   - **驗收：** 升到 firebase 13 後 Google 登入仍可用；`npm audit` 無 high；`npm run lint && npm run build` 通過。
   - **交付內容：**
     - [ ] 升到 firebase 13 的 `package.json`／`package-lock.json`
@@ -62,7 +62,7 @@ Mentorion 還沒做的工作。做完等確認的在 [REVIEW.md](REVIEW.md)；�
     - [ ] 做的話：答錯時跳到相關段落的按鈕
 
 - [ ] T-007 P3 匯出 Anki `.apkg`
-  - **背景與動機：** CSV 與 Markdown 考卷已完成（見 `REVIEW.md` T-043）；`.apkg` 需要新依賴（如 genanki），開工前確認。
+  - **背景與動機：** CSV 與 Markdown 考卷已完成；`.apkg` 需要新依賴（如 genanki），開工前確認。
   - **範圍：** Anki `.apkg`。
   - **驗收：** 題庫可匯出為 `.apkg` 並能被 Anki 讀取。
   - **交付內容：**

@@ -52,6 +52,16 @@ def _reset_llm_env(monkeypatch):
     set_runtime_provider(None)
 
 
+def test_provider_order_and_keyless_local():
+    from backend.app.core.llm.registry import save_provider_api_key
+
+    assert [p["id"] for p in get_llm_status()["providers"]] == [
+        "gemini", "openai", "anthropic", "local"
+    ]
+    with pytest.raises(ValueError):
+        save_provider_api_key("local", "unused", persist_env_file=False)
+
+
 def test_llm_status_locks_all_when_no_api_key():
     status = get_llm_status()
     assert status["available"] is False

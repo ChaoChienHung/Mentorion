@@ -10,7 +10,7 @@ Mentorion 後端啟動時會從環境變數（或專案根目錄 `.env`）動態
 
 | 環境變數 | 必填 | 預設值 | 說明 |
 | :--- | :---: | :--- | :--- |
-| `LLM_PROVIDER` | 否 | `auto` | 指定預設引擎：`auto`（依 `gemini -> openai -> anthropic` 自動選用）或手動指定 |
+| `LLM_PROVIDER` | 否 | `auto` | 指定預設引擎：`auto`（依 `gemini -> openai -> anthropic -> local` 自動選用）或手動指定 |
 | `GEMINI_API_KEY` | 啟用 Gemini 時 | `None` | Google Gemini API Key（支援 Function Calling + **Google Search Grounding**） |
 | `GEMINI_MODEL` | 否 | `gemini-2.5-flash` | Gemini 模型 ID |
 | `OPENAI_API_KEY` | 啟用 OpenAI 時 | `None` | OpenAI API Key（支援 GPT / Codex Tool Calling；**外部資源探索鎖定**） |
@@ -121,7 +121,8 @@ Mentorion **不依賴自由文本 JSON 解析**，而是強制模型呼叫宣告
 
 ## 5. 擴充或替換其他 LLM Provider
 
-若未來要切換至 OpenAI、Anthropic 或本地 Ollama／vLLM：
+新增 Provider 時，在 `backend/app/core/llm/registry.py` 的 `_REGISTRY` 登錄實例、模型環境變數及選用的金鑰環境變數。登錄順序同時決定自動選擇優先序和設定頁顯示順序。
+
 1. 在 `backend/app/core/config.py` 新增對應設定（例如 `LLM_PROVIDER`、`OPENAI_API_KEY`、`LLM_BASE_URL`）。
 2. 保持 `backend/app/schemas/quiz.py`（`QuizQuestionItem`、`EssayGradeResponse`）為唯一契約（SSOT）。
 3. 在 `backend/app/domain/quiz_engine.py` 以相同的 tool schema（`submit_quiz_questions`、`grade_essay_answer`）封裝新 Provider 的 tool-calling 呼叫，使上層 API 與前端零改動。
